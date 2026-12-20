@@ -1,11 +1,16 @@
 // Launch the built desktop app and run JavaScript expressions inside its page,
 // printing each result. See docs/agents/running-the-app.md.
 //
-//   node scripts/drive-app.mjs [--real-data] [--keep-open] "<expr>" ["<expr>" ...]
+//   node scripts/drive-app.mjs [--real-data] [--keep-open]
+//     [--fake-library | --library <folder>] "<expr>" ["<expr>" ...]
 //
 // Each expression runs in the app's page (promises are awaited) and its result
 // is printed as JSON. Expressions run in order in the same page, so later ones
 // see what earlier ones did.
+//
+// --library sets the Library Root to <folder> and waits for a Rescan before
+// the first expression; --fake-library does the same with a fresh fake
+// Library from scripts/make-library.mjs, deleted afterwards.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -13,6 +18,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeLibrary } from "./make-library.mjs";
 
 // A free port for WebView2's debugger, so several copies can be driven at once.
 const PORT = await new Promise((resolve, reject) => {
@@ -29,7 +35,24 @@ const exe = join(repo, "target", "debug", "sample_library_app.exe");
 const args = process.argv.slice(2);
 const realData = args.includes("--real-data");
 const keepOpen = args.includes("--keep-open");
-const expressions = args.filter((a) => !a.startsWith("--"));
+const fakeLibrary = args.includes("--fake-library");
+const libraryAt = args.indexOf("--library");
+let library = libraryAt >= 0 ? args[libraryAt + 1] : null;
+const expressions = args.filter((a, i) => !a.startsWith("--") && i !== libraryAt + 1);
+
+if ((library || fakeLibrary) && realData) {
+  console.error("--library and --fake-library would change the user's own Library Root; drop --real-data.");
+  process.exit(1);
+}
+if (libraryAt >= 0 && !library) {
+  console.error("--library needs a folder.");
+  process.exit(1);
+}
+const fakeDir = fakeLibrary ? mkdtempSync(join(tmpdir(), "sample-library-fake-")) : null;
+if (fakeDir) {
+  makeLibrary(fakeDir);
+  library = fakeDir;
+}
 
 if (!existsSync(exe)) {
   console.error(`App not built: ${exe}\nRun: cargo build -p sample_library_app`);
@@ -97,6 +120,17 @@ let exitCode = 0;
 try {
   const { socket, evaluate } = await connect(await pageSocketUrl());
   await waitForUi(evaluate);
+  if (library) {
+    // Set the root as the folder picker would, then Rescan and wait for it.
+    const status = await evaluate(`(async () => {
+      await window.__TAURI__.core.invoke("set_library_root", { path: ${JSON.stringify(library)} });
+      showSettings(await window.__TAURI__.core.invoke("get_settings"));
+      document.getElementById("rescan").click();
+      await new Promise((r) => { const t = setInterval(() => { if (!rescanBtn.disabled) { clearInterval(t); r(); } }, 200); });
+      return document.getElementById("status").textContent;
+    })()`);
+    console.log(`> (Library Root ${library}, Rescan)\n${JSON.stringify(status)}`);
+  }
   for (const expression of expressions) {
     const result = await evaluate(expression);
     console.log(`> ${expression}\n${JSON.stringify(result, null, 2)}`);
@@ -112,6 +146,7 @@ try {
   } else {
     app.kill();
     if (dataDir) setTimeout(() => rmSync(dataDir, { recursive: true, force: true }), 1000);
+    if (fakeDir) setTimeout(() => rmSync(fakeDir, { recursive: true, force: true }), 1000);
   }
 }
 process.exitCode = exitCode;

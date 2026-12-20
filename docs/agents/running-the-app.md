@@ -12,16 +12,14 @@ Use this to check a change in the real running app, beyond what the core tests s
 
 - **Data**: by default the app gets a throwaway Catalog (via `SAMPLE_LIBRARY_DATA_DIR`), so the user's settings and scan results are untouched. Pass `--real-data` only to check the user's own setup.
 - **Commands**: call the core the way the UI does: `window.__TAURI__.core.invoke("<command>", {...})`. Commands are listed in `src-tauri/src/main.rs`.
-- **Folder picker**: the native dialog cannot be automated. Set the root with `invoke("set_library_root", { path })`, then call `showSettings(await invoke("get_settings"))` so the page reflects it.
-- **Waiting on a Rescan**: click the button, then await a promise that polls the status text:
+- **A Library to look at**: `--fake-library` sets the root to a fresh fake Library (from `scripts/make-library.mjs`: Packs with a "- 16bit" sibling, a "- Legacy" Pack, skipped DAW folders, a Multisample) and waits for its Rescan before the first expression. `--library <folder>` does the same with a folder of your own; `node scripts/make-library.mjs <folder>` writes the fake Library somewhere to keep.
 
   ```sh
-  node scripts/drive-app.mjs \
-    "window.__TAURI__.core.invoke('set_library_root', { path: 'Z:\\\\media\\\\samples' }).then(() => window.__TAURI__.core.invoke('get_settings')).then(showSettings)" \
-    "document.getElementById('rescan').click()" \
-    "new Promise(r => { const t = setInterval(() => { const s = document.getElementById('status').textContent; if (s !== 'Scanning…') { clearInterval(t); r(s); } }, 500); })"
+  node scripts/drive-app.mjs --fake-library "countEl.textContent"
   ```
 
+- **Folder picker**: the native dialog cannot be automated. Set the root with `invoke("set_library_root", { path })`, then call `showSettings(await invoke("get_settings"))` so the page reflects it (what `--library` does).
+- **Waiting on a Rescan**: click `#rescan`, then await a promise that polls until `rescanBtn.disabled` is false again.
 - **Rescan progress**: the walk runs in the background and sends `scan-progress` events (`stage`: `finding`, `reading`, `saving`), shown in `#scan-progress`; the status text stays `Scanning…` until it ends. Other commands answer during a scan.
 - **Port**: each run picks a free debug port, so several copies can be driven at once.
 - **Reloading**: `location.reload()` in an expression hangs the driver. Run the script again for a fresh page.

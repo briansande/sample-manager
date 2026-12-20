@@ -1,0 +1,27 @@
+# Coding standards
+
+Judgement rules for reviewing a change. Formatting, clippy, JavaScript syntax and the tests are already enforced by `.githooks/pre-commit`; this file covers what no check can see. Domain words are defined in `GLOSSARY.md`.
+
+## Layers
+
+- **The core owns every domain rule.** `core/` decides what a Sample, Pack, Tag or Sound Type is and what a command does. Other layers ask it.
+- **The shell forwards.** Each command in `src-tauri/src/main.rs` calls one `Core` method and converts the error to a string. A command that reads files or walks the Library runs in `spawn_blocking`, as `rescan`, `get_waveform` and `preview_file` do.
+- **The UI calls commands and renders the answers.** `ui/main.js` holds layout, list paging and selection. Facts about the domain come from the core: a fixed list, a folder of a Sample, which Samples a bulk action reaches.
+
+## The Catalog
+
+- **User choices are kept by Sample identity.** User Tags, Crates, checks, chosen Versions and Sound Type overrides each live in a table keyed by Sample identity (marked Packs by folder path). A Rescan leaves those tables alone, so a choice comes back with its Sample. Scan results (`samples`, `versions`, `scan_headers`, Auto Tags, inferred Sound Types) are rebuilt by every Rescan.
+- **A table and its SQL share a module.** The `CREATE TABLE` and every statement that reads or writes it sit in one file: `crates.rs`, `checks.rs`, `user_tags.rs`, `catalog/library_query.rs`.
+- **The Library query stays fast at 150k Samples.** Filters run against the `samples` table and its indexes, and a row's details are fetched only for the page shown (see `core/tests/library_query_scale.rs`).
+- **The Library is read-only.** The app reads files under the Library Root and writes only to its data folder and, through Upload, to the Managed Folder on the Card.
+
+## Commands
+
+- **Bulk commands are all-or-nothing.** A command given several Sample ids checks them all first and, if one is unknown, fails with `Error::UnknownSample` and changes nothing (`check_samples`, `add_to_crate`, `add_user_tag`).
+- **User Tags and Auto Tags stay apart.** User code writes and removes only `source = 'user'` rows; the Auto Tagger writes only `source = 'auto'` rows.
+
+## Words and tests
+
+- **Names, comments and UI text use the GLOSSARY's terms**, capitalised as it writes them (Sample, Pack, User Tag, Rescan).
+- **Tests go through `Core`.** Files in `core/tests/` call public `Core` methods on a `LibraryFixture` and assert literal expected values. A fixture's layout imitates the real Library Root.
+- **Every public item has a doc comment** saying what it is in domain words.
