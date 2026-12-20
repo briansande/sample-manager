@@ -58,3 +58,8 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .skip-list summary { cursor: default; font-weight: 600; }
 .skip-list p { margin: 6px 0; }
 .skip-list textarea { width: 24em; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.library tr.multisample .toggle { display: inline-block; width: 1em; cursor: pointer; }
+.library tr.multisample .toggle::before { content: "\25B8"; }
+.library tr.multisample[aria-expanded="true"] .toggle::before { content: "\25BE"; }
+.library tr.note td:nth-child(2) { padding-left: 32px; }
+.note-name { display: inline-block; min-width: 3em; font-family: ui-monospace, Consolas, monospace; font-size: 12px; opacity: 0.8; }

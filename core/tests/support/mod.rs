@@ -207,6 +207,48 @@ impl LibraryFixture {
     }
 }
 
+impl LibraryFixture {
+    /// Adds a Multisample laid out like real chromatic sets: one folder of
+    /// note files with MIDI-number prefixes, sharps and negative octaves, here
+    /// in a Pack with a "- 16bit" sibling; next to it a near-miss of files that
+    /// share a prefix but are no note series. Opt-in, so tests that list every
+    /// Sample of [`LibraryFixture::typical`] keep their listings.
+    pub fn with_multisample_sets(self) -> Self {
+        const NOTES: &[&str] = &[
+            "0_Square_ARP_C-2",
+            "1_Square_ARP_C#-2",
+            "12_Square_ARP_C-1",
+            "24_Square_ARP_C0",
+            "60_Square_ARP_C3",
+            "102_Square_ARP_F#6",
+            "127_Square_ARP_G8",
+        ];
+        let lib = NOTES.iter().fold(self, |lib, note| {
+            lib.wav(
+                &format!("Vendor/Synth From Mars/WAV/Instruments/Square/{note}.wav"),
+                WavFormat::STEREO_24,
+            )
+            .wav(
+                &format!("Vendor/Synth From Mars - 16bit/WAV/Instruments/Square/{note}.wav"),
+                WavFormat::MONO_16,
+            )
+        });
+        [
+            "Square Lead 01",
+            "Square Lead 02",
+            "Square Lead A",
+            "Square Lead B",
+        ]
+        .iter()
+        .fold(lib, |lib, name| {
+            lib.wav(
+                &format!("Vendor/Synth From Mars/WAV/Instruments/Square/{name}.wav"),
+                WavFormat::MONO_16,
+            )
+        })
+    }
+}
+
 /// Replace a file's bytes but put its modification time back, so its size and
 /// time look unchanged: a cache that answers from the old bytes afterwards
 /// cannot have read the file again.

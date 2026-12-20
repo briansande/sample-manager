@@ -3,8 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    CheckSummary, Core, Crate, CrateSample, SampleDetail, SampleRow, ScanSummary, Settings,
-    Waveform,
+    CheckSummary, Core, Crate, CrateSample, Multisample, SampleDetail, SampleRow, ScanSummary,
+    Settings, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,6 +78,13 @@ fn set_skip_list(core: State<'_, SharedCore>, entries: Vec<String>) -> Result<()
 #[tauri::command]
 fn list_samples(core: State<'_, SharedCore>) -> Result<Vec<SampleRow>, String> {
     with_core(&core, |c| c.list_samples())
+}
+
+/// Every Multisample with its notes in pitch order; each note is also a Sample
+/// in `list_samples`.
+#[tauri::command]
+fn list_multisamples(core: State<'_, SharedCore>) -> Result<Vec<Multisample>, String> {
+    with_core(&core, |c| c.list_multisamples())
 }
 
 /// `id` is a Sample's identity, as listed by `list_samples`.
@@ -258,7 +265,8 @@ fn main() {
             add_checked_to_crate,
             remove_from_crate,
             crate_samples,
-            set_skip_list
+            set_skip_list,
+            list_multisamples
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");
