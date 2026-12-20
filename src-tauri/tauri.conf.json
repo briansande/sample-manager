@@ -11,7 +11,10 @@
     "windows": [
       { "title": "Sample Library", "width": 1100, "height": 750 }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null,
+      "assetProtocol": { "enable": true, "scope": [] }
+    }
   },
   "bundle": {
     "active": true,

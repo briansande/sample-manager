@@ -30,23 +30,43 @@ impl WavFormat {
 
 /// Bytes of a tiny valid PCM WAV file, a few frames long.
 pub fn wav_bytes(format: WavFormat, frames: u32) -> Vec<u8> {
+    wav_bytes_with_chunks(format, frames, &[])
+}
+
+/// Bytes of a PCM WAV file with extra chunks between `fmt ` and `data`, as real
+/// Packs ship (e.g. `smpl` and an odd-sized `inst`, padded to an even length).
+pub fn wav_bytes_with_chunks(
+    format: WavFormat,
+    frames: u32,
+    extra: &[(&[u8; 4], &[u8])],
+) -> Vec<u8> {
     let block_align = format.channels * format.bits / 8;
     let data_len = frames * block_align as u32;
-    let mut out = Vec::with_capacity(44 + data_len as usize);
+    let mut body = Vec::new();
+    body.extend_from_slice(b"WAVE");
+    body.extend_from_slice(b"fmt ");
+    body.extend_from_slice(&16u32.to_le_bytes());
+    body.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    body.extend_from_slice(&format.channels.to_le_bytes());
+    body.extend_from_slice(&format.sample_rate.to_le_bytes());
+    body.extend_from_slice(&(format.sample_rate * block_align as u32).to_le_bytes());
+    body.extend_from_slice(&block_align.to_le_bytes());
+    body.extend_from_slice(&format.bits.to_le_bytes());
+    for (id, bytes) in extra {
+        body.extend_from_slice(*id);
+        body.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        body.extend_from_slice(bytes);
+        if bytes.len() % 2 == 1 {
+            body.push(0);
+        }
+    }
+    body.extend_from_slice(b"data");
+    body.extend_from_slice(&data_len.to_le_bytes());
+    body.extend((0..data_len).map(|i| (i * 37 % 251) as u8));
+    let mut out = Vec::with_capacity(8 + body.len());
     out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVE");
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&format.channels.to_le_bytes());
-    out.extend_from_slice(&format.sample_rate.to_le_bytes());
-    out.extend_from_slice(&(format.sample_rate * block_align as u32).to_le_bytes());
-    out.extend_from_slice(&block_align.to_le_bytes());
-    out.extend_from_slice(&format.bits.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    out.extend((0..data_len).map(|i| (i * 37 % 251) as u8));
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&body);
     out
 }
 
@@ -67,7 +87,12 @@ impl LibraryFixture {
     }
 
     pub fn wav(self, rel: &str, format: WavFormat) -> Self {
-        self.file(rel, &wav_bytes(format, 8))
+        self.wav_frames(rel, format, 8)
+    }
+
+    /// A WAV of a known length, for tests that read its header facts back.
+    pub fn wav_frames(self, rel: &str, format: WavFormat, frames: u32) -> Self {
+        self.file(rel, &wav_bytes(format, frames))
     }
 
     /// Writes a file. Panics if any part of `rel` differs only by case from an

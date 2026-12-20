@@ -2,10 +2,10 @@
 //! the core command interface in `sample_library_core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use sample_library_core::{Core, SampleRow, ScanSummary, Settings};
+use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 type SharedCore = Arc<Mutex<Core>>;
 
@@ -43,6 +43,32 @@ fn list_samples(core: State<'_, SharedCore>) -> Result<Vec<SampleRow>, String> {
     with_core(&core, |c| c.list_samples())
 }
 
+#[tauri::command]
+fn get_sample_detail(core: State<'_, SharedCore>, path: String) -> Result<SampleDetail, String> {
+    with_core(&core, |c| c.get_sample_detail(&path))
+}
+
+/// The file to play for a Sample. The page may load it through the asset
+/// protocol, whose scope starts empty and grows by exactly the files handed out
+/// here, so the page can read nothing else from disk.
+#[tauri::command]
+fn preview_file(
+    app: AppHandle,
+    core: State<'_, SharedCore>,
+    path: String,
+) -> Result<PathBuf, String> {
+    let file = with_core(&core, |c| c.preview_file(&path))?;
+    app.asset_protocol_scope()
+        .allow_file(&file)
+        .map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+#[tauri::command]
+fn set_preview_volume(core: State<'_, SharedCore>, volume: f64) -> Result<(), String> {
+    with_core(&core, |c| c.set_preview_volume(volume))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -61,7 +87,10 @@ fn main() {
             get_settings,
             set_library_root,
             rescan,
-            list_samples
+            list_samples,
+            get_sample_detail,
+            preview_file,
+            set_preview_volume
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

@@ -5,6 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 
 const LIBRARY_ROOT: &str = "library_root";
+const PREVIEW_VOLUME: &str = "preview_volume";
+const DEFAULT_PREVIEW_VOLUME: f64 = 0.8;
 
 pub struct Catalog {
     conn: Connection,
@@ -55,16 +57,54 @@ impl Catalog {
         Ok(rows)
     }
 
-    pub fn library_root(&self) -> Result<Option<PathBuf>> {
-        let value: Option<String> = self
+    /// The Sample at a Library-relative path, if the Catalog has one.
+    pub fn sample(&self, path: &str) -> Result<Option<SampleRow>> {
+        Ok(self
             .conn
             .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                [LIBRARY_ROOT],
-                |r| r.get(0),
+                "SELECT name, path FROM samples WHERE path = ?1",
+                [path],
+                |r| {
+                    Ok(SampleRow {
+                        name: r.get(0)?,
+                        path: r.get(1)?,
+                    })
+                },
             )
-            .optional()?;
-        Ok(value.map(PathBuf::from))
+            .optional()?)
+    }
+
+    fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn library_root(&self) -> Result<Option<PathBuf>> {
+        Ok(self.setting(LIBRARY_ROOT)?.map(PathBuf::from))
+    }
+
+    pub fn preview_volume(&self) -> Result<f64> {
+        Ok(self
+            .setting(PREVIEW_VOLUME)?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(DEFAULT_PREVIEW_VOLUME))
+    }
+
+    pub fn set_preview_volume(&self, volume: f64) -> Result<()> {
+        Self::set_setting(&self.conn, PREVIEW_VOLUME, &volume.to_string())
     }
 
     /// Set the Library Root. A different root drops the old root's Samples,
@@ -74,11 +114,7 @@ impl Catalog {
             return Ok(());
         }
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![LIBRARY_ROOT, root.to_string_lossy()],
-        )?;
+        Self::set_setting(&tx, LIBRARY_ROOT, &root.to_string_lossy())?;
         tx.execute("DELETE FROM samples", [])?;
         tx.commit()?;
         Ok(())

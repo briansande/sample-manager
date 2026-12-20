@@ -8,6 +8,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 sample_library_core = { path = "../core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
