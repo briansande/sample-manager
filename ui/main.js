@@ -285,10 +285,12 @@ function rowElement(v, pos, row) {
 
 /** Scroll just enough to show the row at virtual index `v` below the sticky header. */
 function scrollToRow(v) {
-  const top = v * ROW_HEIGHT;
-  const visible = scroller.clientHeight - tableHead.offsetHeight;
-  if (top < scroller.scrollTop) scroller.scrollTop = top;
-  else if (top + ROW_HEIGHT > scroller.scrollTop + visible) scroller.scrollTop = top + ROW_HEIGHT - visible;
+  // Where the rows start in the scrolled content: below the bars above the list.
+  const rowsTop = samplesEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  const top = rowsTop + v * ROW_HEIGHT;
+  const viewTop = scroller.scrollTop + tableHead.offsetHeight;
+  if (top < viewTop) scroller.scrollTop = v === 0 ? 0 : top - tableHead.offsetHeight; // the first row brings the bars back too
+  else if (top + ROW_HEIGHT > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top + ROW_HEIGHT - scroller.clientHeight;
 }
 
 let renderQueued = false;
