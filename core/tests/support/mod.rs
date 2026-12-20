@@ -1,0 +1,147 @@
+//! Test harness shared by every core test: a fake Library Root builder and a
+//! directory-tree hash for asserting that the Library is never modified.
+#![allow(dead_code)]
+
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+/// Format of a generated WAV file.
+#[derive(Clone, Copy, Debug)]
+pub struct WavFormat {
+    pub bits: u16,
+    pub channels: u16,
+    pub sample_rate: u32,
+}
+
+impl WavFormat {
+    pub const MONO_16: WavFormat = WavFormat {
+        bits: 16,
+        channels: 1,
+        sample_rate: 44_100,
+    };
+    pub const STEREO_24: WavFormat = WavFormat {
+        bits: 24,
+        channels: 2,
+        sample_rate: 48_000,
+    };
+}
+
+/// Bytes of a tiny valid PCM WAV file, a few frames long.
+pub fn wav_bytes(format: WavFormat, frames: u32) -> Vec<u8> {
+    let block_align = format.channels * format.bits / 8;
+    let data_len = frames * block_align as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&format.channels.to_le_bytes());
+    out.extend_from_slice(&format.sample_rate.to_le_bytes());
+    out.extend_from_slice(&(format.sample_rate * block_align as u32).to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&format.bits.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend((0..data_len).map(|i| (i * 37 % 251) as u8));
+    out
+}
+
+/// A fake Library Root in a temp dir. Paths are relative to the root and use `/`.
+pub struct LibraryFixture {
+    dir: TempDir,
+}
+
+impl LibraryFixture {
+    pub fn empty() -> Self {
+        LibraryFixture {
+            dir: tempfile::tempdir().expect("create temp Library Root"),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub fn wav(self, rel: &str, format: WavFormat) -> Self {
+        self.file(rel, &wav_bytes(format, 8))
+    }
+
+    pub fn file(self, rel: &str, bytes: &[u8]) -> Self {
+        let path = self.root().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+        self
+    }
+
+    /// A Library laid out like real Packs: vendor / pack / WAV / nested hit
+    /// folders, DAW-copy folders that must be skipped, upper-case `.WAV`, and
+    /// non-WAV files that must be ignored.
+    pub fn typical() -> Self {
+        Self::empty()
+            .wav(
+                "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav",
+                WavFormat::STEREO_24,
+            )
+            .wav(
+                "Vendor/808 From Mars/WAV/Kicks/Kick 02.wav",
+                WavFormat::STEREO_24,
+            )
+            .wav(
+                "Vendor/808 From Mars/WAV/Hats/Closed/CH 01.WAV",
+                WavFormat::MONO_16,
+            )
+            .wav(
+                "Vendor/808 From Mars/Maschine/Kick 01.wav",
+                WavFormat::STEREO_24,
+            )
+            .wav(
+                "Vendor/808 From Mars/MPC Expansion/Kick 01.wav",
+                WavFormat::STEREO_24,
+            )
+            .file("Vendor/808 From Mars/AIFF/Kick 01.aif", b"FORM....AIFF")
+            .file("Vendor/808 From Mars/REX/Loop 01.rx2", b"rex")
+            .file(
+                "Vendor/808 From Mars/808 From Mars.nki",
+                b"kontakt instrument",
+            )
+            .file("Vendor/808 From Mars/Project.als", b"ableton project")
+            .wav(
+                "Vendor/SID From Mars/WAV/Leads/Lead 01.wav",
+                WavFormat::MONO_16,
+            )
+    }
+}
+
+/// A hash of a directory tree: every relative path (files and folders) and the
+/// bytes of every file. Two equal hashes mean the trees are byte-identical.
+pub fn tree_hash(root: &Path) -> String {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    collect(root, root, &mut entries);
+    entries.sort();
+    let mut hasher = Sha256::new();
+    for rel in entries {
+        let full = root.join(&rel);
+        hasher.update(rel.to_string_lossy().as_bytes());
+        if full.is_file() {
+            hasher.update(b"\0file\0");
+            hasher.update(fs::read(&full).unwrap());
+        } else {
+            hasher.update(b"\0dir\0");
+        }
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        out.push(path.strip_prefix(root).unwrap().to_path_buf());
+        if path.is_dir() {
+            collect(root, &path, out);
+        }
+    }
+}

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sample Library</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Sample Library</h1>
+    <section class="settings" aria-label="Settings">
+      <span class="label">Library Root</span>
+      <code id="library-root">not set</code>
+      <button id="choose-root" type="button">Choose…</button>
+      <button id="rescan" type="button" disabled>Rescan</button>
+      <span id="status" role="status"></span>
+    </section>
+  </header>
+  <main>
+    <table class="library">
+      <thead><tr><th>Name</th><th>Path</th></tr></thead>
+      <tbody id="samples"></tbody>
+    </table>
+    <p id="empty" class="empty">No Samples yet. Choose a Library Root, then press Rescan.</p>
+  </main>
+  <script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+header { padding: 12px 16px; border-bottom: 1px solid #8884; }
+h1 { font-size: 18px; margin: 0 0 8px; }
+.settings { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.label { font-weight: 600; }
+#status { opacity: 0.75; }
+main { flex: 1; overflow: auto; }
+.library { width: 100%; border-collapse: collapse; }
+.library th { position: sticky; top: 0; text-align: left; background: Canvas; padding: 6px 16px; border-bottom: 1px solid #8884; }
+.library td { padding: 3px 16px; white-space: nowrap; }
+.library tr:nth-child(even) td { background: #8881; }
+.empty { padding: 16px; opacity: 0.7; }
