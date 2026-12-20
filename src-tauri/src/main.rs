@@ -4,8 +4,9 @@
 
 use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings, Waveform};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type SharedCore = Arc<Mutex<Core>>;
 
@@ -29,13 +30,46 @@ fn set_library_root(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), St
     with_core(&core, |c| c.set_library_root(&path))
 }
 
-/// Runs off the main thread so the window stays responsive during a scan.
+/// Whether a Rescan is running; only one runs at a time.
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+/// Clears [`SCANNING`] when the Rescan ends, however it ends.
+struct ScanningGuard;
+
+impl Drop for ScanningGuard {
+    fn drop(&mut self) {
+        SCANNING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Runs off the main thread, and walks the Library Root without holding the
+/// core, so the window and every other command stay usable during a scan.
+/// Progress is sent to the page as `scan-progress` events.
 #[tauri::command]
-async fn rescan(core: State<'_, SharedCore>) -> Result<ScanSummary, String> {
+async fn rescan(app: AppHandle, core: State<'_, SharedCore>) -> Result<ScanSummary, String> {
+    if SCANNING.swap(true, Ordering::SeqCst) {
+        return Err("a Rescan is already running".into());
+    }
+    let guard = ScanningGuard;
     let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.rescan()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let job = with_core(&core, |c| c.start_rescan())?;
+        let finished = job
+            .run(|progress| {
+                let _ = app.emit("scan-progress", progress);
+            })
+            .map_err(|e| e.to_string())?;
+        with_core(&core, |c| c.finish_rescan(finished))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Replace the skip list; it applies from the next Rescan.
+#[tauri::command]
+fn set_skip_list(core: State<'_, SharedCore>, entries: Vec<String>) -> Result<(), String> {
+    with_core(&core, |c| c.set_skip_list(&entries))
 }
 
 #[tauri::command]
@@ -133,7 +167,8 @@ fn main() {
             unmark_pack,
             preview_file,
             set_preview_volume,
-            set_audio_cache_limit
+            set_audio_cache_limit,
+            set_skip_list
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

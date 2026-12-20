@@ -1,8 +1,8 @@
 //! The Scanner: walks the Library Root, finds WAVs, assigns each to a Pack and
 //! groups them into Samples with one or more Versions. It only ever reads.
 
-use crate::{wav, AudioFacts, Result};
-use std::collections::BTreeMap;
+use crate::{wav, Result, ScanProgress};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::Path;
 use walkdir::WalkDir;
@@ -25,6 +25,45 @@ pub struct ScannedVersion {
     /// Folder name of the Pack this file is in (with any format suffix).
     pub pack: String,
     pub file_size: u64,
+    /// What is known of the file's header, if it was read now or on an earlier
+    /// scan, so the next scan can reuse it while the file is unchanged.
+    pub header: Option<KnownHeader>,
+}
+
+/// The header facts a scan ranks Versions by, remembered with the size and
+/// modification time of the file they were read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownHeader {
+    pub file_size: u64,
+    /// Nanoseconds since the Unix epoch.
+    pub modified: i64,
+    /// `None` if the header could not be read as a WAV.
+    pub facts: Option<RankFacts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RankFacts {
+    pub bits_per_sample: u16,
+    pub sample_rate: u32,
+}
+
+/// What a scan needs besides the Library Root.
+pub struct ScanOptions<'a> {
+    /// Folders the user marked as Packs, relative to the root, `/`-separated.
+    pub pack_folders: &'a [String],
+    /// Folder names to skip inside Packs (see [`is_skipped`]).
+    pub skip_list: &'a [String],
+    /// Headers known from earlier scans, by Library-relative path. A file whose
+    /// size and modification time still match is not read again.
+    pub known_headers: &'a HashMap<String, KnownHeader>,
+}
+
+/// The result of a scan.
+pub struct Scan {
+    /// Every Sample found, ordered by id.
+    pub samples: Vec<ScannedSample>,
+    /// How many WAV headers were read from disk (the rest were reused).
+    pub headers_read: usize,
 }
 
 /// One WAV found under the Library Root.
@@ -34,17 +73,83 @@ struct FoundFile {
     /// The Pack folder the file belongs to, relative to the Library Root.
     pack_path: String,
     file_size: u64,
+    /// Nanoseconds since the Unix epoch, if the file system reports it.
+    modified: Option<i64>,
 }
 
-/// Every Sample under `root`, ordered by id. `pack_folders` are the folders
-/// the user marked as Packs, relative to `root` and `/`-separated.
-pub fn scan(root: &Path, pack_folders: &[String]) -> Result<Vec<ScannedSample>> {
-    Ok(group_versions(root, find_files(root, pack_folders)?))
+/// Every Sample under `root`, ordered by id, reporting progress as it goes.
+pub fn scan(
+    root: &Path,
+    options: &ScanOptions,
+    progress: &mut dyn FnMut(ScanProgress),
+) -> Result<Scan> {
+    let files = find_files(root, options.pack_folders, options.skip_list, progress)?;
+    let mut reader = HeaderReader {
+        root,
+        known: options.known_headers,
+        read: 0,
+        to_read: 0,
+        progress,
+    };
+    let samples = group_versions(&mut reader, files);
+    let headers_read = reader.read;
+    Ok(Scan {
+        samples,
+        headers_read,
+    })
+}
+
+/// Reads the headers a scan needs, reusing those known from earlier scans.
+struct HeaderReader<'a> {
+    root: &'a Path,
+    known: &'a HashMap<String, KnownHeader>,
+    read: usize,
+    to_read: usize,
+    progress: &'a mut dyn FnMut(ScanProgress),
+}
+
+impl HeaderReader<'_> {
+    /// The known header of `file`, if its size and modification time match.
+    fn reusable(&self, file: &FoundFile) -> Option<KnownHeader> {
+        let known = self.known.get(&file.path)?;
+        (Some(known.modified) == file.modified && known.file_size == file.file_size)
+            .then_some(*known)
+    }
+
+    fn header(&mut self, file: &FoundFile) -> Option<KnownHeader> {
+        if let Some(known) = self.reusable(file) {
+            return Some(known);
+        }
+        let full = file
+            .path
+            .split('/')
+            .fold(self.root.to_path_buf(), |p, s| p.join(s));
+        let read = wav::read_facts(&full);
+        self.read += 1;
+        if self.read.is_multiple_of(64) || self.read == self.to_read {
+            (self.progress)(ScanProgress::Reading {
+                headers_read: self.read,
+                headers_to_read: self.to_read,
+            });
+        }
+        // A file that could not be opened (e.g. the share dropped) is not
+        // remembered, so the next scan tries it again.
+        let facts = read.ok()?.map(|a| RankFacts {
+            bits_per_sample: a.bits_per_sample,
+            sample_rate: a.sample_rate,
+        });
+        Some(KnownHeader {
+            file_size: file.file_size,
+            // A file without a modification time is never recognised as unchanged.
+            modified: file.modified.unwrap_or(i64::MIN),
+            facts,
+        })
+    }
 }
 
 /// Groups files into Samples: files at the same relative path inside sibling
 /// Packs that differ only by a format suffix are Versions of one Sample.
-fn group_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedSample> {
+fn group_versions(reader: &mut HeaderReader, files: Vec<FoundFile>) -> Vec<ScannedSample> {
     let mut groups: BTreeMap<String, Vec<FoundFile>> = BTreeMap::new();
     for file in files {
         let group_path = pack_group_path(&file.pack_path);
@@ -54,6 +159,12 @@ fn group_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedSample> {
         };
         groups.entry(id).or_default().push(file);
     }
+    reader.to_read = groups
+        .values()
+        .filter(|files| files.len() > 1)
+        .flatten()
+        .filter(|f| reader.reusable(f).is_none())
+        .count();
     groups
         .into_iter()
         .map(|(id, files)| {
@@ -63,7 +174,7 @@ fn group_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedSample> {
                 id,
                 name,
                 pack,
-                versions: rank_versions(root, files),
+                versions: rank_versions(reader, files),
             }
         })
         .collect()
@@ -72,22 +183,20 @@ fn group_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedSample> {
 /// Orders a Sample's files best first: highest bit depth, then highest sample
 /// rate, then largest file; ties go to the Pack without a format suffix, then
 /// to path order. Headers are read only when there is a choice to make.
-fn rank_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedVersion> {
-    let mut ranked: Vec<(Option<AudioFacts>, FoundFile)> = if files.len() == 1 {
-        files.into_iter().map(|f| (None, f)).collect()
-    } else {
+fn rank_versions(reader: &mut HeaderReader, files: Vec<FoundFile>) -> Vec<ScannedVersion> {
+    let mut ranked: Vec<(Option<KnownHeader>, FoundFile)> = if files.len() == 1 {
         files
             .into_iter()
-            .map(|f| {
-                let full = f.path.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
-                (wav::read_facts(&full).ok().flatten(), f)
-            })
+            .map(|f| (reader.reusable(&f), f))
             .collect()
+    } else {
+        files.into_iter().map(|f| (reader.header(&f), f)).collect()
     };
-    ranked.sort_by_key(|(audio, f)| {
+    ranked.sort_by_key(|(header, f)| {
+        let audio = header.and_then(|h| h.facts);
         (
-            std::cmp::Reverse(audio.as_ref().map_or(0, |a| a.bits_per_sample)),
-            std::cmp::Reverse(audio.as_ref().map_or(0, |a| a.sample_rate)),
+            std::cmp::Reverse(audio.map_or(0, |a| a.bits_per_sample)),
+            std::cmp::Reverse(audio.map_or(0, |a| a.sample_rate)),
             std::cmp::Reverse(f.file_size),
             format_suffix(last_part(&f.pack_path)).is_some(),
             f.path.clone(),
@@ -95,10 +204,11 @@ fn rank_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedVersion> {
     });
     ranked
         .into_iter()
-        .map(|(_, f)| ScannedVersion {
+        .map(|(header, f)| ScannedVersion {
             pack: last_part(&f.pack_path).to_string(),
             path: f.path,
             file_size: f.file_size,
+            header,
         })
         .collect()
 }
@@ -134,14 +244,20 @@ fn last_part(path: &str) -> &str {
 }
 
 /// Every WAV under `root`, with Library-relative `/`-separated paths.
-fn find_files(root: &Path, pack_folders: &[String]) -> Result<Vec<FoundFile>> {
+fn find_files(
+    root: &Path,
+    pack_folders: &[String],
+    skip_list: &[String],
+    progress: &mut dyn FnMut(ScanProgress),
+) -> Result<Vec<FoundFile>> {
     let mut rows = Vec::new();
+    let mut folders_searched: usize = 0;
     let walker = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| {
             !(e.file_type().is_dir()
-                && is_skipped(e.file_name())
+                && is_skipped(e.file_name(), skip_list)
                 && is_inside_a_pack(&relative_path(root, e.path()), pack_folders))
         });
     for entry in walker {
@@ -152,6 +268,15 @@ fn find_files(root: &Path, pack_folders: &[String]) -> Result<Vec<FoundFile>> {
             Err(e) if e.depth() == 0 => return Err(std::io::Error::other(e.to_string()).into()),
             Err(_) => continue,
         };
+        if entry.file_type().is_dir() {
+            folders_searched += 1;
+            if folders_searched.is_multiple_of(64) {
+                progress(ScanProgress::Finding {
+                    folders_searched,
+                    wavs_found: rows.len(),
+                });
+            }
+        }
         if !entry.file_type().is_file() || !is_wav(entry.path()) {
             continue;
         }
@@ -163,15 +288,26 @@ fn find_files(root: &Path, pack_folders: &[String]) -> Result<Vec<FoundFile>> {
             .to_string_lossy()
             .into_owned();
         let pack_path = pack_path(&path, pack_folders);
-        // On Windows the size comes with the directory listing, at no extra cost.
-        let file_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        // On Windows the size and time come with the directory listing, at no
+        // extra cost.
+        let metadata = entry.metadata().ok();
+        let file_size = metadata.as_ref().map_or(0, |m| m.len());
+        let modified = metadata
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_nanos()).ok());
         rows.push(FoundFile {
             path,
             name,
             pack_path,
             file_size,
+            modified,
         });
     }
+    progress(ScanProgress::Finding {
+        folders_searched,
+        wavs_found: rows.len(),
+    });
     Ok(rows)
 }
 
@@ -226,10 +362,9 @@ fn default_pack_path(path: &str) -> String {
     folders[..folders.len().min(PACK_DEPTH)].join("/")
 }
 
-/// Folders that only hold copies of a Pack for other software. An entry ending
-/// in `*` matches any folder name starting with it; the rest match whole names.
-/// Matching ignores case.
-const DEFAULT_SKIP_LIST: &[&str] = &[
+/// Folders that only hold copies of a Pack for other software: the skip list
+/// until the user edits it.
+pub const DEFAULT_SKIP_LIST: &[&str] = &[
     "Maschine",
     "MPC*",
     "Ableton*",
@@ -241,14 +376,15 @@ const DEFAULT_SKIP_LIST: &[&str] = &[
     "SFZ",
 ];
 
-fn is_skipped(folder: &OsStr) -> bool {
+/// Whether a folder name matches the skip list. An entry ending in `*` matches
+/// any folder name starting with it; the rest match whole names. Matching
+/// ignores case.
+fn is_skipped(folder: &OsStr, skip_list: &[String]) -> bool {
     let folder = folder.to_string_lossy().to_lowercase();
-    DEFAULT_SKIP_LIST
-        .iter()
-        .any(|entry| match entry.strip_suffix('*') {
-            Some(prefix) => folder.starts_with(&prefix.to_lowercase()),
-            None => folder == entry.to_lowercase(),
-        })
+    skip_list.iter().any(|entry| match entry.strip_suffix('*') {
+        Some(prefix) => folder.starts_with(&prefix.to_lowercase()),
+        None => folder == entry.to_lowercase(),
+    })
 }
 
 /// Whether the file name ends in `.wav`, in any case. Matches on the name rather

@@ -38,3 +38,7 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .versions { margin: 12px 0 0; padding: 6px 10px; border: 1px solid #8884; border-radius: 4px; }
 .versions label { display: block; padding: 2px 0; }
 .versions .path { display: block; margin-left: 22px; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: 0.7; }
+.skip-list { margin-top: 8px; }
+.skip-list summary { cursor: default; font-weight: 600; }
+.skip-list p { margin: 6px 0; }
+.skip-list textarea { width: 24em; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
