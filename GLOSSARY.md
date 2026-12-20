@@ -30,6 +30,10 @@ _Avoid_: Category, instrument, class
 One distinct sound in the Library, shown as a single row however many copies of it exist.
 _Avoid_: Sound, file, clip
 
+**Sample identity**:
+What names a Sample across Rescans: its Pack-group (the Pack's path with any format suffix like "- 16bit" removed) plus its relative path inside the Pack, e.g. `Samples From Mars/808 From Mars/Kicks/BD 01.wav`. Tags, Crates, checks, chosen Versions and Card records are all kept by it, so they survive Rescans.
+_Avoid_: Sample path, file path, key
+
 **Version**:
 One WAV file that holds a Sample; a Sample has one or more Versions (e.g. a 24-bit and a 16-bit release of the same hit). Only one Version of a Sample is ever put on the Card.
 _Avoid_: Copy, duplicate, variant
