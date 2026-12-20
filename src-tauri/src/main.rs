@@ -2,7 +2,10 @@
 //! the core command interface in `sample_library_core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings, Waveform};
+use sample_library_core::{
+    Core, LibraryFilters, LibraryPage, LibraryQuery, SampleDetail, SampleRow, ScanSummary,
+    Settings, Waveform,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
@@ -41,6 +44,18 @@ async fn rescan(core: State<'_, SharedCore>) -> Result<ScanSummary, String> {
 #[tauri::command]
 fn list_samples(core: State<'_, SharedCore>) -> Result<Vec<SampleRow>, String> {
     with_core(&core, |c| c.list_samples())
+}
+
+/// One page of the Library view: the Samples matching its search and filters.
+#[tauri::command]
+fn query_library(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<LibraryPage, String> {
+    with_core(&core, |c| c.query_library(&query))
+}
+
+/// The Tags, Packs and Sound Types offered by the Library view's filters.
+#[tauri::command]
+fn library_filters(core: State<'_, SharedCore>) -> Result<LibraryFilters, String> {
+    with_core(&core, |c| c.library_filters())
 }
 
 /// `id` is a Sample's identity, as listed by `list_samples`.
@@ -133,7 +148,9 @@ fn main() {
             unmark_pack,
             preview_file,
             set_preview_volume,
-            set_audio_cache_limit
+            set_audio_cache_limit,
+            query_library,
+            library_filters
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

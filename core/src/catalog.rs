@@ -1,5 +1,7 @@
 //! The Catalog: the app's local SQLite database.
 
+mod library_query;
+
 use crate::scanner::ScannedSample;
 use crate::{Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -84,6 +86,7 @@ impl Catalog {
                 path      TEXT NOT NULL
             );",
         )?;
+        library_query::create_tables(&conn)?;
         Ok(Catalog { conn })
     }
 

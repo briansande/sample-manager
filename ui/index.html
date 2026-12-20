@@ -27,11 +27,21 @@
       <ul id="pack-folders"></ul>
       <span class="hint">Changes apply on the next Rescan.</span>
     </section>
+    <section class="filters" aria-label="Search and filters">
+      <input id="search" type="search" placeholder="Search name and path" aria-label="Search name and path">
+      <select id="sound-type-filter" aria-label="Sound Type"><option value="">All Sound Types</option></select>
+      <select id="pack-filter" aria-label="Pack"><option value="">All Packs</option></select>
+      <input id="tag-input" list="tag-options" placeholder="Filter by Tag…" aria-label="Add a Tag filter">
+      <datalist id="tag-options"></datalist>
+      <ul id="tag-filters" class="tag-filters" aria-label="Tag filters (all must match)"></ul>
+      <span id="count" class="count"></span>
+    </section>
   </header>
   <div class="body">
     <main>
       <table class="library">
-        <thead><tr><th>Name</th><th>Pack</th><th>Path</th></tr></thead>
+        <colgroup><col class="col-name"><col class="col-type"><col class="col-pack"><col class="col-tags"><col class="col-path"></colgroup>
+        <thead><tr><th>Name</th><th>Sound Type</th><th>Pack</th><th>Tags</th><th>Path</th></tr></thead>
         <tbody id="samples"></tbody>
       </table>
       <p id="empty" class="empty">No Samples yet. Choose a Library Root, then press Rescan.</p>

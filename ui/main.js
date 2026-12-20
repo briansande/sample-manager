@@ -16,8 +16,7 @@ const player = document.getElementById("player");
 
 const MB = 1024 * 1024;
 
-// The Samples currently listed, and the index of the selected one (or -1).
-let rows = [];
+// The index of the selected Sample in the current Library query (or -1).
 let selected = -1;
 let libraryRoot = null;
 
@@ -32,57 +31,257 @@ function showSettings(settings) {
   player.volume = settings.preview_volume;
 }
 
-function showSamples(newRows) {
-  rows = newRows;
+// --- Library list ------------------------------------------------------------
+//
+// The list shows one Library query (search and filters) and fetches it a page
+// at a time; only the rows in view are in the document, so 150k Samples scroll
+// as smoothly as 100.
+
+const scroller = document.querySelector("main");
+const tableHead = document.querySelector(".library thead");
+const searchEl = document.getElementById("search");
+const soundTypeEl = document.getElementById("sound-type-filter");
+const packEl = document.getElementById("pack-filter");
+const tagInputEl = document.getElementById("tag-input");
+const countEl = document.getElementById("count");
+const COLUMNS = 5;
+const ROW_HEIGHT = 24; // matches `.library td` in styles.css
+const PAGE_SIZE = 200;
+const OVERSCAN = 20;
+
+// What the list shows, as sent to `query_library`.
+const filters = { search: "", tags: [], pack: null, sound_type: null };
+// How many Samples match, and the pages fetched so far (page index -> rows,
+// or a promise while it loads). `generation` changes with every new query so
+// late answers to an old one are dropped.
+let total = 0;
+let pages = new Map();
+let generation = 0;
+let knownTags = [];
+
+/** The Sample at `index` in the list, if its page has arrived. */
+function rowAt(index) {
+  const page = pages.get(Math.floor(index / PAGE_SIZE));
+  return Array.isArray(page) ? page[index % PAGE_SIZE] : undefined;
+}
+
+function loadPage(pageIndex) {
+  const existing = pages.get(pageIndex);
+  if (existing) return Promise.resolve(existing);
+  const asked = generation;
+  const query = { ...filters, offset: pageIndex * PAGE_SIZE, limit: PAGE_SIZE };
+  const loading = invoke("query_library", { query })
+    .then((page) => {
+      if (asked !== generation) return null;
+      pages.set(pageIndex, page.rows);
+      total = page.total;
+      renderRows();
+      return page.rows;
+    })
+    .catch((err) => {
+      if (asked === generation) pages.delete(pageIndex);
+      statusEl.textContent = String(err);
+      return null;
+    });
+  pages.set(pageIndex, loading);
+  return loading;
+}
+
+async function ensureRow(index) {
+  await loadPage(Math.floor(index / PAGE_SIZE));
+  return rowAt(index);
+}
+
+/** Run the Library query again from the top, e.g. after a filter changed. */
+async function refreshList() {
+  generation += 1;
+  pages = new Map();
   selected = -1;
   stop();
   showDetail(null);
-  const fragment = document.createDocumentFragment();
-  rows.forEach((row, index) => {
-    const tr = document.createElement("tr");
-    tr.dataset.index = index;
-    const name = document.createElement("td");
-    const pack = document.createElement("td");
-    const path = document.createElement("td");
-    name.textContent = row.name;
-    if (row.version_count > 1) {
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = `${row.version_count} Versions`;
-      name.append(badge);
-    }
-    pack.textContent = row.pack;
-    path.textContent = row.path;
-    tr.append(name, pack, path);
-    fragment.append(tr);
-  });
-  samplesEl.replaceChildren(fragment);
-  emptyEl.hidden = rows.length > 0;
+  scroller.scrollTop = 0;
+  await loadPage(0);
+  renderRows();
 }
+
+/** Put the rows in view (plus a margin) into the document, with spacers for the rest. */
+function renderRows() {
+  const top = scroller.scrollTop;
+  const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
+  const last = Math.min(total, Math.ceil((top + scroller.clientHeight) / ROW_HEIGHT) + OVERSCAN);
+  for (let p = Math.floor(first / PAGE_SIZE); p * PAGE_SIZE < last; p++) loadPage(p);
+  const fragment = document.createDocumentFragment();
+  fragment.append(spacer(first * ROW_HEIGHT));
+  for (let index = first; index < last; index++) fragment.append(rowElement(index, rowAt(index)));
+  fragment.append(spacer((total - last) * ROW_HEIGHT));
+  samplesEl.replaceChildren(fragment);
+  emptyEl.hidden = total > 0;
+  emptyEl.textContent = filtering()
+    ? "No Samples match the search and filters."
+    : "No Samples yet. Choose a Library Root, then press Rescan.";
+  countEl.textContent = `${total.toLocaleString()} Samples`;
+}
+
+function spacer(height) {
+  const tr = document.createElement("tr");
+  tr.className = "spacer";
+  const td = document.createElement("td");
+  td.colSpan = COLUMNS;
+  td.style.height = `${height}px`;
+  tr.append(td);
+  return tr;
+}
+
+function rowElement(index, row) {
+  const tr = document.createElement("tr");
+  tr.dataset.index = index;
+  if (index % 2 === 1) tr.classList.add("odd");
+  if (index === selected) tr.classList.add("selected");
+  const cells = Array.from({ length: COLUMNS }, () => document.createElement("td"));
+  tr.append(...cells);
+  if (!row) {
+    tr.classList.add("loading");
+    cells[0].textContent = "…";
+    return tr;
+  }
+  const [name, soundType, pack, tags, path] = cells;
+  name.textContent = row.name;
+  name.title = row.name;
+  if (row.version_count > 1) {
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = `${row.version_count} Versions`;
+    name.append(badge);
+  }
+  soundType.textContent = row.sound_type;
+  pack.textContent = row.pack;
+  pack.title = row.pack;
+  for (const tag of row.tags) {
+    const span = document.createElement("span");
+    span.className = `tag ${tag.source}`;
+    span.textContent = tag.name;
+    span.title = tag.source === "user" ? "User Tag" : "Auto Tag";
+    tags.append(span);
+  }
+  tags.title = row.tags.map((t) => t.name).join(", ");
+  path.textContent = row.path;
+  path.title = row.path;
+  return tr;
+}
+
+/** Scroll just enough to show the row at `index` below the sticky header. */
+function scrollToRow(index) {
+  const top = index * ROW_HEIGHT;
+  const visible = scroller.clientHeight - tableHead.offsetHeight;
+  if (top < scroller.scrollTop) scroller.scrollTop = top;
+  else if (top + ROW_HEIGHT > scroller.scrollTop + visible) scroller.scrollTop = top + ROW_HEIGHT - visible;
+}
+
+let renderQueued = false;
+scroller.addEventListener("scroll", () => {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    renderRows();
+  });
+});
+window.addEventListener("resize", () => renderRows());
+
+function filtering() {
+  return filters.search !== "" || filters.tags.length > 0 || filters.pack != null || filters.sound_type != null;
+}
+
+// --- Search and filters ----------------------------------------------------
+
+/** Fill the filter controls with what the Library holds, keeping current choices. */
+async function showFilters(available) {
+  const options = (select, values, allLabel) => {
+    const current = select.value;
+    select.replaceChildren(new Option(allLabel, ""), ...values.map((v) => new Option(v, v)));
+    select.value = values.includes(current) ? current : "";
+  };
+  options(soundTypeEl, available.sound_types, "All Sound Types");
+  options(packEl, available.packs, "All Packs");
+  filters.sound_type = soundTypeEl.value || null;
+  filters.pack = packEl.value || null;
+  knownTags = available.tags;
+  document.getElementById("tag-options").replaceChildren(...knownTags.map((t) => new Option(t)));
+  filters.tags = filters.tags.filter((t) => knownTags.includes(t));
+  showTagFilters();
+}
+
+function showTagFilters() {
+  document.getElementById("tag-filters").replaceChildren(
+    ...filters.tags.map((tag) => {
+      const li = document.createElement("li");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.title = "Remove this Tag filter";
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        filters.tags = filters.tags.filter((t) => t !== tag);
+        showTagFilters();
+        refreshList();
+      });
+      li.append(tag, remove);
+      return li;
+    }),
+  );
+}
+
+let searchTimer;
+searchEl.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    filters.search = searchEl.value.trim();
+    refreshList();
+  }, 150);
+});
+soundTypeEl.addEventListener("change", () => {
+  filters.sound_type = soundTypeEl.value || null;
+  soundTypeEl.blur(); // so the arrow keys go back to moving through the list
+  refreshList();
+});
+packEl.addEventListener("change", () => {
+  filters.pack = packEl.value || null;
+  packEl.blur();
+  refreshList();
+});
+tagInputEl.addEventListener("change", () => {
+  const typed = tagInputEl.value.trim();
+  const tag = knownTags.find((t) => t === typed) ?? knownTags.find((t) => t.toLowerCase() === typed.toLowerCase());
+  if (!tag) return;
+  tagInputEl.value = "";
+  if (!filters.tags.includes(tag)) {
+    filters.tags.push(tag);
+    showTagFilters();
+    refreshList();
+  }
+});
 
 // --- Preview -------------------------------------------------------------
 
-/** Select the Sample at `index`, show its detail and play it. */
-function select(index) {
-  if (index < 0 || index >= rows.length) return;
-  samplesEl.children[selected]?.classList.remove("selected");
+/** Select the Sample at `index` in the list, show its detail and play it. */
+async function select(index) {
+  if (!(index >= 0 && index < total)) return;
   selected = index;
-  const tr = samplesEl.children[index];
-  tr.classList.add("selected");
-  tr.scrollIntoView({ block: "nearest" });
-  const { id } = rows[index];
-  play(id);
+  scrollToRow(index);
+  renderRows();
+  const row = await ensureRow(index);
+  if (!row || selected !== index) return; // the selection moved on meanwhile
+  play(row.id);
   drawWaveform([]);
-  loadDetail(id);
+  loadDetail(row.id);
 }
 
 /** Detail and waveform of a Sample's chosen Version. */
 function loadDetail(id) {
   invoke("get_sample_detail", { id })
-    .then((detail) => rows[selected]?.id === id && showDetail(detail))
+    .then((detail) => rowAt(selected)?.id === id && showDetail(detail))
     .catch((err) => (statusEl.textContent = String(err)));
   invoke("get_waveform", { id })
-    .then((waveform) => rows[selected]?.id === id && drawWaveform(waveform.peaks))
+    .then((waveform) => rowAt(selected)?.id === id && drawWaveform(waveform.peaks))
     .catch((err) => (statusEl.textContent = String(err)));
 }
 
@@ -91,7 +290,7 @@ async function play(id) {
   stop();
   try {
     const file = await invoke("preview_file", { id });
-    if (rows[selected]?.id !== id) return; // the selection moved on meanwhile
+    if (rowAt(selected)?.id !== id) return; // the selection moved on meanwhile
     player.src = convertFileSrc(file);
     await player.play();
   } catch (err) {
@@ -116,7 +315,7 @@ function replayOrStop() {
 }
 
 samplesEl.addEventListener("click", (event) => {
-  const tr = event.target.closest("tr");
+  const tr = event.target.closest("tr[data-index]");
   if (tr) select(Number(tr.dataset.index));
 });
 
@@ -128,7 +327,7 @@ document.addEventListener("keydown", (event) => {
     if (target === volumeEl) return; // arrows adjust the focused volume slider
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const next = selected < 0 ? 0 : Math.min(Math.max(selected + step, 0), rows.length - 1);
+    const next = selected < 0 ? 0 : Math.min(Math.max(selected + step, 0), total - 1);
     if (next !== selected) select(next); // at either end of the list, stay quiet
   } else if (event.key === " ") {
     event.preventDefault(); // don't scroll, and don't press a focused button
@@ -226,12 +425,12 @@ function showVersions(detail) {
 async function chooseVersion(id, path) {
   try {
     await invoke("choose_version", { id, path });
-    const row = rows.find((r) => r.id === id);
-    if (row) {
-      row.path = path;
-      samplesEl.children[rows.indexOf(row)].lastElementChild.textContent = path;
+    for (const page of pages.values()) {
+      const row = Array.isArray(page) && page.find((r) => r.id === id);
+      if (row) row.path = path;
     }
-    if (rows[selected]?.id === id) {
+    renderRows();
+    if (rowAt(selected)?.id === id) {
       loadDetail(id);
       play(id);
     }
@@ -270,7 +469,8 @@ async function rescan() {
   statusEl.textContent = "Scanning…";
   try {
     const summary = await invoke("rescan");
-    showSamples(await invoke("list_samples"));
+    await showFilters(await invoke("library_filters"));
+    refreshList();
     statusEl.textContent = `${summary.samples_found.toLocaleString()} Samples found`;
   } catch (err) {
     statusEl.textContent = `Rescan failed: ${err}`;
@@ -317,5 +517,6 @@ rescanBtn.addEventListener("click", rescan);
 
 (async () => {
   showSettings(await invoke("get_settings"));
-  showSamples(await invoke("list_samples"));
+  await showFilters(await invoke("library_filters"));
+  refreshList();
 })().catch((err) => (statusEl.textContent = String(err)));

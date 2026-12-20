@@ -1,14 +1,16 @@
 //! The Sample Library core: every piece of domain behaviour sits behind the
 //! [`Core`] command interface, which the UI calls over IPC and tests call directly.
 
+mod auto_tagger;
 mod catalog;
 mod preview;
 mod scanner;
 mod wav;
 
+pub use auto_tagger::SoundType;
 use catalog::Catalog;
 use preview::PreviewCache;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -123,6 +125,78 @@ pub struct Peak {
 /// How many peaks a waveform has (unless the Sample has fewer frames).
 pub const WAVEFORM_POINTS: usize = 512;
 
+/// What the Library view asks for: one page of the Samples that match every
+/// given filter. Empty filters match everything.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct LibraryQuery {
+    /// Words that must each appear in the Sample's name or path (any case).
+    pub search: String,
+    /// Tag names the Sample must all have (Auto or User).
+    pub tags: Vec<String>,
+    /// Only Samples of this Pack.
+    pub pack: Option<String>,
+    /// Only Samples of this Sound Type.
+    pub sound_type: Option<SoundType>,
+    /// How many matching Samples to skip, in id order.
+    pub offset: usize,
+    /// The most rows to return.
+    pub limit: usize,
+}
+
+/// One page of the Library query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryPage {
+    pub rows: Vec<LibraryRow>,
+    /// How many Samples match the query, over every page.
+    pub total: usize,
+}
+
+/// One Sample as listed in the Library view, with its Sound Type and Tags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryRow {
+    /// The Sample's identity, as in [`SampleRow::id`].
+    pub id: String,
+    /// File name without extension.
+    pub name: String,
+    /// Library-relative path of the Sample's chosen Version, `/`-separated.
+    pub path: String,
+    /// Name of the Pack the Sample belongs to (without any format suffix).
+    pub pack: String,
+    /// How many Versions the Sample has.
+    pub version_count: usize,
+    /// The user's choice of Sound Type if they made one, else the inferred one.
+    pub sound_type: SoundType,
+    /// Every Tag on the Sample: Auto Tags first, then User Tags, each by name.
+    pub tags: Vec<Tag>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub source: TagSource,
+}
+
+/// Who applied a Tag: the app (an Auto Tag, regenerated on every Rescan) or
+/// the user (a User Tag, which nothing automatic changes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagSource {
+    Auto,
+    User,
+}
+
+/// The choices offered by the Library view's filters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryFilters {
+    /// Every Tag name on some Sample, alphabetically.
+    pub tags: Vec<String>,
+    /// Every Pack with Samples, alphabetically.
+    pub packs: Vec<String>,
+    /// Every Sound Type some Sample has, in the fixed list's order.
+    pub sound_types: Vec<SoundType>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanSummary {
     pub samples_found: usize,
@@ -216,6 +290,7 @@ impl Core {
         let root = self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?;
         let samples = scanner::scan(&root, &self.catalog.pack_folders()?)?;
         self.catalog.replace_samples(&samples)?;
+        self.catalog.replace_auto_tags(&samples)?;
         Ok(ScanSummary {
             samples_found: samples.len(),
         })
@@ -224,6 +299,17 @@ impl Core {
     /// Every Sample in the Library, ordered by id.
     pub fn list_samples(&self) -> Result<Vec<SampleRow>> {
         self.catalog.samples()
+    }
+
+    /// One page of the Samples matching the Library view's search and filters,
+    /// ordered by id, with their Sound Types and Tags.
+    pub fn query_library(&self, query: &LibraryQuery) -> Result<LibraryPage> {
+        self.catalog.query_library(query)
+    }
+
+    /// The Tags, Packs and Sound Types to offer in the Library view's filters.
+    pub fn library_filters(&self) -> Result<LibraryFilters> {
+        self.catalog.library_filters()
     }
 
     /// The facts about one Sample and its Versions, read from their files. `id`
