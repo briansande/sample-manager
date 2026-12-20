@@ -2,22 +2,31 @@
 //! [`Core`] command interface, which the UI calls over IPC and tests call directly.
 
 mod auto_tagger;
+mod card;
+mod card_namer;
+mod card_record;
 mod catalog;
 mod checks;
 mod crates;
 mod multisample;
 mod preview;
 mod scanner;
+mod upload;
 mod user_tags;
 mod wav;
 
 pub use auto_tagger::SoundType;
+pub use card::{CardChoice, Drive, Drives, SystemDrives};
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use crates::{Crate, CrateSample};
 use preview::PreviewCache;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub use upload::{
+    FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadProgress, UploadSource, UploadSummary,
+    UploadedFile,
+};
 pub use user_tags::TagTarget;
 
 #[derive(Debug, thiserror::Error)]
@@ -44,6 +53,25 @@ pub enum Error {
     LibraryRootChanged,
     #[error("a Tag needs a name")]
     BlankTagName,
+    #[error("no drive with volume identity {0:?} is plugged in")]
+    UnknownDrive(String),
+    #[error("no M8 Card is chosen yet; choose one first")]
+    NoCardChosen,
+    #[error("the M8 Card {0:?} is not plugged in")]
+    CardNotPlugged(String),
+    #[error(
+        "the Upload needs {} but the Card has only {} free; nothing was copied",
+        megabytes(*needed),
+        megabytes(*free)
+    )]
+    CardFull { needed: u64, free: u64 },
+    #[error("the Card's record file {0:?} cannot be read ({1}); nothing was copied")]
+    BadCardRecord(PathBuf, String),
+}
+
+/// Bytes as megabytes with one decimal, for messages.
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -61,6 +89,8 @@ pub struct Settings {
     /// Folder names skipped inside Packs, in the user's order. An entry ending
     /// in `*` matches any folder name starting with it; matching ignores case.
     pub skip_list: Vec<String>,
+    /// The user's M8 Card, once chosen; see [`Core::card`] for where it is now.
+    pub card: Option<CardChoice>,
 }
 
 /// One Sample as listed in the Library view.
@@ -338,16 +368,23 @@ impl RescanJob {
 pub struct Core {
     catalog: Catalog,
     preview: PreviewCache,
+    drives: Box<dyn Drives>,
 }
 
 impl Core {
     /// Open the core, keeping the Catalog and the preview caches in `data_dir`
-    /// (created if missing).
+    /// (created if missing), and looking for the Card among the PC's drives.
     pub fn open(data_dir: &Path) -> Result<Self> {
+        Self::open_with_drives(data_dir, Box::new(SystemDrives))
+    }
+
+    /// [`Core::open`], looking for the Card among `drives` instead.
+    pub fn open_with_drives(data_dir: &Path, drives: Box<dyn Drives>) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
         Ok(Core {
             catalog: Catalog::open(&data_dir.join("catalog.sqlite"))?,
             preview: PreviewCache::open(&data_dir.join("preview-cache"))?,
+            drives,
         })
     }
 
@@ -358,6 +395,7 @@ impl Core {
             audio_cache_limit: self.catalog.audio_cache_limit()?,
             pack_folders: self.catalog.pack_folders()?,
             skip_list: self.catalog.skip_list()?,
+            card: self.catalog.card_choice()?,
         })
     }
 

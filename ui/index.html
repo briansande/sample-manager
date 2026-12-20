@@ -25,6 +25,14 @@
         </label>
       </div>
     </section>
+    <section class="card-setup" aria-label="M8 Card">
+      <span class="label">M8 Card</span>
+      <span id="card-status">not chosen</span>
+      <button id="choose-card" type="button">Choose…</button>
+      <select id="drive-picker" aria-label="Drive to use as the M8 Card" hidden></select>
+      <button id="use-drive" type="button" class="primary" hidden>Use this drive</button>
+      <span id="upload-status" role="status" aria-live="polite"></span>
+    </section>
     <section id="pack-folders-section" class="pack-folders" aria-label="Folders marked as Packs" hidden>
       <span class="label">Marked as Packs</span>
       <ul id="pack-folders"></ul>
@@ -64,6 +72,7 @@
           <select id="add-to-crate-target"></select>
         </label>
         <button id="add-to-crate" type="button" disabled>Add</button>
+        <button id="upload-checked" type="button" class="primary" disabled>Upload checked to Card</button>
       </section>
       <form id="bulk-tag" class="bulk-tag" aria-label="User Tags in bulk">
         <label>User Tag
@@ -84,6 +93,7 @@
           <input id="rename-crate-name" type="text" aria-label="Crate name">
           <button type="submit">Rename</button>
         </form>
+        <button id="upload-crate" type="button" class="primary">Upload this Crate to Card</button>
         <button id="remove-from-crate" type="button">Remove checked from this Crate</button>
         <button id="delete-crate" type="button">Delete Crate</button>
         <div id="crate-missing" class="crate-missing" hidden>

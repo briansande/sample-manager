@@ -19,6 +19,8 @@ const MB = 1024 * 1024;
 // The selected row (see "Positions" below), or null.
 let selected = null;
 let libraryRoot = null;
+// The chosen M8 Card from the settings (`{ volume_id, label }`), or null.
+let cardChoice = null;
 
 function showSettings(settings) {
   rootEl.textContent = settings.library_root ?? "not set";
@@ -30,6 +32,7 @@ function showSettings(settings) {
   showSkipList(settings.skip_list);
   volumeEl.value = settings.preview_volume;
   player.volume = settings.preview_volume;
+  cardChoice = settings.card;
 }
 
 // --- Library list ------------------------------------------------------------
@@ -629,7 +632,8 @@ function formatChannels(channels) {
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * MB) return `${(bytes / MB).toFixed(1)} MB`;
+  return `${(bytes / (1024 * MB)).toFixed(1)} GB`;
 }
 
 // --- User Tags and Sound Type ---------------------------------------------------
@@ -891,6 +895,7 @@ async function refreshChecks() {
       ? "Nothing checked"
       : `${summary.count.toLocaleString()} checked, ${formatSize(summary.total_size)}`;
   clearChecksBtn.disabled = summary.count === 0;
+  uploadCheckedBtn.disabled = summary.count === 0 || uploading;
   addToCrateBtn.disabled = summary.count === 0 || crates.length === 0;
   removeFromCrateBtn.disabled = summary.count === 0;
 }
@@ -1084,6 +1089,92 @@ removeFromCrateBtn.addEventListener("click", async () => {
 
 showLibraryBtn.addEventListener("click", () => showLibrary().then(refreshChecks).catch(showError));
 
+// --- M8 Card and Upload ----------------------------------------------------------
+// The Card is chosen once and found again by its volume identity, whatever
+// drive letter it gets; its status is read again whenever the window regains
+// focus, so plugging it in while the app runs is noticed.
+
+const cardStatusEl = document.getElementById("card-status");
+const chooseCardBtn = document.getElementById("choose-card");
+const drivePickerEl = document.getElementById("drive-picker");
+const useDriveBtn = document.getElementById("use-drive");
+const uploadStatusEl = document.getElementById("upload-status");
+const uploadCheckedBtn = document.getElementById("upload-checked");
+const uploadCrateBtn = document.getElementById("upload-crate");
+let uploading = false;
+
+function driveName(drive) {
+  return `${drive.label ? `“${drive.label}” ` : ""}${drive.root}`;
+}
+
+async function refreshCard() {
+  if (!cardChoice) {
+    cardStatusEl.textContent = "not chosen";
+    return;
+  }
+  const card = await invoke("card");
+  cardStatusEl.textContent = card
+    ? `${driveName(card)}, ${formatSize(card.free_bytes)} free of ${formatSize(card.total_bytes)}`
+    : `“${cardChoice.label}” is not plugged in`;
+}
+
+async function pickDrive() {
+  const drives = await invoke("list_drives");
+  if (drives.length === 0) {
+    cardStatusEl.textContent = "no drives found: plug in the Card";
+    return;
+  }
+  drivePickerEl.replaceChildren(
+    ...drives.map((d) => {
+      const option = document.createElement("option");
+      option.value = d.volume_id;
+      option.textContent = `${driveName(d)}${d.removable ? "" : " (not removable)"}, ${formatSize(d.free_bytes)} free`;
+      return option;
+    }),
+  );
+  if (cardChoice && drives.some((d) => d.volume_id === cardChoice.volume_id)) drivePickerEl.value = cardChoice.volume_id;
+  drivePickerEl.hidden = useDriveBtn.hidden = false;
+}
+
+async function useDrive() {
+  await invoke("choose_card", { volumeId: drivePickerEl.value });
+  drivePickerEl.hidden = useDriveBtn.hidden = true;
+  showSettings(await invoke("get_settings"));
+  await refreshCard();
+}
+
+function describeUpload(summary) {
+  const parts = [`${summary.added.length} added`, `${summary.skipped.length} skipped (already on the Card)`, `${summary.failed.length} failed`];
+  const failures = summary.failed.map((f) => `${f.sample_id}: ${f.reason}`);
+  return [`Upload done: ${parts.join(", ")}.`, ...failures].join(" ");
+}
+
+/** Upload `source` (`{ kind: "checked" }` or `{ kind: "crate", crate_id }`) to the Card. */
+async function upload(source) {
+  uploading = uploadCheckedBtn.disabled = uploadCrateBtn.disabled = true;
+  uploadStatusEl.textContent = "Uploading…";
+  try {
+    uploadStatusEl.textContent = describeUpload(await invoke("upload", { source }));
+  } catch (err) {
+    uploadStatusEl.textContent = `Upload refused: ${err}`;
+  } finally {
+    uploading = uploadCrateBtn.disabled = false;
+    await refreshChecks();
+    await refreshCard();
+  }
+}
+
+window.__TAURI__.event.listen("upload-progress", ({ payload: p }) => {
+  if (uploading)
+    uploadStatusEl.textContent = `Uploading ${p.files_done} of ${p.files_total} (${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)})`;
+});
+
+chooseCardBtn.addEventListener("click", () => pickDrive().catch(showError));
+useDriveBtn.addEventListener("click", () => useDrive().catch(showError));
+uploadCheckedBtn.addEventListener("click", () => upload({ kind: "checked" }).catch(showError));
+uploadCrateBtn.addEventListener("click", () => upload({ kind: "crate", crate_id: currentCrate }).catch(showError));
+window.addEventListener("focus", () => refreshCard().catch(showError));
+
 markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));
 chooseBtn.addEventListener("click", () => chooseRoot().catch((err) => (statusEl.textContent = String(err))));
 rescanBtn.addEventListener("click", rescan);
@@ -1094,4 +1185,5 @@ rescanBtn.addEventListener("click", rescan);
   await showFilters(await invoke("library_filters"));
   refreshList();
   await loadChecksAndCrates();
+  await refreshCard();
 })().catch((err) => (statusEl.textContent = String(err)));

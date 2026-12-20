@@ -18,6 +18,7 @@ Use this to check a change in the real running app, beyond what the core tests s
   node scripts/drive-app.mjs --fake-library "countEl.textContent"
   ```
 
+- **A Card to Upload to**: `--fake-card` writes a fake M8 Card (songs, instruments, a hand-placed sample) to a temp folder, prints its path, and makes the app list it as the drive with volume identity `FAKE-CARD` (label `FAKE M8`, 1 GB free), alongside the PC's real drives. Choose it with `invoke("choose_card", { volumeId: "FAKE-CARD" })`. Upload runs in the background like a Rescan: click `#upload-checked`, then poll until `uploading` is false and read `#upload-status`.
 - **Folder picker**: the native dialog cannot be automated. Set the root with `invoke("set_library_root", { path })`, then call `showSettings(await invoke("get_settings"))` so the page reflects it (what `--library` does).
 - **Waiting on a Rescan**: click `#rescan`, then await a promise that polls until `rescanBtn.disabled` is false again.
 - **Rescan progress**: the walk runs in the background and sends `scan-progress` events (`stage`: `finding`, `reading`, `saving`), shown in `#scan-progress`; the status text stays `Scanning…` until it ends. Other commands answer during a scan.

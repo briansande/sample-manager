@@ -3,8 +3,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    CheckSummary, Core, Crate, CrateSample, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow,
-    Multisample, SampleDetail, SampleRow, ScanSummary, Settings, SoundType, TagTarget, Waveform,
+    CheckSummary, Core, Crate, CrateSample, Drive, Drives, LibraryFilters, LibraryPage,
+    LibraryQuery, LibraryRow, Multisample, SampleDetail, SampleRow, ScanSummary, Settings,
+    SoundType, SystemDrives, TagTarget, UploadPlan, UploadSource, UploadSummary, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -286,6 +287,96 @@ fn set_sound_type(
     with_core(&core, |c| c.set_sound_type(&id, sound_type))
 }
 
+/// The drives plugged into the PC, for choosing the M8 Card.
+#[tauri::command]
+fn list_drives(core: State<'_, SharedCore>) -> Result<Vec<Drive>, String> {
+    with_core(&core, |c| c.list_drives())
+}
+
+/// Remember a drive, by volume identity, as the user's M8 Card.
+#[tauri::command]
+fn choose_card(core: State<'_, SharedCore>, volume_id: String) -> Result<(), String> {
+    with_core(&core, |c| c.choose_card(&volume_id))
+}
+
+/// The chosen Card where it is mounted now, or `null` if it is not plugged in.
+#[tauri::command]
+fn card(core: State<'_, SharedCore>) -> Result<Option<Drive>, String> {
+    with_core(&core, |c| c.card())
+}
+
+/// What an Upload would do, without writing anything.
+#[tauri::command]
+async fn plan_upload(
+    core: State<'_, SharedCore>,
+    source: UploadSource,
+) -> Result<UploadPlan, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.plan_upload(&source)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Whether an Upload is running; only one runs at a time.
+static UPLOADING: AtomicBool = AtomicBool::new(false);
+
+/// Clears [`UPLOADING`] when the Upload ends, however it ends.
+struct UploadingGuard;
+
+impl Drop for UploadingGuard {
+    fn drop(&mut self) {
+        UPLOADING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Copies without holding the core, so previews keep working during an
+/// Upload. Progress is sent to the page as `upload-progress` events.
+#[tauri::command]
+async fn upload(
+    app: AppHandle,
+    core: State<'_, SharedCore>,
+    source: UploadSource,
+) -> Result<UploadSummary, String> {
+    if UPLOADING.swap(true, Ordering::SeqCst) {
+        return Err("an Upload is already running".into());
+    }
+    let guard = UploadingGuard;
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let job = with_core(&core, |c| c.start_upload(&source))?;
+        job.run(|progress| {
+            let _ = app.emit("upload-progress", progress);
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The PC's drives plus, for scripts/drive-app.mjs, a folder standing in for
+/// an M8 Card (`SAMPLE_LIBRARY_FAKE_CARD`), with 1 GB free.
+struct DrivesWithFakeCard(PathBuf);
+
+impl Drives for DrivesWithFakeCard {
+    fn list(&self) -> std::io::Result<Vec<Drive>> {
+        let mut drives = SystemDrives.list()?;
+        drives.insert(
+            0,
+            Drive {
+                root: self.0.clone(),
+                volume_id: "FAKE-CARD".into(),
+                label: "FAKE M8".into(),
+                removable: true,
+                free_bytes: 1 << 30,
+                total_bytes: 2 << 30,
+                cluster_size: 4096,
+            },
+        );
+        Ok(drives)
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -296,7 +387,13 @@ fn main() {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_data_dir()?,
             };
-            let core = Core::open(&data_dir)?;
+            let core = match std::env::var_os("SAMPLE_LIBRARY_FAKE_CARD") {
+                Some(card) => Core::open_with_drives(
+                    &data_dir,
+                    Box::new(DrivesWithFakeCard(PathBuf::from(card))),
+                )?,
+                None => Core::open(&data_dir)?,
+            };
             app.manage::<SharedCore>(Arc::new(Mutex::new(core)));
             Ok(())
         })
@@ -334,7 +431,12 @@ fn main() {
             add_user_tag,
             remove_user_tag,
             set_sound_type,
-            sound_types
+            sound_types,
+            list_drives,
+            choose_card,
+            card,
+            plan_upload,
+            upload
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

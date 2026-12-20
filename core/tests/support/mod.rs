@@ -2,9 +2,11 @@
 //! directory-tree hash for asserting that the Library is never modified.
 #![allow(dead_code)]
 
+use sample_library_core::{Drive, Drives};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 /// Format of a generated WAV file.
@@ -268,6 +270,10 @@ pub fn overwrite_keeping_modified_time(path: &Path, bytes: &[u8]) {
 pub fn tree_hash(root: &Path) -> String {
     let mut entries: Vec<PathBuf> = Vec::new();
     collect(root, root, &mut entries);
+    hash_entries(root, entries)
+}
+
+fn hash_entries(root: &Path, mut entries: Vec<PathBuf>) -> String {
     entries.sort();
     let mut hasher = Sha256::new();
     for rel in entries {
@@ -291,4 +297,91 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             collect(root, &path, out);
         }
     }
+}
+
+/// Drives the tests mount and unmount at will, standing in for the PC's real
+/// drives: each is a volume identity mounted at some folder (its "drive letter").
+#[derive(Clone, Default)]
+pub struct FakeDrives(Arc<Mutex<Vec<Drive>>>);
+
+impl FakeDrives {
+    /// Mount a volume at `root`, replacing any earlier mount of the same volume.
+    pub fn mount(&self, volume_id: &str, label: &str, root: &Path, free_bytes: u64) {
+        let mut drives = self.0.lock().unwrap();
+        drives.retain(|d| d.volume_id != volume_id);
+        drives.push(Drive {
+            root: root.to_path_buf(),
+            volume_id: volume_id.to_string(),
+            label: label.to_string(),
+            removable: true,
+            free_bytes,
+            total_bytes: 32 * GB,
+            cluster_size: CLUSTER,
+        });
+    }
+
+    /// Unplug a volume.
+    pub fn unmount(&self, volume_id: &str) {
+        self.0.lock().unwrap().retain(|d| d.volume_id != volume_id);
+    }
+}
+
+impl Drives for FakeDrives {
+    fn list(&self) -> std::io::Result<Vec<Drive>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+pub const GB: u64 = 1024 * 1024 * 1024;
+/// Allocation unit of every fake drive, as on a FAT32 SD card.
+pub const CLUSTER: u64 = 4096;
+
+/// A fake M8 Card in a temp dir, holding what a used Card holds outside the
+/// Managed Folder: songs, instruments and hand-placed samples. Those must be
+/// byte-identical after anything the app does.
+pub struct CardFixture {
+    dir: TempDir,
+}
+
+impl CardFixture {
+    /// A Card that has been used on the M8, with no Managed Folder yet.
+    pub fn used() -> Self {
+        let card = CardFixture {
+            dir: tempfile::tempdir().expect("create temp Card"),
+        };
+        for (rel, bytes) in [
+            ("Songs/Techno Jam.m8s", b"M8VERSION song".as_slice()),
+            ("Songs/Old/Sketch 1.m8s", b"M8VERSION song 2"),
+            ("Instruments/Acid Bass.m8i", b"M8VERSION instrument"),
+            ("Samples/Mine/kick.wav", &wav_bytes(WavFormat::MONO_16, 4)),
+            (
+                "Samples/Mine/Kick 01.wav",
+                &wav_bytes(WavFormat::MONO_16, 2),
+            ),
+            ("Themes/Dark.m8t", b"theme"),
+        ] {
+            let path = card.root().join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        card
+    }
+
+    /// The folder the Card is mounted at.
+    pub fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// A hash of everything on the Card outside the Managed Folder `/LIB`.
+    pub fn outside_lib_hash(&self) -> String {
+        tree_hash_except(self.root(), "LIB")
+    }
+}
+
+/// [`tree_hash`] leaving out one top-level entry and everything under it.
+pub fn tree_hash_except(root: &Path, skip: &str) -> String {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    collect(root, root, &mut entries);
+    entries.retain(|rel| rel.components().next().map(|c| c.as_os_str()) != Some(skip.as_ref()));
+    hash_entries(root, entries)
 }

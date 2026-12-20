@@ -1,7 +1,7 @@
 // Write a small fake Library of tiny valid WAVs, laid out like the real one:
 // vendor / Pack / WAV / hit folders, a "- 16bit" sibling Pack holding Versions,
 // a "- Legacy" Pack, DAW-copy folders the skip list drops, non-WAV files, and a
-// Multisample. For checking the running app; see docs/agents/running-the-app.md.
+// Multisample. Also exports makeCard, a fake M8 Card. For checking the running app; see docs/agents/running-the-app.md.
 //
 //   node scripts/make-library.mjs <folder>
 
@@ -54,6 +54,22 @@ const FILES = {
 
 export function makeLibrary(root) {
   for (const [rel, bytes] of Object.entries(FILES)) {
+    const file = join(root, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  }
+}
+
+/** What a used M8 Card holds outside the Managed Folder `/LIB`. */
+const CARD_FILES = {
+  "Songs/Techno Jam.m8s": Buffer.from("M8VERSION song"),
+  "Instruments/Acid Bass.m8i": Buffer.from("M8VERSION instrument"),
+  "Samples/Mine/kick.wav": wav(MONO_16),
+};
+
+/** Write a fake M8 Card: songs, instruments and hand-placed samples, no `/LIB`. */
+export function makeCard(root) {
+  for (const [rel, bytes] of Object.entries(CARD_FILES)) {
     const file = join(root, rel);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, bytes);

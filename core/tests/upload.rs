@@ -1,0 +1,320 @@
+mod support;
+
+use sample_library_core::{Core, Error, SoundType, UploadProgress, UploadSource, UploadedFile};
+use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, CLUSTER, GB};
+use tempfile::TempDir;
+
+const M8: &str = "1A2B-3C4D";
+const KICK: &str = "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav";
+const HAT: &str = "Vendor/808 From Mars/WAV/Hats/Closed/CH 01.WAV";
+
+/// A scanned Library and a used Card, chosen and plugged in with plenty of room.
+struct Setup {
+    library: LibraryFixture,
+    card: CardFixture,
+    drives: FakeDrives,
+    core: Core,
+    _data: TempDir,
+}
+
+fn setup(library: LibraryFixture) -> Setup {
+    let card = CardFixture::used();
+    let drives = FakeDrives::default();
+    drives.mount(M8, "M8", card.root(), GB);
+    let data = tempfile::tempdir().unwrap();
+    let core = Core::open_with_drives(data.path(), Box::new(drives.clone())).unwrap();
+    core.set_library_root(library.root()).unwrap();
+    core.rescan().unwrap();
+    core.choose_card(M8).unwrap();
+    Setup {
+        library,
+        card,
+        drives,
+        core,
+        _data: data,
+    }
+}
+
+fn ids(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+fn added(sample_id: &str, card_path: &str) -> UploadedFile {
+    UploadedFile {
+        sample_id: sample_id.to_string(),
+        card_path: card_path.to_string(),
+    }
+}
+
+#[test]
+fn uploading_the_checked_samples_copies_their_chosen_versions_into_sound_type_folders() {
+    let s = setup(LibraryFixture::typical());
+    let library_before = tree_hash(s.library.root());
+    let outside_before = s.card.outside_lib_hash();
+    s.core.check_samples(&ids(&[KICK, HAT])).unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(
+        summary.added,
+        vec![
+            added(HAT, "/LIB/HAT/808 CH 01.wav"),
+            added(KICK, "/LIB/KICK/808 Kick 01.wav"),
+        ]
+    );
+    assert_eq!(summary.skipped, Vec::<String>::new());
+    assert!(summary.failed.is_empty());
+    assert_eq!(
+        std::fs::read(s.card.root().join("LIB/KICK/808 Kick 01.wav")).unwrap(),
+        std::fs::read(s.library.root().join(KICK)).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(s.card.root().join("LIB/HAT/808 CH 01.wav")).unwrap(),
+        std::fs::read(s.library.root().join(HAT)).unwrap()
+    );
+    assert_eq!(s.card.outside_lib_hash(), outside_before);
+    assert_eq!(tree_hash(s.library.root()), library_before);
+}
+
+const KICK_16: &str = "Vendor/808 From Mars - 16bit/WAV/Kicks/Kick 01.wav";
+const LEGACY_KICK: &str = "Vendor/808 From Mars - Legacy/WAV/Kick 01.wav";
+const LEAD: &str = "Vendor/SID From Mars/WAV/Leads/Lead 01.wav";
+
+fn card_paths(summary: &sample_library_core::UploadSummary) -> Vec<&str> {
+    summary.added.iter().map(|f| f.card_path.as_str()).collect()
+}
+
+#[test]
+fn card_names_are_short_pack_prefixes_plus_cleaned_names() {
+    const CYMBAL: &str =
+        "V/808 From Mars/WAV/01. Individual Hits/14. Cymbal/Tape/Cym A 808 Tape Decay B 03.wav";
+    const SP_KICK: &str =
+        "V/SP 909 From Mars/WAV/01. Individual Hits/01. Bass Drum/BD C SP 909 11.wav";
+    const AMBIENCE: &str =
+        "V/Databenders_Toolkit - Samples From Mars/WAV/FX/FX_AMBIENCE/FX-Ambience-42.wav";
+    const LONG: &str = "V/Kawaii Dreams From Mars/WAV/Pads/Shimmering Glass Evolving Pad.wav";
+    let library = [CYMBAL, SP_KICK, AMBIENCE, LONG]
+        .iter()
+        .fold(LibraryFixture::empty(), |lib, rel| {
+            lib.wav(rel, WavFormat::MONO_16)
+        });
+    let s = setup(library);
+    s.core
+        .check_samples(&ids(&[CYMBAL, SP_KICK, AMBIENCE, LONG]))
+        .unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(
+        card_paths(&summary),
+        vec![
+            "/LIB/CYMBAL/808 Cym A Tape De 03.wav",
+            "/LIB/FX/Databe FX Ambienc 42.wav",
+            "/LIB/PAD/Kawaii Shimmering Gl.wav",
+            "/LIB/KICK/SP909 BD C 11.wav",
+        ]
+    );
+    for path in card_paths(&summary) {
+        let name = path.rsplit('/').next().unwrap();
+        assert!(name.len() <= 24, "{name:?} is longer than 24 characters");
+        assert!(s.card.root().join(&path[1..]).is_file());
+    }
+}
+
+#[test]
+fn names_already_in_the_folder_get_a_numeric_suffix() {
+    let s = setup(LibraryFixture::typical());
+    let hand_placed = s.card.root().join("LIB/KICK/808 KICK 01.wav");
+    std::fs::create_dir_all(hand_placed.parent().unwrap()).unwrap();
+    std::fs::write(&hand_placed, b"put here on the M8").unwrap();
+    s.core.check_samples(&ids(&[KICK])).unwrap();
+    s.core.upload(&UploadSource::Checked).unwrap();
+    s.core.clear_checks().unwrap();
+    s.core.check_samples(&ids(&[LEGACY_KICK])).unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(card_paths(&summary), vec!["/LIB/KICK/808 Kick 01-3.wav"]);
+    assert_eq!(std::fs::read(&hand_placed).unwrap(), b"put here on the M8");
+    assert!(s.card.root().join("LIB/KICK/808 Kick 01-2.wav").is_file());
+}
+
+#[test]
+fn uploading_a_crate_copies_all_its_samples() {
+    let s = setup(LibraryFixture::typical());
+    let techno = s.core.create_crate("Techno").unwrap();
+    s.core.add_to_crate(techno.id, &ids(&[KICK, LEAD])).unwrap();
+
+    let summary = s
+        .core
+        .upload(&UploadSource::Crate {
+            crate_id: techno.id,
+        })
+        .unwrap();
+
+    assert_eq!(
+        summary.added,
+        vec![
+            added(KICK, "/LIB/KICK/808 Kick 01.wav"),
+            added(LEAD, "/LIB/SYNTH/SID Lead 01.wav"),
+        ]
+    );
+    assert_eq!(
+        std::fs::read(s.card.root().join("LIB/SYNTH/SID Lead 01.wav")).unwrap(),
+        std::fs::read(s.library.root().join(LEAD)).unwrap()
+    );
+}
+
+#[test]
+fn the_chosen_version_is_the_one_copied() {
+    let s = setup(LibraryFixture::typical());
+    s.core.choose_version(KICK, KICK_16).unwrap();
+    s.core.check_samples(&ids(&[KICK])).unwrap();
+
+    s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(
+        std::fs::read(s.card.root().join("LIB/KICK/808 Kick 01.wav")).unwrap(),
+        std::fs::read(s.library.root().join(KICK_16)).unwrap()
+    );
+}
+
+#[test]
+fn the_record_file_maps_each_card_file_to_its_sample() {
+    let s = setup(LibraryFixture::typical());
+    s.core.choose_version(KICK, KICK_16).unwrap();
+    s.core.check_samples(&ids(&[KICK, HAT])).unwrap();
+    let before = now();
+
+    s.core.upload(&UploadSource::Checked).unwrap();
+
+    let record: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(s.card.root().join("LIB/sample-library.json")).unwrap(),
+    )
+    .unwrap();
+    let files = record["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let kick = files
+        .iter()
+        .find(|f| f["card_path"] == "/LIB/KICK/808 Kick 01.wav")
+        .unwrap();
+    assert_eq!(kick["sample_id"], KICK);
+    assert_eq!(kick["version_path"], KICK_16);
+    assert_eq!(kick["size"], 60);
+    let uploaded_at = kick["uploaded_at"].as_u64().unwrap();
+    assert!((before..=now()).contains(&uploaded_at));
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn samples_already_on_the_card_are_skipped() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK])).unwrap();
+    s.core.upload(&UploadSource::Checked).unwrap();
+    s.core.check_samples(&ids(&[HAT])).unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(card_paths(&summary), vec!["/LIB/HAT/808 CH 01.wav"]);
+    assert_eq!(summary.skipped, ids(&[KICK]));
+    assert!(!s.card.root().join("LIB/KICK/808 Kick 01-2.wav").exists());
+}
+
+#[test]
+fn an_upload_that_does_not_fit_is_refused_and_writes_nothing() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK, HAT])).unwrap();
+    let plan = s.core.plan_upload(&UploadSource::Checked).unwrap();
+    // Two files, the new LIB, KICK and HAT folders and the record file: one
+    // cluster each.
+    assert_eq!(plan.bytes_needed, 6 * CLUSTER);
+    s.drives
+        .mount(M8, "M8", s.card.root(), plan.bytes_needed - 1);
+    let card_before = tree_hash(s.card.root());
+
+    let result = s.core.upload(&UploadSource::Checked);
+
+    assert!(
+        matches!(result, Err(Error::CardFull { needed, free }) if needed == 6 * CLUSTER && free == 6 * CLUSTER - 1)
+    );
+    assert_eq!(tree_hash(s.card.root()), card_before);
+    assert!(!s.card.root().join("LIB").exists());
+}
+
+#[test]
+fn a_card_path_stays_fixed_when_the_sound_type_changes() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK])).unwrap();
+    s.core.upload(&UploadSource::Checked).unwrap();
+
+    s.core.set_sound_type(KICK, Some(SoundType::Perc)).unwrap();
+    s.core.check_samples(&ids(&[HAT])).unwrap();
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(summary.skipped, ids(&[KICK]));
+    assert!(s.card.root().join("LIB/KICK/808 Kick 01.wav").is_file());
+    assert!(!s.card.root().join("LIB/PERC").exists());
+}
+
+#[test]
+fn a_recorded_file_missing_from_the_card_goes_back_to_its_recorded_path() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK])).unwrap();
+    s.core.upload(&UploadSource::Checked).unwrap();
+    std::fs::remove_file(s.card.root().join("LIB/KICK/808 Kick 01.wav")).unwrap();
+    s.core.set_sound_type(KICK, Some(SoundType::Perc)).unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(card_paths(&summary), vec!["/LIB/KICK/808 Kick 01.wav"]);
+    assert!(s.card.root().join("LIB/KICK/808 Kick 01.wav").is_file());
+}
+
+#[test]
+fn progress_is_reported_after_each_file() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK, HAT])).unwrap();
+    let mut seen = Vec::new();
+
+    s.core
+        .start_upload(&UploadSource::Checked)
+        .unwrap()
+        .run(|p| seen.push(p))
+        .unwrap();
+
+    // The kick is 24-bit stereo (92 bytes), the hat 16-bit mono (60 bytes).
+    assert_eq!(
+        seen,
+        vec![
+            UploadProgress {
+                files_done: 1,
+                files_total: 2,
+                bytes_done: 60,
+                bytes_total: 152
+            },
+            UploadProgress {
+                files_done: 2,
+                files_total: 2,
+                bytes_done: 152,
+                bytes_total: 152
+            },
+        ]
+    );
+}
+
+#[test]
+fn uploading_needs_the_card_plugged_in() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK])).unwrap();
+    s.drives.unmount(M8);
+
+    let result = s.core.upload(&UploadSource::Checked);
+
+    assert!(matches!(result, Err(Error::CardNotPlugged(label)) if label == "M8"));
+}

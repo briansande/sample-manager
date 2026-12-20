@@ -250,7 +250,9 @@ h2 { font-family: var(--font); }
 .settings-more { margin-left: auto; display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; }
 .cache-limit, .volume { display: flex; align-items: center; gap: var(--space-1); color: var(--text-muted); white-space: nowrap; }
 .cache-limit input { width: 5.5em; text-align: right; }
-.pack-folders, .skip-list, .filters { flex-basis: 100%; }
+.pack-folders, .skip-list, .filters, .card-setup { flex-basis: 100%; }
+.card-setup { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+#card-status, #upload-status { color: var(--text-muted); }
 .pack-folders { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .pack-folders ul { display: contents; list-style: none; }
 .pack-folders li { font-family: var(--font); }

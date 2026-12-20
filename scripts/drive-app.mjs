@@ -2,7 +2,7 @@
 // printing each result. See docs/agents/running-the-app.md.
 //
 //   node scripts/drive-app.mjs [--real-data] [--keep-open]
-//     [--fake-library | --library <folder>] "<expr>" ["<expr>" ...]
+//     [--fake-library | --library <folder>] [--fake-card] "<expr>" ["<expr>" ...]
 //
 // Each expression runs in the app's page (promises are awaited) and its result
 // is printed as JSON. Expressions run in order in the same page, so later ones
@@ -10,7 +10,9 @@
 //
 // --library sets the Library Root to <folder> and waits for a Rescan before
 // the first expression; --fake-library does the same with a fresh fake
-// Library from scripts/make-library.mjs, deleted afterwards.
+// Library from scripts/make-library.mjs, deleted afterwards. --fake-card adds a
+// fresh fake M8 Card (a folder) to the drives the app lists, as volume
+// "FAKE-CARD"; its path is printed, and it is deleted afterwards.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -18,7 +20,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeLibrary } from "./make-library.mjs";
+import { makeCard, makeLibrary } from "./make-library.mjs";
 
 // A free port for WebView2's debugger, so several copies can be driven at once.
 const PORT = await new Promise((resolve, reject) => {
@@ -36,6 +38,7 @@ const args = process.argv.slice(2);
 const realData = args.includes("--real-data");
 const keepOpen = args.includes("--keep-open");
 const fakeLibrary = args.includes("--fake-library");
+const fakeCard = args.includes("--fake-card");
 const libraryAt = args.indexOf("--library");
 let library = libraryAt >= 0 ? args[libraryAt + 1] : null;
 const expressions = args.filter((a, i) => !a.startsWith("--") && i !== libraryAt + 1);
@@ -62,6 +65,12 @@ if (!existsSync(exe)) {
 const dataDir = realData ? null : mkdtempSync(join(tmpdir(), "sample-library-data-"));
 const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` };
 if (dataDir) env.SAMPLE_LIBRARY_DATA_DIR = dataDir;
+const cardDir = fakeCard ? mkdtempSync(join(tmpdir(), "sample-library-card-")) : null;
+if (cardDir) {
+  makeCard(cardDir);
+  env.SAMPLE_LIBRARY_FAKE_CARD = cardDir;
+  console.log(`> (fake Card at ${cardDir})`);
+}
 const app = spawn(exe, [], { env, stdio: "ignore" });
 
 async function pageSocketUrl() {
@@ -147,6 +156,7 @@ try {
     app.kill();
     if (dataDir) setTimeout(() => rmSync(dataDir, { recursive: true, force: true }), 1000);
     if (fakeDir) setTimeout(() => rmSync(fakeDir, { recursive: true, force: true }), 1000);
+    if (cardDir) setTimeout(() => rmSync(cardDir, { recursive: true, force: true }), 1000);
   }
 }
 process.exitCode = exitCode;

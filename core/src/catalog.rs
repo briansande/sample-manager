@@ -3,7 +3,7 @@
 mod library_query;
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
-use crate::{multisample, Multisample, MultisampleNote, Result, SampleRow};
+use crate::{multisample, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ const DEFAULT_PREVIEW_VOLUME: f64 = 0.8;
 const AUDIO_CACHE_LIMIT: &str = "audio_cache_limit";
 const DEFAULT_AUDIO_CACHE_LIMIT: u64 = 500 * 1024 * 1024;
 const SKIP_LIST: &str = "skip_list";
+const CARD_VOLUME_ID: &str = "card_volume_id";
+const CARD_LABEL: &str = "card_label";
 
 /// A Sample with its chosen Version: the user's choice while that file is still
 /// one of its Versions, otherwise the default (best) Version.
@@ -228,6 +230,15 @@ impl Catalog {
         Ok(rows)
     }
 
+    /// The size in bytes of the Version at a Library-relative path, as last scanned.
+    pub fn version_size(&self, path: &str) -> Result<u64> {
+        Ok(self.conn.query_row(
+            "SELECT file_size FROM versions WHERE path = ?1",
+            [path],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn choose_version(&self, sample_id: &str, path: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO chosen_versions (sample_id, path) VALUES (?1, ?2)
@@ -291,6 +302,26 @@ impl Catalog {
 
     pub fn set_skip_list(&self, entries: &[String]) -> Result<()> {
         Self::set_setting(&self.conn, SKIP_LIST, &entries.join("\n"))
+    }
+
+    /// The user's chosen Card, if any.
+    pub fn card_choice(&self) -> Result<Option<CardChoice>> {
+        Ok(match self.setting(CARD_VOLUME_ID)? {
+            Some(volume_id) => Some(CardChoice {
+                volume_id,
+                label: self.setting(CARD_LABEL)?.unwrap_or_default(),
+            }),
+            None => None,
+        })
+    }
+
+    /// Remember the user's chosen Card.
+    pub fn set_card_choice(&self, choice: &CardChoice) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        Self::set_setting(&tx, CARD_VOLUME_ID, &choice.volume_id)?;
+        Self::set_setting(&tx, CARD_LABEL, &choice.label)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn library_root(&self) -> Result<Option<PathBuf>> {
