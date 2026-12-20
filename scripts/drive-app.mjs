@@ -9,11 +9,20 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PORT = 9333;
+// A free port for WebView2's debugger, so several copies can be driven at once.
+const PORT = await new Promise((resolve, reject) => {
+  const server = createServer();
+  server.on("error", reject);
+  server.listen(0, "127.0.0.1", () => {
+    const { port } = server.address();
+    server.close(() => resolve(port));
+  });
+});
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const exe = join(repo, "target", "debug", "sample_library_app.exe");
 

@@ -1,0 +1,3 @@
+#!/bin/sh
+# A merge without conflicts skips pre-commit; run the same checks.
+exec "$(dirname "$0")/pre-commit"

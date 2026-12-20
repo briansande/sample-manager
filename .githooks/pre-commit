@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs before every `git commit`; a failing check blocks the commit.
+# Enabled per clone with: git config core.hooksPath .githooks
+set -e
+export PATH="$HOME/.cargo/bin:$PATH"
+
+echo "pre-commit: checking for leftover merge conflict markers..."
+if git grep --cached -n -E '^(<<<<<<<|>>>>>>>)( |$)' -- . ':!*.md'; then
+  echo "pre-commit: resolve the conflict markers above."; exit 1
+fi
+
+echo "pre-commit: checking JavaScript syntax..."
+for f in $(git ls-files 'ui/*.js' 'scripts/*.mjs'); do node --check "$f"; done
+
+echo "pre-commit: checking formatting..."
+cargo fmt --all --check || { echo "pre-commit: run 'cargo fmt --all' and commit."; exit 1; }
+
+echo "pre-commit: running clippy..."
+cargo clippy --workspace --all-targets --quiet -- -D warnings
+
+echo "pre-commit: running tests..."
+cargo test --workspace --quiet
+
+echo "pre-commit: all checks passed."

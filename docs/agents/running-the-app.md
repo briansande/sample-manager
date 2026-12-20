@@ -4,7 +4,7 @@ Use this to check a change in the real running app, beyond what the core tests s
 
 ## Steps
 
-1. Build: `cargo build -p sample_library_app`.
+1. Build: `cargo build -p sample_library_app`. The UI in `ui/` is built into the app, so rebuild after every UI edit too.
 2. Drive: `node scripts/drive-app.mjs "<expr>" ...`. The script starts the app with WebView2's debug port open, runs each expression in the page (promises are awaited), prints each result as JSON, then closes the app.
 3. Done when every expression's printed result matches what the change should produce.
 
@@ -23,4 +23,6 @@ Use this to check a change in the real running app, beyond what the core tests s
   ```
 
 - **Rescan progress**: the walk runs in the background and sends `scan-progress` events (`stage`: `finding`, `reading`, `saving`), shown in `#scan-progress`; the status text stays `Scanning…` until it ends. Other commands answer during a scan.
-- **Port**: 9333. A copy of the app left open (`--keep-open`) holds it; stop that copy before driving again.
+- **Port**: each run picks a free debug port, so several copies can be driven at once.
+- **Reloading**: `location.reload()` in an expression hangs the driver. Run the script again for a fresh page.
+- **Playback**: driven windows block autoplay, so `player.paused` stays true. Check that a Sample was sent to the player with `player.src`.
