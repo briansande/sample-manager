@@ -54,6 +54,7 @@ function showSamples(newRows) {
     pack.textContent = row.pack;
     path.textContent = row.path;
     tr.append(name, pack, path);
+    tr.prepend(checkCell(row.id));
     fragment.append(tr);
   });
   samplesEl.replaceChildren(fragment);
@@ -116,6 +117,7 @@ function replayOrStop() {
 }
 
 samplesEl.addEventListener("click", (event) => {
+  if (event.target.matches("input[type=checkbox]")) return; // checking doesn't select
   const tr = event.target.closest("tr");
   if (tr) select(Number(tr.dataset.index));
 });
@@ -271,6 +273,7 @@ async function rescan() {
   try {
     const summary = await invoke("rescan");
     showSamples(await invoke("list_samples"));
+    await afterRescan();
     statusEl.textContent = `${summary.samples_found.toLocaleString()} Samples found`;
   } catch (err) {
     statusEl.textContent = `Rescan failed: ${err}`;
@@ -311,6 +314,241 @@ async function unmarkPack(folder) {
   statusEl.textContent = "Unmarked. Rescan to apply.";
 }
 
+// --- Checking ------------------------------------------------------------------
+// The core holds the checks; the UI mirrors their identities to draw the boxes.
+
+const checkSummaryEl = document.getElementById("check-summary");
+const clearChecksBtn = document.getElementById("clear-checks");
+let checked = new Set();
+
+/** The checkbox cell at the start of a Sample row. */
+function checkCell(id) {
+  const td = document.createElement("td");
+  td.className = "check";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.dataset.id = id;
+  box.checked = checked.has(id);
+  box.setAttribute("aria-label", "Check");
+  box.addEventListener("change", () => {
+    box.blur(); // so the arrow keys go back to moving through the list
+    setChecked([id], box.checked).catch(showError);
+  });
+  td.append(box);
+  return td;
+}
+
+async function setChecked(ids, on) {
+  await invoke(on ? "check_samples" : "uncheck_samples", { ids });
+  await refreshChecks();
+}
+
+/** Reload the checks from the core and redraw the boxes and the summary. */
+async function refreshChecks() {
+  checked = new Set(await invoke("checked_samples"));
+  for (const box of samplesEl.querySelectorAll("input[type=checkbox]")) {
+    box.checked = checked.has(box.dataset.id);
+  }
+  const summary = await invoke("check_summary");
+  checkSummaryEl.textContent =
+    summary.count === 0
+      ? "Nothing checked"
+      : `${summary.count.toLocaleString()} checked, ${formatSize(summary.total_size)}`;
+  clearChecksBtn.disabled = summary.count === 0;
+  addToCrateBtn.disabled = summary.count === 0 || crates.length === 0;
+  removeFromCrateBtn.disabled = summary.count === 0;
+}
+
+clearChecksBtn.addEventListener("click", () =>
+  invoke("clear_checks").then(refreshChecks).catch(showError),
+);
+
+// --- Crates --------------------------------------------------------------------
+
+const crateListEl = document.getElementById("crate-list");
+const crateViewEl = document.getElementById("crate-view");
+const showLibraryBtn = document.getElementById("show-library");
+const addToCrateTarget = document.getElementById("add-to-crate-target");
+const addToCrateBtn = document.getElementById("add-to-crate");
+const removeFromCrateBtn = document.getElementById("remove-from-crate");
+const deleteCrateBtn = document.getElementById("delete-crate");
+const libraryEmptyText = emptyEl.textContent;
+
+let crates = [];
+// The id of the Crate being viewed, or null for the Library view.
+let currentCrate = null;
+
+function showError(err) {
+  statusEl.textContent = String(err);
+}
+
+async function loadChecksAndCrates() {
+  await refreshCrates();
+  await refreshChecks();
+}
+
+/** After a Rescan the Library view is shown; checks and Crates may have changed. */
+async function afterRescan() {
+  currentCrate = null;
+  crateViewEl.hidden = true;
+  emptyEl.textContent = libraryEmptyText;
+  emptyEl.hidden = rows.length > 0;
+  await loadChecksAndCrates();
+}
+
+/** Reload the Crate list in the side panel and the "Add checked to" picker. */
+async function refreshCrates() {
+  crates = await invoke("list_crates");
+  showLibraryBtn.classList.toggle("current", currentCrate == null);
+  crateListEl.replaceChildren(
+    ...crates.map((c) => {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "crate-link";
+      button.classList.toggle("current", c.id === currentCrate);
+      button.dataset.crateId = c.id;
+      button.textContent = c.name;
+      const count = document.createElement("span");
+      count.className = "count";
+      count.textContent = c.sample_count;
+      button.append(count);
+      button.addEventListener("click", () => showCrate(c.id).catch(showError));
+      li.append(button);
+      return li;
+    }),
+  );
+  const keep = addToCrateTarget.value;
+  addToCrateTarget.replaceChildren(
+    ...crates.map((c) => {
+      const option = document.createElement("option");
+      option.value = c.id;
+      option.textContent = c.name;
+      return option;
+    }),
+  );
+  if (crates.some((c) => String(c.id) === keep)) addToCrateTarget.value = keep;
+  if (currentCrate != null) addToCrateTarget.value = String(currentCrate);
+  addToCrateTarget.disabled = crates.length === 0;
+  addToCrateBtn.disabled = checked.size === 0 || crates.length === 0;
+}
+
+/** The Library view: every Sample. */
+async function showLibrary() {
+  currentCrate = null;
+  crateViewEl.hidden = true;
+  showSamples(await invoke("list_samples"));
+  emptyEl.textContent = libraryEmptyText;
+  emptyEl.hidden = rows.length > 0;
+  await refreshCrates();
+}
+
+/**
+ * The Crate view: the Crate's Samples in the same list as the Library, so they
+ * are auditioned the same way; members missing from the Library are listed apart.
+ */
+async function showCrate(id) {
+  const members = await invoke("crate_samples", { crateId: id });
+  const crate = crates.find((c) => c.id === id);
+  currentCrate = id;
+  crateViewEl.hidden = false;
+  document.getElementById("crate-name").textContent = crate?.name ?? "";
+  document.getElementById("rename-crate-name").value = crate?.name ?? "";
+  resetDeleteButton();
+  showSamples(members.filter((m) => m.sample).map((m) => m.sample));
+  emptyEl.textContent = "This Crate is empty. Check Samples in the Library, then add them here.";
+  emptyEl.hidden = members.length > 0;
+  const missing = members.filter((m) => !m.sample);
+  document.getElementById("crate-missing").hidden = missing.length === 0;
+  document.getElementById("crate-missing-list").replaceChildren(
+    ...missing.map((m) => {
+      const li = document.createElement("li");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () =>
+        invoke("remove_from_crate", { crateId: id, ids: [m.id] })
+          .then(() => showCrate(id))
+          .catch(showError),
+      );
+      li.append(m.id, " ", remove);
+      return li;
+    }),
+  );
+  await refreshCrates();
+}
+
+document.getElementById("new-crate").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = document.getElementById("new-crate-name");
+  try {
+    const crate = await invoke("create_crate", { name: input.value });
+    input.value = "";
+    input.blur();
+    await refreshCrates();
+    addToCrateTarget.value = String(crate.id);
+  } catch (err) {
+    showError(err);
+  }
+});
+
+document.getElementById("rename-crate").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = document.getElementById("rename-crate-name");
+  try {
+    await invoke("rename_crate", { crateId: currentCrate, name: input.value });
+    input.blur();
+    await refreshCrates();
+    await showCrate(currentCrate);
+  } catch (err) {
+    showError(err);
+  }
+});
+
+// Deleting asks for a second click, so one slip can't lose a Crate.
+function resetDeleteButton() {
+  deleteCrateBtn.textContent = "Delete Crate";
+  delete deleteCrateBtn.dataset.armed;
+}
+
+deleteCrateBtn.addEventListener("click", async () => {
+  if (!deleteCrateBtn.dataset.armed) {
+    deleteCrateBtn.textContent = "Click again to delete this Crate";
+    deleteCrateBtn.dataset.armed = "true";
+    return;
+  }
+  try {
+    await invoke("delete_crate", { crateId: currentCrate });
+    await showLibrary();
+    await refreshChecks();
+  } catch (err) {
+    showError(err);
+  }
+});
+
+addToCrateBtn.addEventListener("click", async () => {
+  const crateId = Number(addToCrateTarget.value);
+  try {
+    await invoke("add_checked_to_crate", { crateId });
+    if (currentCrate === crateId) await showCrate(crateId);
+    else await refreshCrates();
+    statusEl.textContent = `Added to ${crates.find((c) => c.id === crateId)?.name}`;
+  } catch (err) {
+    showError(err);
+  }
+});
+
+removeFromCrateBtn.addEventListener("click", async () => {
+  try {
+    await invoke("remove_from_crate", { crateId: currentCrate, ids: [...checked] });
+    await showCrate(currentCrate);
+  } catch (err) {
+    showError(err);
+  }
+});
+
+showLibraryBtn.addEventListener("click", () => showLibrary().then(refreshChecks).catch(showError));
+
 markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));
 chooseBtn.addEventListener("click", () => chooseRoot().catch((err) => (statusEl.textContent = String(err))));
 rescanBtn.addEventListener("click", rescan);
@@ -318,4 +556,5 @@ rescanBtn.addEventListener("click", rescan);
 (async () => {
   showSettings(await invoke("get_settings"));
   showSamples(await invoke("list_samples"));
+  await loadChecksAndCrates();
 })().catch((err) => (statusEl.textContent = String(err)));

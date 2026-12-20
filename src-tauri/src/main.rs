@@ -2,7 +2,10 @@
 //! the core command interface in `sample_library_core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings, Waveform};
+use sample_library_core::{
+    CheckSummary, Core, Crate, CrateSample, SampleDetail, SampleRow, ScanSummary, Settings,
+    Waveform,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
@@ -107,6 +110,80 @@ fn set_audio_cache_limit(core: State<'_, SharedCore>, bytes: u64) -> Result<(), 
     with_core(&core, |c| c.set_audio_cache_limit(bytes))
 }
 
+/// `ids` are Sample identities, as listed by `list_samples`.
+#[tauri::command]
+fn check_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), String> {
+    with_core(&core, |c| c.check_samples(&ids))
+}
+
+#[tauri::command]
+fn uncheck_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), String> {
+    with_core(&core, |c| c.uncheck_samples(&ids))
+}
+
+#[tauri::command]
+fn clear_checks(core: State<'_, SharedCore>) -> Result<(), String> {
+    with_core(&core, |c| c.clear_checks())
+}
+
+#[tauri::command]
+fn checked_samples(core: State<'_, SharedCore>) -> Result<Vec<String>, String> {
+    with_core(&core, |c| c.checked_samples())
+}
+
+#[tauri::command]
+fn check_summary(core: State<'_, SharedCore>) -> Result<CheckSummary, String> {
+    with_core(&core, |c| c.check_summary())
+}
+
+#[tauri::command]
+fn list_crates(core: State<'_, SharedCore>) -> Result<Vec<Crate>, String> {
+    with_core(&core, |c| c.list_crates())
+}
+
+#[tauri::command]
+fn create_crate(core: State<'_, SharedCore>, name: String) -> Result<Crate, String> {
+    with_core(&core, |c| c.create_crate(&name))
+}
+
+#[tauri::command]
+fn rename_crate(core: State<'_, SharedCore>, crate_id: i64, name: String) -> Result<(), String> {
+    with_core(&core, |c| c.rename_crate(crate_id, &name))
+}
+
+#[tauri::command]
+fn delete_crate(core: State<'_, SharedCore>, crate_id: i64) -> Result<(), String> {
+    with_core(&core, |c| c.delete_crate(crate_id))
+}
+
+#[tauri::command]
+fn add_to_crate(
+    core: State<'_, SharedCore>,
+    crate_id: i64,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    with_core(&core, |c| c.add_to_crate(crate_id, &ids))
+}
+
+#[tauri::command]
+fn add_checked_to_crate(core: State<'_, SharedCore>, crate_id: i64) -> Result<(), String> {
+    with_core(&core, |c| c.add_checked_to_crate(crate_id))
+}
+
+#[tauri::command]
+fn remove_from_crate(
+    core: State<'_, SharedCore>,
+    crate_id: i64,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    with_core(&core, |c| c.remove_from_crate(crate_id, &ids))
+}
+
+#[tauri::command]
+fn crate_samples(core: State<'_, SharedCore>, crate_id: i64) -> Result<Vec<CrateSample>, String> {
+    with_core(&core, |c| c.crate_samples(crate_id))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -133,7 +210,20 @@ fn main() {
             unmark_pack,
             preview_file,
             set_preview_volume,
-            set_audio_cache_limit
+            set_audio_cache_limit,
+            check_samples,
+            uncheck_samples,
+            clear_checks,
+            checked_samples,
+            check_summary,
+            list_crates,
+            create_crate,
+            rename_crate,
+            delete_crate,
+            add_to_crate,
+            add_checked_to_crate,
+            remove_from_crate,
+            crate_samples
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

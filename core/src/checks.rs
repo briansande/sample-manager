@@ -1,0 +1,97 @@
+//! Checking: the set of Samples the user has ticked in the Library view, to
+//! add to a Crate or to Upload. Checks are kept in the Catalog, keyed by Sample
+//! identity, so they survive restarts and Rescans.
+
+use crate::{Core, Error, Result};
+use rusqlite::{params, Connection};
+use serde::Serialize;
+
+/// What is checked, as shown under the Library list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckSummary {
+    /// How many checked Samples are in the Library.
+    pub count: usize,
+    /// Bytes of the chosen Version of every checked Sample: what an Upload of
+    /// them would copy.
+    pub total_size: u64,
+}
+
+pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "-- User choices: kept across Rescans, keyed by Sample identity.
+        CREATE TABLE IF NOT EXISTS checks (
+            sample_id TEXT PRIMARY KEY
+        );",
+    )
+}
+
+/// Checked Samples that are in the Library now. A check on a Sample that a
+/// Rescan no longer finds is kept, and counts again if the Sample comes back.
+const CHECKED: &str =
+    "SELECT s.id, s.default_path FROM checks k JOIN samples s ON s.id = k.sample_id";
+
+impl Core {
+    /// Check Samples by identity. Checking a checked Sample changes nothing.
+    /// Fails, checking none of them, if any is not in the Catalog.
+    pub fn check_samples(&self, ids: &[String]) -> Result<()> {
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        for id in ids {
+            if self.catalog.sample(id)?.is_none() {
+                return Err(Error::UnknownSample(id.clone()));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO checks (sample_id) VALUES (?1)",
+                params![id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Uncheck Samples by identity; unchecked or unknown ones are ignored.
+    pub fn uncheck_samples(&self, ids: &[String]) -> Result<()> {
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM checks WHERE sample_id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Uncheck every Sample.
+    pub fn clear_checks(&self) -> Result<()> {
+        self.catalog.conn.execute("DELETE FROM checks", [])?;
+        Ok(())
+    }
+
+    /// Identities of the checked Samples in the Library, ordered by id.
+    pub fn checked_samples(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .catalog
+            .conn
+            .prepare(&format!("{CHECKED} ORDER BY s.id"))?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// How many Samples are checked and the total size of their chosen Versions.
+    pub fn check_summary(&self) -> Result<CheckSummary> {
+        let (count, total_size): (i64, i64) = self.catalog.conn.query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(v.file_size), 0)
+                 FROM ({CHECKED}) k
+                 LEFT JOIN chosen_versions c ON c.sample_id = k.id
+                 LEFT JOIN versions cv ON cv.path = c.path AND cv.sample_id = k.id
+                 JOIN versions v ON v.path = COALESCE(cv.path, k.default_path)"
+            ),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(CheckSummary {
+            count: count as usize,
+            total_size: total_size as u64,
+        })
+    }
+}

@@ -1,0 +1,194 @@
+//! Crates: named, user-curated sets of Samples. Membership is kept in the
+//! Catalog, keyed by Sample identity, so it survives Rescans; a member that a
+//! Rescan no longer finds stays in the Crate, flagged, until it returns or the
+//! user removes it. Crates never touch the Library or the Card.
+
+use crate::{Core, Error, Result, SampleRow};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+
+/// A Crate as listed in the Crate panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Crate {
+    /// Stable while the Crate exists; commands address a Crate by it.
+    pub id: i64,
+    pub name: String,
+    /// How many Samples the Crate holds, including any missing from the Library.
+    pub sample_count: usize,
+}
+
+/// One member of a Crate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CrateSample {
+    /// The Sample's identity, as in [`SampleRow::id`].
+    pub id: String,
+    /// The Sample as the Library lists it, or `None` if the last Rescan did not
+    /// find it.
+    pub sample: Option<SampleRow>,
+}
+
+pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "-- User choices: kept across Rescans, keyed by Sample identity.
+        CREATE TABLE IF NOT EXISTS crates (
+            id   INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE
+        );
+        CREATE TABLE IF NOT EXISTS crate_samples (
+            crate_id  INTEGER NOT NULL,
+            sample_id TEXT NOT NULL,
+            PRIMARY KEY (crate_id, sample_id)
+        );",
+    )
+}
+
+/// A Crate name with surrounding spaces removed; it may not be blank.
+fn crate_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::BlankCrateName);
+    }
+    Ok(name)
+}
+
+impl Core {
+    /// Create an empty Crate. Names are unique, ignoring case.
+    pub fn create_crate(&self, name: &str) -> Result<Crate> {
+        let name = crate_name(name)?;
+        self.ensure_crate_name_free(name, None)?;
+        self.catalog
+            .conn
+            .execute("INSERT INTO crates (name) VALUES (?1)", [name])?;
+        Ok(Crate {
+            id: self.catalog.conn.last_insert_rowid(),
+            name: name.to_string(),
+            sample_count: 0,
+        })
+    }
+
+    /// Rename a Crate. Its Samples stay in it.
+    pub fn rename_crate(&self, id: i64, name: &str) -> Result<()> {
+        self.ensure_crate(id)?;
+        let name = crate_name(name)?;
+        self.ensure_crate_name_free(name, Some(id))?;
+        self.catalog.conn.execute(
+            "UPDATE crates SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
+        Ok(())
+    }
+
+    /// Delete a Crate. Its Samples stay in the Library and in other Crates.
+    pub fn delete_crate(&self, id: i64) -> Result<()> {
+        self.ensure_crate(id)?;
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM crate_samples WHERE crate_id = ?1", [id])?;
+        tx.execute("DELETE FROM crates WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every Crate, ordered by name ignoring case.
+    pub fn list_crates(&self) -> Result<Vec<Crate>> {
+        let mut stmt = self.catalog.conn.prepare(
+            "SELECT c.id, c.name, COUNT(m.sample_id) FROM crates c
+             LEFT JOIN crate_samples m ON m.crate_id = c.id
+             GROUP BY c.id ORDER BY c.name, c.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Crate {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    sample_count: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Add Samples to a Crate by identity; ones already in it are left as they
+    /// are. Fails, adding none of them, if any is not in the Catalog.
+    pub fn add_to_crate(&self, id: i64, sample_ids: &[String]) -> Result<()> {
+        self.ensure_crate(id)?;
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        for sample_id in sample_ids {
+            if self.catalog.sample(sample_id)?.is_none() {
+                return Err(Error::UnknownSample(sample_id.clone()));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id) VALUES (?1, ?2)",
+                params![id, sample_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Add the checked Samples to a Crate. The checks stay as they are.
+    pub fn add_checked_to_crate(&self, id: i64) -> Result<()> {
+        let checked = self.checked_samples()?;
+        self.add_to_crate(id, &checked)
+    }
+
+    /// Remove Samples from a Crate by identity, whether or not they are still
+    /// in the Library; ones not in it are ignored.
+    pub fn remove_from_crate(&self, id: i64, sample_ids: &[String]) -> Result<()> {
+        self.ensure_crate(id)?;
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        for sample_id in sample_ids {
+            tx.execute(
+                "DELETE FROM crate_samples WHERE crate_id = ?1 AND sample_id = ?2",
+                params![id, sample_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A Crate's Samples, ordered by id, each with its Library row unless the
+    /// last Rescan did not find it.
+    pub fn crate_samples(&self, id: i64) -> Result<Vec<CrateSample>> {
+        self.ensure_crate(id)?;
+        let mut stmt = self.catalog.conn.prepare(
+            "SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id",
+        )?;
+        let ids = stmt
+            .query_map([id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.into_iter()
+            .map(|id| {
+                Ok(CrateSample {
+                    sample: self.catalog.sample(&id)?,
+                    id,
+                })
+            })
+            .collect()
+    }
+
+    fn ensure_crate(&self, id: i64) -> Result<()> {
+        self.catalog
+            .conn
+            .query_row("SELECT 1 FROM crates WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .ok_or(Error::UnknownCrate(id))
+    }
+
+    /// Fails if another Crate than `except` has `name`, ignoring case.
+    fn ensure_crate_name_free(&self, name: &str, except: Option<i64>) -> Result<()> {
+        let taken = self
+            .catalog
+            .conn
+            .query_row(
+                "SELECT id FROM crates WHERE name = ?1 COLLATE NOCASE",
+                [name],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some_and(|other| Some(other) != except);
+        if taken {
+            return Err(Error::CrateNameTaken(name.to_string()));
+        }
+        Ok(())
+    }
+}
