@@ -2,7 +2,9 @@
 //! the core command interface in `sample_library_core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings, Waveform};
+use sample_library_core::{
+    Core, Multisample, SampleDetail, SampleRow, ScanSummary, Settings, Waveform,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
@@ -41,6 +43,13 @@ async fn rescan(core: State<'_, SharedCore>) -> Result<ScanSummary, String> {
 #[tauri::command]
 fn list_samples(core: State<'_, SharedCore>) -> Result<Vec<SampleRow>, String> {
     with_core(&core, |c| c.list_samples())
+}
+
+/// Every Multisample with its notes in pitch order; each note is also a Sample
+/// in `list_samples`.
+#[tauri::command]
+fn list_multisamples(core: State<'_, SharedCore>) -> Result<Vec<Multisample>, String> {
+    with_core(&core, |c| c.list_multisamples())
 }
 
 /// `id` is a Sample's identity, as listed by `list_samples`.
@@ -133,7 +142,8 @@ fn main() {
             unmark_pack,
             preview_file,
             set_preview_volume,
-            set_audio_cache_limit
+            set_audio_cache_limit,
+            list_multisamples
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

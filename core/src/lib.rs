@@ -2,6 +2,7 @@
 //! [`Core`] command interface, which the UI calls over IPC and tests call directly.
 
 mod catalog;
+mod multisample;
 mod preview;
 mod scanner;
 mod wav;
@@ -123,6 +124,31 @@ pub struct Peak {
 /// How many peaks a waveform has (unless the Sample has fewer frames).
 pub const WAVEFORM_POINTS: usize = 512;
 
+/// A group of Samples that are the same sound recorded at successive pitches,
+/// found in one folder by their shared base name and note-name suffixes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Multisample {
+    /// The Multisample's identity: its notes' folder plus its name, `/`-separated.
+    pub id: String,
+    /// The notes' shared base name, e.g. "DeepPlanet_SH5".
+    pub name: String,
+    /// Name of the Pack its notes belong to.
+    pub pack: String,
+    /// Its notes, lowest pitch first.
+    pub notes: Vec<MultisampleNote>,
+}
+
+/// One note of a Multisample: an ordinary Sample, addressed by its id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MultisampleNote {
+    /// The note's Sample identity, as in [`SampleRow::id`].
+    pub sample_id: String,
+    /// The note name as written in the file name, e.g. "F#6" or "C-2".
+    pub note: String,
+    /// Semitones above C-2; orders the notes.
+    pub pitch: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanSummary {
     pub samples_found: usize,
@@ -216,6 +242,7 @@ impl Core {
         let root = self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?;
         let samples = scanner::scan(&root, &self.catalog.pack_folders()?)?;
         self.catalog.replace_samples(&samples)?;
+        self.catalog.regroup_multisamples()?;
         Ok(ScanSummary {
             samples_found: samples.len(),
         })
@@ -295,6 +322,14 @@ impl Core {
             });
         }
         self.catalog.choose_version(&row.id, path)
+    }
+
+    /// Every Multisample in the Library, ordered by id, each with its notes in
+    /// pitch order. Each note is also an ordinary Sample in
+    /// [`Core::list_samples`]; the Library view shows a Multisample as one row
+    /// in place of its notes.
+    pub fn list_multisamples(&self) -> Result<Vec<Multisample>> {
+        self.catalog.multisamples()
     }
 
     fn known_sample(&self, id: &str) -> Result<SampleRow> {

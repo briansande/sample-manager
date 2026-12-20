@@ -38,3 +38,8 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .versions { margin: 12px 0 0; padding: 6px 10px; border: 1px solid #8884; border-radius: 4px; }
 .versions label { display: block; padding: 2px 0; }
 .versions .path { display: block; margin-left: 22px; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: 0.7; }
+.library tr.multisample .toggle { display: inline-block; width: 1em; cursor: pointer; }
+.library tr.multisample .toggle::before { content: "\25B8"; }
+.library tr.multisample[aria-expanded="true"] .toggle::before { content: "\25BE"; }
+.library tr.note td:first-child { padding-left: 32px; }
+.note-name { display: inline-block; min-width: 3em; font-family: ui-monospace, Consolas, monospace; font-size: 12px; opacity: 0.8; }

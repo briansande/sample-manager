@@ -19,6 +19,11 @@ const MB = 1024 * 1024;
 // The Samples currently listed, and the index of the selected one (or -1).
 let rows = [];
 let selected = -1;
+// The table row of each listed Sample, by index in `rows`.
+let rowEls = [];
+// The Multisamples, from `list_multisamples`, and which of them are expanded.
+let multisamples = [];
+const expanded = new Set();
 let libraryRoot = null;
 
 function showSettings(settings) {
@@ -37,37 +42,122 @@ function showSamples(newRows) {
   selected = -1;
   stop();
   showDetail(null);
-  const fragment = document.createDocumentFragment();
-  rows.forEach((row, index) => {
-    const tr = document.createElement("tr");
-    tr.dataset.index = index;
-    const name = document.createElement("td");
-    const pack = document.createElement("td");
-    const path = document.createElement("td");
-    name.textContent = row.name;
-    if (row.version_count > 1) {
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = `${row.version_count} Versions`;
-      name.append(badge);
-    }
-    pack.textContent = row.pack;
-    path.textContent = row.path;
-    tr.append(name, pack, path);
-    fragment.append(tr);
-  });
-  samplesEl.replaceChildren(fragment);
+  rowEls = rows.map((row, index) => sampleRow(row, index));
+  samplesEl.replaceChildren(libraryFragment());
   emptyEl.hidden = rows.length > 0;
+}
+
+/** The table row of one Sample. */
+function sampleRow(row, index) {
+  const tr = document.createElement("tr");
+  tr.dataset.index = index;
+  const name = document.createElement("td");
+  const pack = document.createElement("td");
+  const path = document.createElement("td");
+  name.textContent = row.name;
+  if (row.version_count > 1) {
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = `${row.version_count} Versions`;
+    name.append(badge);
+  }
+  pack.textContent = row.pack;
+  path.textContent = row.path;
+  tr.append(name, pack, path);
+  return tr;
+}
+
+/**
+ * Every listed Sample's row, in list order, except that a Multisample's notes
+ * are replaced by one row for the Multisample at the place of its first note,
+ * followed by its notes in pitch order, hidden until it is expanded.
+ */
+function libraryFragment() {
+  const indexById = new Map(rows.map((row, index) => [row.id, index]));
+  const multisampleOf = new Map();
+  for (const multisample of multisamples) {
+    for (const note of multisample.notes) multisampleOf.set(note.sample_id, multisample);
+  }
+  const fragment = document.createDocumentFragment();
+  const shown = new Set();
+  rows.forEach((row, index) => {
+    const multisample = multisampleOf.get(row.id);
+    if (!multisample) {
+      fragment.append(rowEls[index]);
+      return;
+    }
+    if (shown.has(multisample.id)) return;
+    shown.add(multisample.id);
+    const notes = multisample.notes.filter((note) => indexById.has(note.sample_id));
+    fragment.append(multisampleRow(multisample, notes, indexById));
+    for (const note of notes) {
+      const tr = rowEls[indexById.get(note.sample_id)];
+      tr.classList.add("note");
+      tr.dataset.multisample = multisample.id;
+      tr.hidden = !expanded.has(multisample.id);
+      const noteName = document.createElement("span");
+      noteName.className = "note-name";
+      noteName.textContent = note.note;
+      tr.firstElementChild.prepend(noteName);
+      fragment.append(tr);
+    }
+  });
+  return fragment;
+}
+
+/** The collapsible row standing for a Multisample. */
+function multisampleRow(multisample, notes, indexById) {
+  const tr = document.createElement("tr");
+  tr.className = "multisample";
+  tr.dataset.multisample = multisample.id;
+  tr.setAttribute("aria-expanded", expanded.has(multisample.id));
+  // Selecting the row auditions the note nearest the middle of the keyboard.
+  const middle = notes.reduce((best, note) =>
+    Math.abs(note.pitch - 60) < Math.abs(best.pitch - 60) ? note : best,
+  );
+  tr.dataset.index = indexById.get(middle.sample_id);
+  const name = document.createElement("td");
+  const pack = document.createElement("td");
+  const path = document.createElement("td");
+  const toggle = document.createElement("span");
+  toggle.className = "toggle";
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = `Multisample, ${notes.length} notes`;
+  name.append(toggle, multisample.name, badge);
+  pack.textContent = multisample.pack;
+  path.textContent = multisample.id.slice(0, multisample.id.lastIndexOf("/") + 1);
+  tr.append(name, pack, path);
+  return tr;
+}
+
+/** Show or hide a Multisample's notes. */
+function setExpanded(multisampleTr, open) {
+  const id = multisampleTr.dataset.multisample;
+  if (open) expanded.add(id);
+  else expanded.delete(id);
+  multisampleTr.setAttribute("aria-expanded", open);
+  for (let tr = multisampleTr.nextElementSibling; tr?.classList.contains("note") && tr.dataset.multisample === id; tr = tr.nextElementSibling) {
+    tr.hidden = !open;
+  }
+}
+
+/** The rows the arrow keys move through: every row not hidden in a collapsed Multisample. */
+function visibleRows() {
+  return [...samplesEl.children].filter((tr) => !tr.hidden);
 }
 
 // --- Preview -------------------------------------------------------------
 
-/** Select the Sample at `index`, show its detail and play it. */
-function select(index) {
+/**
+ * Select a row: show the detail of its Sample and play it. A Multisample's row
+ * plays one of its notes.
+ */
+function selectRow(tr) {
+  const index = Number(tr.dataset.index);
   if (index < 0 || index >= rows.length) return;
-  samplesEl.children[selected]?.classList.remove("selected");
+  samplesEl.querySelector("tr.selected")?.classList.remove("selected");
   selected = index;
-  const tr = samplesEl.children[index];
   tr.classList.add("selected");
   tr.scrollIntoView({ block: "nearest" });
   const { id } = rows[index];
@@ -117,7 +207,11 @@ function replayOrStop() {
 
 samplesEl.addEventListener("click", (event) => {
   const tr = event.target.closest("tr");
-  if (tr) select(Number(tr.dataset.index));
+  if (!tr) return;
+  if (tr.classList.contains("multisample") && (event.target.closest(".toggle") || tr.classList.contains("selected"))) {
+    setExpanded(tr, tr.getAttribute("aria-expanded") !== "true");
+  }
+  selectRow(tr);
 });
 
 document.addEventListener("keydown", (event) => {
@@ -127,9 +221,23 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (target === volumeEl) return; // arrows adjust the focused volume slider
     event.preventDefault();
+    const visible = visibleRows();
+    const current = visible.indexOf(samplesEl.querySelector("tr.selected"));
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const next = selected < 0 ? 0 : Math.min(Math.max(selected + step, 0), rows.length - 1);
-    if (next !== selected) select(next); // at either end of the list, stay quiet
+    const next = current < 0 ? 0 : Math.min(Math.max(current + step, 0), visible.length - 1);
+    if (visible[next] && next !== current) selectRow(visible[next]); // at either end of the list, stay quiet
+  } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    // Right expands the selected Multisample; left collapses it, or from one of
+    // its notes goes back to it.
+    const tr = samplesEl.querySelector("tr.selected");
+    if (!tr?.dataset.multisample) return;
+    event.preventDefault();
+    const open = event.key === "ArrowRight";
+    const header = tr.classList.contains("multisample")
+      ? tr
+      : samplesEl.querySelector(`tr.multisample[data-multisample="${CSS.escape(tr.dataset.multisample)}"]`);
+    if (header !== tr && !open) selectRow(header);
+    setExpanded(header, open);
   } else if (event.key === " ") {
     event.preventDefault(); // don't scroll, and don't press a focused button
     replayOrStop();
@@ -229,7 +337,7 @@ async function chooseVersion(id, path) {
     const row = rows.find((r) => r.id === id);
     if (row) {
       row.path = path;
-      samplesEl.children[rows.indexOf(row)].lastElementChild.textContent = path;
+      rowEls[rows.indexOf(row)].lastElementChild.textContent = path;
     }
     if (rows[selected]?.id === id) {
       loadDetail(id);
@@ -270,6 +378,7 @@ async function rescan() {
   statusEl.textContent = "Scanning…";
   try {
     const summary = await invoke("rescan");
+    multisamples = await invoke("list_multisamples");
     showSamples(await invoke("list_samples"));
     statusEl.textContent = `${summary.samples_found.toLocaleString()} Samples found`;
   } catch (err) {
@@ -317,5 +426,6 @@ rescanBtn.addEventListener("click", rescan);
 
 (async () => {
   showSettings(await invoke("get_settings"));
+  multisamples = await invoke("list_multisamples");
   showSamples(await invoke("list_samples"));
 })().catch((err) => (statusEl.textContent = String(err)));

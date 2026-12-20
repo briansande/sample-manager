@@ -1,7 +1,7 @@
 //! The Catalog: the app's local SQLite database.
 
 use crate::scanner::ScannedSample;
-use crate::{Result, SampleRow};
+use crate::{multisample, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 
@@ -83,6 +83,18 @@ impl Catalog {
                 sample_id TEXT PRIMARY KEY,
                 path      TEXT NOT NULL
             );",
+        )?;
+        conn.execute_batch(
+            "-- Multisample grouping: rebuilt from the samples table after every scan.
+            CREATE TABLE IF NOT EXISTS multisample_notes (
+                sample_id        TEXT PRIMARY KEY,
+                multisample_id   TEXT NOT NULL,
+                multisample_name TEXT NOT NULL,
+                note             TEXT NOT NULL,
+                pitch            INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS multisample_notes_by_multisample
+                ON multisample_notes (multisample_id, pitch);",
         )?;
         Ok(Catalog { conn })
     }
@@ -242,8 +254,75 @@ impl Catalog {
         }
         let tx = self.conn.unchecked_transaction()?;
         Self::set_setting(&tx, LIBRARY_ROOT, &root.to_string_lossy())?;
-        tx.execute_batch("DELETE FROM samples; DELETE FROM versions;")?;
+        tx.execute_batch(
+            "DELETE FROM samples; DELETE FROM versions; DELETE FROM multisample_notes;",
+        )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Regroup every Sample in the Catalog into Multisamples, replacing the
+    /// previous grouping. Works from the whole samples table, however it was
+    /// filled, so it stays right after a partial (incremental) scan too.
+    pub fn regroup_multisamples(&self) -> Result<()> {
+        let samples: Vec<(String, String)> = {
+            let mut stmt = self.conn.prepare("SELECT id, name FROM samples")?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        let found = multisample::group(
+            samples
+                .iter()
+                .map(|(id, name)| (id.as_str(), name.as_str())),
+        );
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM multisample_notes", [])?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO multisample_notes
+                    (sample_id, multisample_id, multisample_name, note, pitch)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for m in &found {
+                for n in &m.notes {
+                    insert.execute(params![n.sample_id, m.id, m.name, n.note, n.pitch])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every Multisample, ordered by id, with its notes in pitch order.
+    pub fn multisamples(&self) -> Result<Vec<Multisample>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.multisample_id, m.multisample_name, s.pack, m.sample_id, m.note, m.pitch
+             FROM multisample_notes m JOIN samples s ON s.id = m.sample_id
+             ORDER BY m.multisample_id, m.pitch",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut out: Vec<Multisample> = Vec::new();
+        while let Some(r) = rows.next()? {
+            let id: String = r.get(0)?;
+            if out.last().is_none_or(|m| m.id != id) {
+                out.push(Multisample {
+                    id,
+                    name: r.get(1)?,
+                    pack: r.get(2)?,
+                    notes: Vec::new(),
+                });
+            }
+            out.last_mut()
+                .expect("pushed above")
+                .notes
+                .push(MultisampleNote {
+                    sample_id: r.get(3)?,
+                    note: r.get(4)?,
+                    pitch: r.get(5)?,
+                });
+        }
+        Ok(out)
     }
 }
