@@ -63,6 +63,19 @@
         </label>
         <button id="add-to-crate" type="button" disabled>Add</button>
       </section>
+      <form id="bulk-tag" class="bulk-tag" aria-label="User Tags in bulk">
+        <label>User Tag
+          <input id="bulk-tag-name" list="tag-options" placeholder="e.g. techno" aria-label="User Tag name">
+        </label>
+        <select id="bulk-tag-target" aria-label="Which Samples">
+          <option value="checked">on the checked Samples</option>
+          <option value="folder">in the selected Sample's folder</option>
+          <option value="pack">in the selected Sample's Pack</option>
+          <option value="pick-folder">in a folder…</option>
+        </select>
+        <button id="bulk-tag-add" type="submit">Add</button>
+        <button id="bulk-tag-remove" type="button">Remove</button>
+      </form>
       <section id="crate-view" class="crate-view" aria-label="Crate" hidden>
         <h2 id="crate-name"></h2>
         <form id="rename-crate" class="rename-crate">
@@ -88,6 +101,16 @@
       <div id="detail" hidden>
         <h2 id="detail-name"></h2>
         <canvas id="waveform" class="waveform" aria-label="Waveform"></canvas>
+        <label class="detail-sound-type">Sound Type
+          <select id="detail-sound-type"></select>
+        </label>
+        <div class="detail-tags">
+          <ul id="detail-tags" aria-label="Tags"></ul>
+          <form id="add-tag" class="add-tag">
+            <input id="add-tag-name" list="tag-options" placeholder="Add a User Tag" aria-label="Add a User Tag">
+            <button type="submit">Add</button>
+          </form>
+        </div>
         <dl>
           <dt>Pack</dt><dd id="detail-pack"></dd>
           <dt>Length</dt><dd id="detail-length"></dd>

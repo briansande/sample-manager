@@ -4,7 +4,7 @@
 
 use sample_library_core::{
     CheckSummary, Core, Crate, CrateSample, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow,
-    Multisample, SampleDetail, SampleRow, ScanSummary, Settings, Waveform,
+    Multisample, SampleDetail, SampleRow, ScanSummary, Settings, SoundType, TagTarget, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -249,6 +249,43 @@ fn crate_samples(core: State<'_, SharedCore>, crate_id: i64) -> Result<Vec<Crate
     with_core(&core, |c| c.crate_samples(crate_id))
 }
 
+/// Add a User Tag to one Sample, the checked ones, a folder or a Pack; answers
+/// how many Samples newly got it.
+#[tauri::command]
+fn add_user_tag(
+    core: State<'_, SharedCore>,
+    tag: String,
+    target: TagTarget,
+) -> Result<usize, String> {
+    with_core(&core, |c| c.add_user_tag(&tag, &target))
+}
+
+/// Remove a User Tag; answers how many Samples had it.
+#[tauri::command]
+fn remove_user_tag(
+    core: State<'_, SharedCore>,
+    tag: String,
+    target: TagTarget,
+) -> Result<usize, String> {
+    with_core(&core, |c| c.remove_user_tag(&tag, &target))
+}
+
+/// The fixed list of Sound Types, in order, for the Sound Type picker.
+#[tauri::command]
+fn sound_types() -> Vec<SoundType> {
+    SoundType::ALL.to_vec()
+}
+
+/// Override a Sample's Sound Type; `null` goes back to the inferred one.
+#[tauri::command]
+fn set_sound_type(
+    core: State<'_, SharedCore>,
+    id: String,
+    sound_type: Option<SoundType>,
+) -> Result<(), String> {
+    with_core(&core, |c| c.set_sound_type(&id, sound_type))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -293,7 +330,11 @@ fn main() {
             list_multisamples,
             query_library,
             multisample_notes,
-            library_filters
+            library_filters,
+            add_user_tag,
+            remove_user_tag,
+            set_sound_type,
+            sound_types
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

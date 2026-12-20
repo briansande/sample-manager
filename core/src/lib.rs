@@ -8,6 +8,7 @@ mod crates;
 mod multisample;
 mod preview;
 mod scanner;
+mod user_tags;
 mod wav;
 
 pub use auto_tagger::SoundType;
@@ -17,6 +18,7 @@ pub use crates::{Crate, CrateSample};
 use preview::PreviewCache;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub use user_tags::TagTarget;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -40,6 +42,8 @@ pub enum Error {
     BlankCrateName,
     #[error("the Library Root changed during the Rescan; Rescan again")]
     LibraryRootChanged,
+    #[error("a Tag needs a name")]
+    BlankTagName,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -95,6 +99,14 @@ pub struct SampleDetail {
     pub audio: Option<AudioFacts>,
     /// Every Version of the Sample, best first.
     pub versions: Vec<VersionDetail>,
+    /// The Sample's Sound Type: the user's override if set, else the inferred one.
+    pub sound_type: SoundType,
+    /// The Sound Type the Auto Tagger inferred.
+    pub inferred_sound_type: SoundType,
+    /// The user's choice of Sound Type, which wins over the inferred one.
+    pub sound_type_override: Option<SoundType>,
+    /// Every Tag on the Sample: Auto Tags first, then User Tags, each by name.
+    pub tags: Vec<Tag>,
 }
 
 /// One Version of a Sample, as shown in the Version picker.
@@ -376,7 +388,7 @@ impl Core {
     }
 
     /// A folder strictly inside the Library Root, as a `/`-separated relative path.
-    fn library_folder(&self, folder: &Path) -> Result<String> {
+    pub(crate) fn library_folder(&self, folder: &Path) -> Result<String> {
         let root = self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?;
         let outside = || Error::OutsideLibraryRoot(folder.to_path_buf());
         let rel = if folder.is_absolute() {
@@ -507,7 +519,12 @@ impl Core {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        let (inferred_sound_type, sound_type_override) = self.catalog.sound_type_choice(&row.id)?;
         Ok(SampleDetail {
+            sound_type: sound_type_override.unwrap_or(inferred_sound_type),
+            inferred_sound_type,
+            sound_type_override,
+            tags: self.catalog.tags(&row.id)?,
             id: row.id,
             name: row.name,
             pack: row.pack,
@@ -555,6 +572,13 @@ impl Core {
             });
         }
         self.catalog.choose_version(&row.id, path)
+    }
+
+    /// Override a Sample's Sound Type, or with `None` go back to the inferred
+    /// one. The override is kept by the Sample's identity, so it survives Rescans.
+    pub fn set_sound_type(&self, id: &str, sound_type: Option<SoundType>) -> Result<()> {
+        let row = self.known_sample(id)?;
+        self.catalog.set_sound_type_override(&row.id, sound_type)
     }
 
     /// Every Multisample in the Library, ordered by id, each with its notes in

@@ -79,3 +79,10 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .tag { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 8px; font-size: 11px; line-height: 16px; }
 .tag.auto { background: #8883; }
 .tag.user { background: Highlight; color: HighlightText; }
+.tag.user button { border: none; background: none; color: inherit; padding: 0 0 0 3px; font: inherit; cursor: pointer; }
+.bulk-tag { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 16px; border-bottom: 1px solid #8884; }
+.detail-sound-type { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.detail-tags { margin: 0 0 12px; }
+.detail-tags ul { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 0; }
+.add-tag { display: flex; gap: 4px; }
+.add-tag input { flex: 1; min-width: 0; }

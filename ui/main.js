@@ -149,6 +149,26 @@ async function ensureRow(pos) {
   return rowOf(pos);
 }
 
+/**
+ * Fetch the rows again where they are, keeping the scroll, the selection and
+ * the expanded Multisamples, e.g. after a Tag changed. With a filter on, the
+ * change may move rows in or out of the list, so it starts again from the top.
+ */
+async function reloadRows() {
+  if (filtering()) return refreshList();
+  generation += 1;
+  pages = new Map();
+  const asked = generation;
+  const query = currentQuery();
+  const fresh = await Promise.all(
+    expansions.map(async (e) => ({ ...e, notes: await invoke("multisample_notes", { multisampleId: e.id, query }) })),
+  );
+  if (asked !== generation) return;
+  expansions = fresh;
+  renderRows();
+  if (selected) await ensureRow(selected);
+}
+
 /** Run the Library query again from the top, e.g. after a filter changed. */
 async function refreshList() {
   generation += 1;
@@ -522,6 +542,7 @@ function showDetail(detail) {
   set("detail-path", detail.original_path);
   drawWaveform(shownPeaks); // the canvas had no size while the panel was hidden
   showVersions(detail);
+  showDetailTagging(detail);
 }
 
 // The peaks drawn last, redrawn when the detail panel appears.
@@ -607,6 +628,125 @@ function formatSize(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+// --- User Tags and Sound Type ---------------------------------------------------
+// User Tags are applied to the selected Sample from the detail panel, or in
+// bulk from the bar above the list; the core keeps them apart from Auto Tags.
+
+const detailSoundTypeEl = document.getElementById("detail-sound-type");
+const bulkTagNameEl = document.getElementById("bulk-tag-name");
+const bulkTagTargetEl = document.getElementById("bulk-tag-target");
+
+/** The Sound Type picker and the Tags of the Sample in the detail panel. */
+function showDetailTagging(detail) {
+  detailSoundTypeEl.options[0].textContent = `Auto (${detail.inferred_sound_type})`;
+  detailSoundTypeEl.value = detail.sound_type_override ?? "";
+  document.getElementById("detail-tags").replaceChildren(
+    ...detail.tags.map((tag) => {
+      const li = document.createElement("li");
+      li.className = `tag ${tag.source}`;
+      li.textContent = tag.name;
+      li.title = tag.source === "user" ? "User Tag" : "Auto Tag";
+      if (tag.source === "user") {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.title = `Remove the User Tag ${tag.name}`;
+        remove.textContent = "×";
+        remove.addEventListener("click", () =>
+          changeUserTag("remove_user_tag", tag.name, { kind: "samples", ids: [detail.id] }).catch(showError),
+        );
+        li.append(remove);
+      }
+      return li;
+    }),
+  );
+}
+
+/** Fill the Sound Type picker: "Auto" (no override), then the fixed list. */
+async function loadSoundTypes() {
+  const types = await invoke("sound_types");
+  detailSoundTypeEl.replaceChildren(new Option("Auto", ""), ...types.map((t) => new Option(t, t)));
+}
+
+/** Show what changed after a Tag or Sound Type edit: the rows, the filters and the detail. */
+async function afterTagging() {
+  await showFilters(await invoke("library_filters"));
+  await reloadRows();
+  const row = selectedRow(); // gone if a filter dropped it from the list
+  if (row) loadDetail(row.id);
+}
+
+/** Add or remove a User Tag (`command`) on `target`; answers how many Samples changed. */
+async function changeUserTag(command, tag, target) {
+  const changed = await invoke(command, { tag, target });
+  await afterTagging();
+  return changed;
+}
+
+detailSoundTypeEl.addEventListener("change", async () => {
+  detailSoundTypeEl.blur(); // so the arrow keys go back to moving through the list
+  const row = selectedRow();
+  if (!row) return;
+  try {
+    await invoke("set_sound_type", { id: row.id, soundType: detailSoundTypeEl.value || null });
+    await afterTagging();
+  } catch (err) {
+    showError(err);
+  }
+});
+
+document.getElementById("add-tag").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = document.getElementById("add-tag-name");
+  const row = selectedRow();
+  if (!row || input.value.trim() === "") return;
+  try {
+    await changeUserTag("add_user_tag", input.value, { kind: "samples", ids: [row.id] });
+    input.value = "";
+  } catch (err) {
+    showError(err);
+  }
+});
+
+/** The bulk bar's target, or null if it needs a selection there is none of (or the folder pick was cancelled). */
+async function bulkTarget() {
+  const row = selectedRow();
+  switch (bulkTagTargetEl.value) {
+    case "checked":
+      return { target: { kind: "checked" }, where: "checked" };
+    case "folder": {
+      if (!row) return null;
+      const folder = row.path.slice(0, row.path.lastIndexOf("/"));
+      return { target: { kind: "folder", path: folder }, where: folder };
+    }
+    case "pack":
+      return row ? { target: { kind: "pack", name: row.pack }, where: row.pack } : null;
+    case "pick-folder": {
+      const path = await open({ directory: true, title: "Choose a folder to tag", defaultPath: libraryRoot });
+      return typeof path === "string" ? { target: { kind: "folder", path }, where: path } : null;
+    }
+  }
+  return null;
+}
+
+async function bulkTag(add) {
+  const tag = bulkTagNameEl.value.trim();
+  if (tag === "") return showError("Type a User Tag first.");
+  const chosen = await bulkTarget();
+  if (!chosen) {
+    if (bulkTagTargetEl.value !== "pick-folder") showError("Select a Sample first.");
+    return;
+  }
+  const changed = await changeUserTag(add ? "add_user_tag" : "remove_user_tag", tag, chosen.target);
+  const samples = `${changed.toLocaleString()} ${changed === 1 ? "Sample" : "Samples"}`;
+  statusEl.textContent = `${add ? "Added" : "Removed"} ${tag} ${add ? "to" : "from"} ${samples} (${chosen.where})`;
+}
+
+document.getElementById("bulk-tag").addEventListener("submit", (event) => {
+  event.preventDefault();
+  bulkTag(true).catch(showError);
+});
+document.getElementById("bulk-tag-remove").addEventListener("click", () => bulkTag(false).catch(showError));
 
 // --- Library Root and Rescan -------------------------------------------------
 
@@ -947,6 +1087,7 @@ rescanBtn.addEventListener("click", rescan);
 
 (async () => {
   showSettings(await invoke("get_settings"));
+  await loadSoundTypes();
   await showFilters(await invoke("library_filters"));
   refreshList();
   await loadChecksAndCrates();

@@ -1,0 +1,122 @@
+//! User Tags: Tags the user applies to Samples, one at a time or in bulk. They
+//! are kept in the Catalog's tags table, keyed by Sample identity, beside the
+//! Auto Tags; a Rescan regenerates only the Auto Tags, so nothing automatic
+//! ever changes or removes a User Tag.
+
+use crate::{Core, Error, Result};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use std::path::PathBuf;
+
+/// Which Samples a bulk Tag command applies to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TagTarget {
+    /// These Samples, by identity.
+    Samples { ids: Vec<String> },
+    /// The checked Samples.
+    Checked,
+    /// Every Sample with a Version inside this folder, at any depth: a full
+    /// path inside the Library Root or a path relative to it.
+    Folder { path: PathBuf },
+    /// Every Sample of this Pack, by name (as in `SampleRow::pack`).
+    Pack { name: String },
+}
+
+impl Core {
+    /// Add a User Tag to every Sample in `target`; returns how many did not
+    /// have it yet. Fails, tagging none, if a named Sample is not in the Catalog.
+    ///
+    /// The name is trimmed, and if a Tag of that name ignoring case already
+    /// exists the new one takes its spelling, so `Techno` and `techno` stay one Tag.
+    pub fn add_user_tag(&self, tag: &str, target: &TagTarget) -> Result<usize> {
+        let tag = self.tag_name(tag)?;
+        self.for_each_sample(
+            target,
+            "INSERT OR IGNORE INTO tags (sample_id, name, source) VALUES (?1, ?2, 'user')",
+            &tag,
+        )
+    }
+
+    /// Remove a User Tag from every Sample in `target`; returns how many had
+    /// it. The name is matched trimmed and ignoring case. Auto Tags are never
+    /// removed.
+    pub fn remove_user_tag(&self, tag: &str, target: &TagTarget) -> Result<usize> {
+        self.for_each_sample(
+            target,
+            "DELETE FROM tags WHERE sample_id = ?1 AND name = ?2 COLLATE NOCASE AND source = 'user'",
+            tag.trim(),
+        )
+    }
+
+    /// Run `sql` with (Sample id, `tag`) for every Sample in `target`, in one
+    /// transaction; returns how many rows it changed.
+    fn for_each_sample(&self, target: &TagTarget, sql: &str, tag: &str) -> Result<usize> {
+        let ids = self.tag_target(target)?;
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        let mut changed = 0;
+        {
+            let mut stmt = tx.prepare(sql)?;
+            for id in &ids {
+                changed += stmt.execute(params![id, tag])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// `tag` trimmed, spelled as an existing Tag of the same name ignoring case.
+    fn tag_name(&self, tag: &str) -> Result<String> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err(Error::BlankTagName);
+        }
+        let existing: Option<String> = self
+            .catalog
+            .conn
+            .query_row(
+                "SELECT name FROM tags WHERE name = ?1 COLLATE NOCASE
+                 ORDER BY name = ?1 DESC LIMIT 1",
+                [tag],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(existing.unwrap_or_else(|| tag.to_string()))
+    }
+
+    /// Identities of the Samples in `target`.
+    fn tag_target(&self, target: &TagTarget) -> Result<Vec<String>> {
+        match target {
+            TagTarget::Samples { ids } => {
+                for id in ids {
+                    if self.catalog.sample(id)?.is_none() {
+                        return Err(Error::UnknownSample(id.clone()));
+                    }
+                }
+                Ok(ids.clone())
+            }
+            TagTarget::Checked => self.checked_samples(),
+            TagTarget::Folder { path } => {
+                let folder = self.library_folder(path)?;
+                // Paths inside `folder` sort from "folder/" up to (not
+                // including) "folder0", '0' being the character after '/'.
+                self.sample_ids(
+                    "SELECT DISTINCT sample_id FROM versions
+                     WHERE path >= ?1 || '/' AND path < ?1 || '0' ORDER BY sample_id",
+                    &folder,
+                )
+            }
+            TagTarget::Pack { name } => {
+                self.sample_ids("SELECT id FROM samples WHERE pack = ?1 ORDER BY id", name)
+            }
+        }
+    }
+
+    fn sample_ids(&self, sql: &str, param: &str) -> Result<Vec<String>> {
+        let mut stmt = self.catalog.conn.prepare(sql)?;
+        let ids = stmt
+            .query_map([param], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+}

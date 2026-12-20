@@ -196,10 +196,16 @@ impl Catalog {
                 multisample: None,
             })
         })?;
+        row.tags = self.tags(id)?;
+        Ok(row)
+    }
+
+    /// A Sample's Tags: Auto Tags first, then User Tags, each by name.
+    pub fn tags(&self, id: &str) -> Result<Vec<Tag>> {
         let mut tags = self.conn.prepare_cached(
             "SELECT name, source FROM tags WHERE sample_id = ?1 ORDER BY source, name",
         )?;
-        row.tags = tags
+        let tags = tags
             .query_map([id], |r| {
                 let source: String = r.get(1)?;
                 Ok(Tag {
@@ -212,7 +218,36 @@ impl Catalog {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(row)
+        Ok(tags)
+    }
+
+    /// The Sound Type the Auto Tagger inferred for a Sample, and the user's
+    /// override if they made one.
+    pub fn sound_type_choice(&self, id: &str) -> Result<(SoundType, Option<SoundType>)> {
+        let (inferred, chosen): (Option<String>, Option<String>) = self.conn.query_row(
+            "SELECT (SELECT sound_type FROM sound_types WHERE sample_id = ?1),
+                    (SELECT sound_type FROM sound_type_overrides WHERE sample_id = ?1)",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let parse = |name: Option<String>| name.as_deref().and_then(SoundType::from_name);
+        Ok((parse(inferred).unwrap_or(SoundType::Other), parse(chosen)))
+    }
+
+    /// Set or (with `None`) clear the user's Sound Type for a Sample.
+    pub fn set_sound_type_override(&self, id: &str, sound_type: Option<SoundType>) -> Result<()> {
+        match sound_type {
+            Some(sound_type) => self.conn.execute(
+                "INSERT INTO sound_type_overrides (sample_id, sound_type) VALUES (?1, ?2)
+                 ON CONFLICT(sample_id) DO UPDATE SET sound_type = excluded.sound_type",
+                params![id, sound_type.as_str()],
+            )?,
+            None => self.conn.execute(
+                "DELETE FROM sound_type_overrides WHERE sample_id = ?1",
+                [id],
+            )?,
+        };
+        Ok(())
     }
 
     /// The Tags, Packs and Sound Types the Library's Samples have, for the
