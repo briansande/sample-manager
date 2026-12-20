@@ -1,5 +1,7 @@
 //! The Catalog: the app's local SQLite database.
 
+mod library_query;
+
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
 use crate::{multisample, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -43,7 +45,7 @@ pub struct Catalog {
 
 /// Schema version of the scan results. Scan results can always be rebuilt by a
 /// Rescan, so an older layout is simply dropped; user choices are kept.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
@@ -66,8 +68,13 @@ impl Catalog {
                 name          TEXT NOT NULL,
                 pack          TEXT NOT NULL,
                 default_path  TEXT NOT NULL,
-                version_count INTEGER NOT NULL
+                version_count INTEGER NOT NULL,
+                -- Where the Sample sits in the Library list: its own id, or
+                -- for a Multisample's note the Multisample's id, so a
+                -- Multisample is one entry (set by regroup_multisamples).
+                list_key      TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS samples_by_list_key ON samples (list_key, id);
             -- rank orders a Sample's Versions best first (0 = the default).
             CREATE TABLE IF NOT EXISTS versions (
                 path      TEXT PRIMARY KEY,
@@ -109,6 +116,7 @@ impl Catalog {
             CREATE INDEX IF NOT EXISTS multisample_notes_by_multisample
                 ON multisample_notes (multisample_id, pitch);",
         )?;
+        library_query::create_tables(&conn)?;
         Ok(Catalog { conn })
     }
 
@@ -122,8 +130,8 @@ impl Catalog {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             let mut insert_sample = tx.prepare(
-                "INSERT INTO samples (id, name, pack, default_path, version_count)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO samples (id, name, pack, default_path, version_count, list_key)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?1)",
             )?;
             let mut insert_version = tx.prepare(
                 "INSERT INTO versions (path, sample_id, pack, file_size, rank)
@@ -358,6 +366,12 @@ impl Catalog {
                 }
             }
         }
+        tx.execute_batch(
+            "UPDATE samples SET list_key = id WHERE list_key <> id;
+             UPDATE samples SET list_key =
+                (SELECT multisample_id FROM multisample_notes WHERE sample_id = samples.id)
+             WHERE id IN (SELECT sample_id FROM multisample_notes);",
+        )?;
         tx.commit()?;
         Ok(())
     }

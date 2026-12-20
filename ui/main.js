@@ -16,14 +16,8 @@ const player = document.getElementById("player");
 
 const MB = 1024 * 1024;
 
-// The Samples currently listed, and the index of the selected one (or -1).
-let rows = [];
-let selected = -1;
-// The table row of each listed Sample, by index in `rows`.
-let rowEls = [];
-// The Multisamples, from `list_multisamples`, and which of them are expanded.
-let multisamples = [];
-const expanded = new Set();
+// The selected row (see "Positions" below), or null.
+let selected = null;
 let libraryRoot = null;
 
 function showSettings(settings) {
@@ -38,144 +32,385 @@ function showSettings(settings) {
   player.volume = settings.preview_volume;
 }
 
-function showSamples(newRows) {
-  rows = newRows;
-  selected = -1;
+// --- Library list ------------------------------------------------------------
+//
+// The list shows one Library query (search, filters and, in the Crate view,
+// the Crate) and fetches it a page at a time; only the rows in view are in the
+// document, so 150k Samples scroll as smoothly as 100. The core lists each
+// Multisample as one row; expanding it fetches its notes, which are shown as
+// extra rows beneath it.
+//
+// Positions: a row is `{ top, note }`: `top` is its index in the query's
+// rows, and `note` the index of a note under an expanded Multisample (-1 for
+// the query row itself). The list's rows are numbered 0.. in display order
+// ("virtual index"), which every expansion above a row shifts.
+
+const scroller = document.querySelector("main");
+const tableHead = document.querySelector(".library thead");
+const searchEl = document.getElementById("search");
+const soundTypeEl = document.getElementById("sound-type-filter");
+const packEl = document.getElementById("pack-filter");
+const tagInputEl = document.getElementById("tag-input");
+const countEl = document.getElementById("count");
+const COLUMNS = 6;
+const ROW_HEIGHT = 24; // matches `.library td` in styles.css
+const PAGE_SIZE = 200;
+const OVERSCAN = 20;
+
+// What the list shows, as sent to `query_library`. `crate_id` is set in the
+// Crate view.
+const filters = { search: "", tags: [], pack: null, sound_type: null, crate_id: null };
+// How many rows match, and the pages fetched so far (page index -> rows, or a
+// promise while it loads). `generation` changes with every new query so late
+// answers to an old one are dropped.
+let total = 0;
+let pages = new Map();
+let generation = 0;
+let knownTags = [];
+// The expanded Multisamples, by query row: `{ top, id, notes }`, sorted by `top`.
+let expansions = [];
+
+/** The query row at `index`, if its page has arrived. */
+function rowAt(index) {
+  const page = pages.get(Math.floor(index / PAGE_SIZE));
+  return Array.isArray(page) ? page[index % PAGE_SIZE] : undefined;
+}
+
+/** The row at a position, if loaded. */
+function rowOf(pos) {
+  if (pos == null) return undefined;
+  if (pos.note < 0) return rowAt(pos.top);
+  return expansions.find((e) => e.top === pos.top)?.notes[pos.note];
+}
+
+function selectedRow() {
+  return rowOf(selected);
+}
+
+/** How many rows the list shows, counting expanded notes. */
+function listLength() {
+  return expansions.reduce((n, e) => n + e.notes.length, total);
+}
+
+/** The position of the row shown at virtual index `v`. */
+function positionAt(v) {
+  let shift = 0;
+  for (const e of expansions) {
+    const headerV = e.top + shift;
+    if (v <= headerV) break;
+    if (v <= headerV + e.notes.length) return { top: e.top, note: v - headerV - 1 };
+    shift += e.notes.length;
+  }
+  return { top: v - shift, note: -1 };
+}
+
+/** The virtual index of a position. */
+function virtualIndex(pos) {
+  let shift = 0;
+  for (const e of expansions) {
+    if (e.top >= pos.top) break;
+    shift += e.notes.length;
+  }
+  return pos.top + shift + (pos.note < 0 ? 0 : pos.note + 1);
+}
+
+function samePosition(a, b) {
+  return a != null && b != null && a.top === b.top && a.note === b.note;
+}
+
+function currentQuery() {
+  return { ...filters };
+}
+
+function loadPage(pageIndex) {
+  const existing = pages.get(pageIndex);
+  if (existing) return Promise.resolve(existing);
+  const asked = generation;
+  const query = { ...currentQuery(), offset: pageIndex * PAGE_SIZE, limit: PAGE_SIZE };
+  const loading = invoke("query_library", { query })
+    .then((page) => {
+      if (asked !== generation) return null;
+      pages.set(pageIndex, page.rows);
+      total = page.total;
+      renderRows();
+      return page.rows;
+    })
+    .catch((err) => {
+      if (asked === generation) pages.delete(pageIndex);
+      statusEl.textContent = String(err);
+      return null;
+    });
+  pages.set(pageIndex, loading);
+  return loading;
+}
+
+async function ensureRow(pos) {
+  if (pos.note < 0) await loadPage(Math.floor(pos.top / PAGE_SIZE));
+  return rowOf(pos);
+}
+
+/** Run the Library query again from the top, e.g. after a filter changed. */
+async function refreshList() {
+  generation += 1;
+  pages = new Map();
+  expansions = [];
+  selected = null;
   stop();
   showDetail(null);
-  rowEls = rows.map((row, index) => sampleRow(row, index));
-  samplesEl.replaceChildren(libraryFragment());
-  emptyEl.hidden = rows.length > 0;
+  scroller.scrollTop = 0;
+  await loadPage(0);
+  renderRows();
 }
 
-/** The table row of one Sample. */
-function sampleRow(row, index) {
+/** Put the rows in view (plus a margin) into the document, with spacers for the rest. */
+function renderRows() {
+  const length = listLength();
+  const top = scroller.scrollTop;
+  const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
+  const last = Math.min(length, Math.ceil((top + scroller.clientHeight) / ROW_HEIGHT) + OVERSCAN);
+  const fragment = document.createDocumentFragment();
+  fragment.append(spacer(first * ROW_HEIGHT));
+  for (let v = first; v < last; v++) {
+    const pos = positionAt(v);
+    if (pos.note < 0) loadPage(Math.floor(pos.top / PAGE_SIZE));
+    fragment.append(rowElement(v, pos, rowOf(pos)));
+  }
+  fragment.append(spacer((length - last) * ROW_HEIGHT));
+  samplesEl.replaceChildren(fragment);
+  emptyEl.hidden = total > 0;
+  emptyEl.textContent = emptyText();
+  countEl.textContent = `${total.toLocaleString()} ${total === 1 ? "row" : "rows"}`;
+}
+
+function spacer(height) {
   const tr = document.createElement("tr");
-  tr.dataset.index = index;
+  tr.className = "spacer";
+  const td = document.createElement("td");
+  td.colSpan = COLUMNS;
+  td.style.height = `${height}px`;
+  tr.append(td);
+  return tr;
+}
+
+/** The table row at virtual index `v`, for the row at `pos` (undefined while loading). */
+function rowElement(v, pos, row) {
+  const tr = document.createElement("tr");
+  tr.dataset.v = v;
+  if (v % 2 === 1) tr.classList.add("odd");
+  if (samePosition(pos, selected)) tr.classList.add("selected");
+  if (!row) {
+    tr.classList.add("loading");
+    const cells = Array.from({ length: COLUMNS }, () => document.createElement("td"));
+    cells[1].textContent = "…";
+    tr.append(...cells);
+    return tr;
+  }
   const name = document.createElement("td");
-  const pack = document.createElement("td");
-  const path = document.createElement("td");
-  name.textContent = row.name;
-  if (row.version_count > 1) {
+  if (row.multisample) {
+    // A collapsed Multisample: its notes are checked one by one, so no box.
+    const ms = row.multisample;
+    tr.classList.add("multisample");
+    tr.setAttribute("aria-expanded", expansions.some((e) => e.top === pos.top));
+    const toggle = document.createElement("span");
+    toggle.className = "toggle";
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = `${row.version_count} Versions`;
-    name.append(badge);
-  }
-  pack.textContent = row.pack;
-  path.textContent = row.path;
-  tr.append(checkCell(row.id), name, pack, path);
-  return tr;
-}
-
-/**
- * Every listed Sample's row, in list order, except that a Multisample's notes
- * are replaced by one row for the Multisample at the place of its first note,
- * followed by its notes in pitch order, hidden until it is expanded.
- */
-function libraryFragment() {
-  const indexById = new Map(rows.map((row, index) => [row.id, index]));
-  const multisampleOf = new Map();
-  for (const multisample of multisamples) {
-    for (const note of multisample.notes) multisampleOf.set(note.sample_id, multisample);
-  }
-  const fragment = document.createDocumentFragment();
-  const shown = new Set();
-  rows.forEach((row, index) => {
-    const multisample = multisampleOf.get(row.id);
-    if (!multisample) {
-      fragment.append(rowEls[index]);
-      return;
-    }
-    if (shown.has(multisample.id)) return;
-    shown.add(multisample.id);
-    const notes = multisample.notes.filter((note) => indexById.has(note.sample_id));
-    fragment.append(multisampleRow(multisample, notes, indexById));
-    for (const note of notes) {
-      const tr = rowEls[indexById.get(note.sample_id)];
+    badge.textContent = `Multisample, ${ms.note_count} ${ms.note_count === 1 ? "note" : "notes"}`;
+    name.append(toggle, ms.name, badge);
+    name.title = ms.name;
+    const check = document.createElement("td");
+    check.className = "check";
+    tr.append(check, name);
+  } else {
+    if (pos.note >= 0) {
       tr.classList.add("note");
-      tr.dataset.multisample = multisample.id;
-      tr.hidden = !expanded.has(multisample.id);
       const noteName = document.createElement("span");
       noteName.className = "note-name";
-      noteName.textContent = note.note;
-      tr.firstElementChild.prepend(noteName);
-      fragment.append(tr);
+      noteName.textContent = row.note ?? "";
+      name.append(noteName);
     }
-  });
-  return fragment;
-}
-
-/** The collapsible row standing for a Multisample. */
-function multisampleRow(multisample, notes, indexById) {
-  const tr = document.createElement("tr");
-  tr.className = "multisample";
-  tr.dataset.multisample = multisample.id;
-  tr.setAttribute("aria-expanded", expanded.has(multisample.id));
-  // Selecting the row auditions the note nearest the middle of the keyboard.
-  const middle = notes.reduce((best, note) =>
-    Math.abs(note.pitch - 60) < Math.abs(best.pitch - 60) ? note : best,
-  );
-  tr.dataset.index = indexById.get(middle.sample_id);
-  const name = document.createElement("td");
+    name.append(row.name);
+    name.title = row.name;
+    if (row.version_count > 1) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = `${row.version_count} Versions`;
+      name.append(badge);
+    }
+    tr.append(checkCell(row.id), name);
+  }
+  const soundType = document.createElement("td");
   const pack = document.createElement("td");
+  const tags = document.createElement("td");
   const path = document.createElement("td");
-  const toggle = document.createElement("span");
-  toggle.className = "toggle";
-  const badge = document.createElement("span");
-  badge.className = "badge";
-  badge.textContent = `Multisample, ${notes.length} notes`;
-  name.append(toggle, multisample.name, badge);
-  pack.textContent = multisample.pack;
-  path.textContent = multisample.id.slice(0, multisample.id.lastIndexOf("/") + 1);
-  const check = document.createElement("td"); // notes are checked one by one
-  check.className = "check";
-  tr.append(check, name, pack, path);
+  soundType.textContent = row.sound_type;
+  pack.textContent = row.pack;
+  pack.title = row.pack;
+  for (const tag of row.tags) {
+    const span = document.createElement("span");
+    span.className = `tag ${tag.source}`;
+    span.textContent = tag.name;
+    span.title = tag.source === "user" ? "User Tag" : "Auto Tag";
+    tags.append(span);
+  }
+  tags.title = row.tags.map((t) => t.name).join(", ");
+  // A Multisample's row shows its folder; a Sample's row its file.
+  const shownPath = row.multisample ? row.multisample.id.slice(0, row.multisample.id.lastIndexOf("/") + 1) : row.path;
+  path.textContent = shownPath;
+  path.title = shownPath;
+  tr.append(soundType, pack, tags, path);
   return tr;
 }
 
-/** Show or hide a Multisample's notes. */
-function setExpanded(multisampleTr, open) {
-  const id = multisampleTr.dataset.multisample;
-  if (open) expanded.add(id);
-  else expanded.delete(id);
-  multisampleTr.setAttribute("aria-expanded", open);
-  for (let tr = multisampleTr.nextElementSibling; tr?.classList.contains("note") && tr.dataset.multisample === id; tr = tr.nextElementSibling) {
-    tr.hidden = !open;
-  }
+/** Scroll just enough to show the row at virtual index `v` below the sticky header. */
+function scrollToRow(v) {
+  const top = v * ROW_HEIGHT;
+  const visible = scroller.clientHeight - tableHead.offsetHeight;
+  if (top < scroller.scrollTop) scroller.scrollTop = top;
+  else if (top + ROW_HEIGHT > scroller.scrollTop + visible) scroller.scrollTop = top + ROW_HEIGHT - visible;
 }
 
-/** The rows the arrow keys move through: every row not hidden in a collapsed Multisample. */
-function visibleRows() {
-  return [...samplesEl.children].filter((tr) => !tr.hidden);
+let renderQueued = false;
+scroller.addEventListener("scroll", () => {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    renderRows();
+  });
+});
+window.addEventListener("resize", () => renderRows());
+
+function filtering() {
+  return filters.search !== "" || filters.tags.length > 0 || filters.pack != null || filters.sound_type != null;
 }
+
+function emptyText() {
+  if (filtering()) return "No Samples match the search and filters.";
+  if (filters.crate_id != null && crateHasMissing) return "None of this Crate's Samples are in the Library now.";
+  if (filters.crate_id != null) return "This Crate is empty. Check Samples in the Library, then add them here.";
+  return "No Samples yet. Choose a Library Root, then press Rescan.";
+}
+
+// --- Multisamples ------------------------------------------------------------
+
+/** Show or hide the notes of the Multisample at query row `top`. */
+async function setExpanded(top, open) {
+  const isOpen = expansions.some((e) => e.top === top);
+  if (open === isOpen) return;
+  if (!open) {
+    if (selected?.top === top && selected.note >= 0) selected = { top, note: -1 };
+    expansions = expansions.filter((e) => e.top !== top);
+    renderRows();
+    return;
+  }
+  const row = rowAt(top);
+  if (!row?.multisample) return;
+  const asked = generation;
+  const notes = await invoke("multisample_notes", { multisampleId: row.multisample.id, query: currentQuery() });
+  if (asked !== generation || expansions.some((e) => e.top === top)) return;
+  expansions = [...expansions, { top, id: row.multisample.id, notes }].sort((a, b) => a.top - b.top);
+  renderRows();
+}
+
+function isExpanded(top) {
+  return expansions.some((e) => e.top === top);
+}
+
+// --- Search and filters ----------------------------------------------------
+
+/** Fill the filter controls with what the Library holds, keeping current choices. */
+async function showFilters(available) {
+  const options = (select, values, allLabel) => {
+    const current = select.value;
+    select.replaceChildren(new Option(allLabel, ""), ...values.map((v) => new Option(v, v)));
+    select.value = values.includes(current) ? current : "";
+  };
+  options(soundTypeEl, available.sound_types, "All Sound Types");
+  options(packEl, available.packs, "All Packs");
+  filters.sound_type = soundTypeEl.value || null;
+  filters.pack = packEl.value || null;
+  knownTags = available.tags;
+  document.getElementById("tag-options").replaceChildren(...knownTags.map((t) => new Option(t)));
+  filters.tags = filters.tags.filter((t) => knownTags.includes(t));
+  showTagFilters();
+}
+
+function showTagFilters() {
+  document.getElementById("tag-filters").replaceChildren(
+    ...filters.tags.map((tag) => {
+      const li = document.createElement("li");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.title = "Remove this Tag filter";
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        filters.tags = filters.tags.filter((t) => t !== tag);
+        showTagFilters();
+        refreshList();
+      });
+      li.append(tag, remove);
+      return li;
+    }),
+  );
+}
+
+let searchTimer;
+searchEl.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    filters.search = searchEl.value.trim();
+    refreshList();
+  }, 150);
+});
+soundTypeEl.addEventListener("change", () => {
+  filters.sound_type = soundTypeEl.value || null;
+  soundTypeEl.blur(); // so the arrow keys go back to moving through the list
+  refreshList();
+});
+packEl.addEventListener("change", () => {
+  filters.pack = packEl.value || null;
+  packEl.blur();
+  refreshList();
+});
+tagInputEl.addEventListener("change", () => {
+  const typed = tagInputEl.value.trim();
+  const tag = knownTags.find((t) => t === typed) ?? knownTags.find((t) => t.toLowerCase() === typed.toLowerCase());
+  if (!tag) return;
+  tagInputEl.value = "";
+  if (!filters.tags.includes(tag)) {
+    filters.tags.push(tag);
+    showTagFilters();
+    refreshList();
+  }
+});
 
 // --- Preview -------------------------------------------------------------
 
 /**
- * Select a row: show the detail of its Sample and play it. A Multisample's row
- * plays one of its notes.
+ * Select the row at `pos`, show its Sample's detail and play it. A
+ * Multisample's row plays its note nearest C3.
  */
-function selectRow(tr) {
-  const index = Number(tr.dataset.index);
-  if (index < 0 || index >= rows.length) return;
-  samplesEl.querySelector("tr.selected")?.classList.remove("selected");
-  selected = index;
-  tr.classList.add("selected");
-  tr.scrollIntoView({ block: "nearest" });
-  const { id } = rows[index];
-  play(id);
+async function select(pos) {
+  const v = virtualIndex(pos);
+  if (!(v >= 0 && v < listLength())) return;
+  selected = pos;
+  scrollToRow(v);
+  renderRows();
+  const row = await ensureRow(pos);
+  if (!row || !samePosition(selected, pos)) return; // the selection moved on meanwhile
+  play(row.id);
   drawWaveform([]);
-  loadDetail(id);
+  loadDetail(row.id);
 }
 
 /** Detail and waveform of a Sample's chosen Version. */
 function loadDetail(id) {
   invoke("get_sample_detail", { id })
-    .then((detail) => rows[selected]?.id === id && showDetail(detail))
+    .then((detail) => selectedRow()?.id === id && showDetail(detail))
     .catch((err) => (statusEl.textContent = String(err)));
   invoke("get_waveform", { id })
-    .then((waveform) => rows[selected]?.id === id && drawWaveform(waveform.peaks))
+    .then((waveform) => selectedRow()?.id === id && drawWaveform(waveform.peaks))
     .catch((err) => (statusEl.textContent = String(err)));
 }
 
@@ -184,7 +419,7 @@ async function play(id) {
   stop();
   try {
     const file = await invoke("preview_file", { id });
-    if (rows[selected]?.id !== id) return; // the selection moved on meanwhile
+    if (selectedRow()?.id !== id) return; // the selection moved on meanwhile
     player.src = convertFileSrc(file);
     await player.play();
   } catch (err) {
@@ -199,7 +434,7 @@ function stop() {
 
 /** Space: stop the current Sample if it is playing, otherwise play it again. */
 function replayOrStop() {
-  if (selected < 0) return;
+  if (selected == null) return;
   if (!player.paused) {
     stop();
   } else {
@@ -210,38 +445,43 @@ function replayOrStop() {
 
 samplesEl.addEventListener("click", (event) => {
   if (event.target.matches("input[type=checkbox]")) return; // checking doesn't select
-  const tr = event.target.closest("tr");
+  const tr = event.target.closest("tr[data-v]");
   if (!tr) return;
-  if (tr.classList.contains("multisample") && (event.target.closest(".toggle") || tr.classList.contains("selected"))) {
-    setExpanded(tr, tr.getAttribute("aria-expanded") !== "true");
+  const pos = positionAt(Number(tr.dataset.v));
+  // The toggle, or a click on the already selected Multisample, expands or collapses it.
+  if (tr.classList.contains("multisample") && (event.target.closest(".toggle") || samePosition(pos, selected))) {
+    setExpanded(pos.top, !isExpanded(pos.top)).catch(showError);
   }
-  selectRow(tr);
+  select(pos);
 });
 
 document.addEventListener("keydown", (event) => {
   const target = event.target;
-  const typing = target.matches?.("input:not([type=range]), textarea, select");
+  const typing = target.matches?.("input:not([type=range]):not([type=checkbox]), textarea, select");
   if (typing) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (target === volumeEl) return; // arrows adjust the focused volume slider
     event.preventDefault();
-    const visible = visibleRows();
-    const current = visible.indexOf(samplesEl.querySelector("tr.selected"));
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const next = current < 0 ? 0 : Math.min(Math.max(current + step, 0), visible.length - 1);
-    if (visible[next] && next !== current) selectRow(visible[next]); // at either end of the list, stay quiet
+    const current = selected == null ? -1 : virtualIndex(selected);
+    const next = current < 0 ? 0 : Math.min(Math.max(current + step, 0), listLength() - 1);
+    if (next !== current) select(positionAt(next)); // at either end of the list, stay quiet
   } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
     // Right expands the selected Multisample; left collapses it, or from one of
     // its notes goes back to it.
-    const tr = samplesEl.querySelector("tr.selected");
-    if (!tr?.dataset.multisample) return;
-    event.preventDefault();
+    if (target === volumeEl || selected == null) return;
     const open = event.key === "ArrowRight";
-    const header = tr.classList.contains("multisample")
-      ? tr
-      : samplesEl.querySelector(`tr.multisample[data-multisample="${CSS.escape(tr.dataset.multisample)}"]`);
-    if (header !== tr && !open) selectRow(header);
-    setExpanded(header, open);
+    if (selected.note >= 0) {
+      if (open) return;
+      event.preventDefault();
+      const header = { top: selected.top, note: -1 };
+      setExpanded(selected.top, false);
+      select(header);
+      return;
+    }
+    if (!rowAt(selected.top)?.multisample) return;
+    event.preventDefault();
+    setExpanded(selected.top, open).catch(showError);
   } else if (event.key === " ") {
     event.preventDefault(); // don't scroll, and don't press a focused button
     replayOrStop();
@@ -338,12 +578,12 @@ function showVersions(detail) {
 async function chooseVersion(id, path) {
   try {
     await invoke("choose_version", { id, path });
-    const row = rows.find((r) => r.id === id);
-    if (row) {
-      row.path = path;
-      rowEls[rows.indexOf(row)].lastElementChild.textContent = path;
+    const loaded = [...pages.values()].filter(Array.isArray).flat();
+    for (const row of [...loaded, ...expansions.flatMap((e) => e.notes)]) {
+      if (row.id === id) row.path = path;
     }
-    if (rows[selected]?.id === id) {
+    renderRows();
+    if (selectedRow()?.id === id) {
       loadDetail(id);
       play(id);
     }
@@ -383,8 +623,7 @@ async function rescan() {
   scanProgressEl.textContent = "";
   try {
     const summary = await invoke("rescan");
-    multisamples = await invoke("list_multisamples");
-    showSamples(await invoke("list_samples"));
+    await showFilters(await invoke("library_filters"));
     await afterRescan();
     statusEl.textContent = `${summary.samples_found.toLocaleString()} Samples found`;
   } catch (err) {
@@ -394,7 +633,6 @@ async function rescan() {
     rescanBtn.disabled = chooseBtn.disabled = false;
   }
 }
-
 // --- Rescan progress -----------------------------------------------------------
 // The scan runs in the background: the list stays browsable meanwhile.
 
@@ -435,6 +673,7 @@ async function saveSkipList() {
 document
   .getElementById("save-skip-list")
   .addEventListener("click", () => saveSkipList().catch((err) => (statusEl.textContent = String(err))));
+
 
 // --- Folders marked as Packs ---------------------------------------------------
 
@@ -526,11 +765,13 @@ const addToCrateTarget = document.getElementById("add-to-crate-target");
 const addToCrateBtn = document.getElementById("add-to-crate");
 const removeFromCrateBtn = document.getElementById("remove-from-crate");
 const deleteCrateBtn = document.getElementById("delete-crate");
-const libraryEmptyText = emptyEl.textContent;
 
 let crates = [];
-// The id of the Crate being viewed, or null for the Library view.
+// The id of the Crate being viewed, or null for the Library view; the list's
+// query carries it as `filters.crate_id`.
 let currentCrate = null;
+// Whether the viewed Crate has members missing from the Library.
+let crateHasMissing = false;
 
 function showError(err) {
   statusEl.textContent = String(err);
@@ -543,11 +784,8 @@ async function loadChecksAndCrates() {
 
 /** After a Rescan the Library view is shown; checks and Crates may have changed. */
 async function afterRescan() {
-  currentCrate = null;
-  crateViewEl.hidden = true;
-  emptyEl.textContent = libraryEmptyText;
-  emptyEl.hidden = rows.length > 0;
-  await loadChecksAndCrates();
+  await showLibrary();
+  await refreshChecks();
 }
 
 /** Reload the Crate list in the side panel and the "Add checked to" picker. */
@@ -587,19 +825,19 @@ async function refreshCrates() {
   addToCrateBtn.disabled = checked.size === 0 || crates.length === 0;
 }
 
-/** The Library view: every Sample. */
+/** The Library view: every Sample matching the search and filters. */
 async function showLibrary() {
   currentCrate = null;
+  filters.crate_id = null;
   crateViewEl.hidden = true;
-  showSamples(await invoke("list_samples"));
-  emptyEl.textContent = libraryEmptyText;
-  emptyEl.hidden = rows.length > 0;
+  await refreshList();
   await refreshCrates();
 }
 
 /**
- * The Crate view: the Crate's Samples in the same list as the Library, so they
- * are auditioned the same way; members missing from the Library are listed apart.
+ * The Crate view: the Crate's Samples in the same list as the Library (its
+ * query narrowed to the Crate), so they are auditioned, checked and filtered
+ * the same way; members missing from the Library are listed apart.
  */
 async function showCrate(id) {
   const members = await invoke("crate_samples", { crateId: id });
@@ -609,10 +847,10 @@ async function showCrate(id) {
   document.getElementById("crate-name").textContent = crate?.name ?? "";
   document.getElementById("rename-crate-name").value = crate?.name ?? "";
   resetDeleteButton();
-  showSamples(members.filter((m) => m.sample).map((m) => m.sample));
-  emptyEl.textContent = "This Crate is empty. Check Samples in the Library, then add them here.";
-  emptyEl.hidden = members.length > 0;
   const missing = members.filter((m) => !m.sample);
+  crateHasMissing = missing.length > 0;
+  filters.crate_id = id;
+  await refreshList();
   document.getElementById("crate-missing").hidden = missing.length === 0;
   document.getElementById("crate-missing-list").replaceChildren(
     ...missing.map((m) => {
@@ -709,7 +947,7 @@ rescanBtn.addEventListener("click", rescan);
 
 (async () => {
   showSettings(await invoke("get_settings"));
-  multisamples = await invoke("list_multisamples");
-  showSamples(await invoke("list_samples"));
+  await showFilters(await invoke("library_filters"));
+  refreshList();
   await loadChecksAndCrates();
 })().catch((err) => (statusEl.textContent = String(err)));

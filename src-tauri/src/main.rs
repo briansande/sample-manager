@@ -3,8 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    CheckSummary, Core, Crate, CrateSample, Multisample, SampleDetail, SampleRow, ScanSummary,
-    Settings, Waveform,
+    CheckSummary, Core, Crate, CrateSample, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow,
+    Multisample, SampleDetail, SampleRow, ScanSummary, Settings, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,6 +85,30 @@ fn list_samples(core: State<'_, SharedCore>) -> Result<Vec<SampleRow>, String> {
 #[tauri::command]
 fn list_multisamples(core: State<'_, SharedCore>) -> Result<Vec<Multisample>, String> {
     with_core(&core, |c| c.list_multisamples())
+}
+
+/// One page of the Library view: the rows matching its search and filters,
+/// each Multisample as one row.
+#[tauri::command]
+fn query_library(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<LibraryPage, String> {
+    with_core(&core, |c| c.query_library(&query))
+}
+
+/// The notes of a Multisample matching the Library view's query: what its row
+/// expands to.
+#[tauri::command]
+fn multisample_notes(
+    core: State<'_, SharedCore>,
+    multisample_id: String,
+    query: LibraryQuery,
+) -> Result<Vec<LibraryRow>, String> {
+    with_core(&core, |c| c.multisample_notes(&multisample_id, &query))
+}
+
+/// The Tags, Packs and Sound Types offered by the Library view's filters.
+#[tauri::command]
+fn library_filters(core: State<'_, SharedCore>) -> Result<LibraryFilters, String> {
+    with_core(&core, |c| c.library_filters())
 }
 
 /// `id` is a Sample's identity, as listed by `list_samples`.
@@ -266,7 +290,10 @@ fn main() {
             remove_from_crate,
             crate_samples,
             set_skip_list,
-            list_multisamples
+            list_multisamples,
+            query_library,
+            multisample_notes,
+            library_filters
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

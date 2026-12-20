@@ -1,6 +1,7 @@
 //! The Sample Library core: every piece of domain behaviour sits behind the
 //! [`Core`] command interface, which the UI calls over IPC and tests call directly.
 
+mod auto_tagger;
 mod catalog;
 mod checks;
 mod crates;
@@ -9,11 +10,12 @@ mod preview;
 mod scanner;
 mod wav;
 
+pub use auto_tagger::SoundType;
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use crates::{Crate, CrateSample};
 use preview::PreviewCache;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -162,6 +164,101 @@ pub struct MultisampleNote {
     pub note: String,
     /// Semitones above C-2; orders the notes.
     pub pitch: i32,
+}
+
+/// What the Library view asks for: one page of the Samples that match every
+/// given filter. Empty filters match everything. A Multisample is one row,
+/// listed when any of its notes matches; see [`LibraryRow::multisample`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct LibraryQuery {
+    /// Words that must each appear in the Sample's name or path (any case).
+    pub search: String,
+    /// Tag names the Sample must all have (Auto or User).
+    pub tags: Vec<String>,
+    /// Only Samples of this Pack.
+    pub pack: Option<String>,
+    /// Only Samples of this Sound Type.
+    pub sound_type: Option<SoundType>,
+    /// Only Samples in this Crate (the Crate view).
+    pub crate_id: Option<i64>,
+    /// How many matching rows to skip, in list order.
+    pub offset: usize,
+    /// The most rows to return.
+    pub limit: usize,
+}
+
+/// One page of the Library query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryPage {
+    pub rows: Vec<LibraryRow>,
+    /// How many rows match the query, over every page: a Multisample counts once.
+    pub total: usize,
+}
+
+/// One row of the Library view: a Sample with its Sound Type and Tags, or a
+/// collapsed Multisample.
+///
+/// A Multisample's row stands for its matching note nearest C3 (the lower one
+/// on a tie): every Sample field below (id, path, Pack, Sound Type, Tags) is
+/// that note's, so selecting the row auditions it, and `multisample` says which
+/// Multisample it is and how many of its notes match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryRow {
+    /// The Sample's identity, as in [`SampleRow::id`].
+    pub id: String,
+    /// File name without extension.
+    pub name: String,
+    /// Library-relative path of the Sample's chosen Version, `/`-separated.
+    pub path: String,
+    /// Name of the Pack the Sample belongs to (without any format suffix).
+    pub pack: String,
+    /// How many Versions the Sample has.
+    pub version_count: usize,
+    /// The user's choice of Sound Type if they made one, else the inferred one.
+    pub sound_type: SoundType,
+    /// Every Tag on the Sample: Auto Tags first, then User Tags, each by name.
+    pub tags: Vec<Tag>,
+    /// The note name, e.g. "F#6", if the Sample is a note of a Multisample.
+    pub note: Option<String>,
+    /// Set when the row is a collapsed Multisample.
+    pub multisample: Option<MultisampleSummary>,
+}
+
+/// The Multisample a collapsed Library row stands for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MultisampleSummary {
+    /// As in [`Multisample::id`].
+    pub id: String,
+    pub name: String,
+    /// How many of its notes match the query.
+    pub note_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub source: TagSource,
+}
+
+/// Who applied a Tag: the app (an Auto Tag, regenerated on every Rescan) or
+/// the user (a User Tag, which nothing automatic changes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagSource {
+    Auto,
+    User,
+}
+
+/// The choices offered by the Library view's filters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryFilters {
+    /// Every Tag name on some Sample, alphabetically.
+    pub tags: Vec<String>,
+    /// Every Pack with Samples, alphabetically.
+    pub packs: Vec<String>,
+    /// Every Sound Type some Sample has, in the fixed list's order.
+    pub sound_types: Vec<SoundType>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -354,6 +451,7 @@ impl Core {
         let samples = &finished.scan.samples;
         self.catalog.replace_samples(samples)?;
         self.catalog.regroup_multisamples()?;
+        self.catalog.replace_auto_tags(samples)?;
         Ok(ScanSummary {
             samples_found: samples.len(),
             headers_read: finished.scan.headers_read,
@@ -363,6 +461,29 @@ impl Core {
     /// Every Sample in the Library, ordered by id.
     pub fn list_samples(&self) -> Result<Vec<SampleRow>> {
         self.catalog.samples()
+    }
+
+    /// One page of the Library view's rows matching its search and filters,
+    /// ordered by id (a Multisample by its own id), with their Sound Types and
+    /// Tags. Each Multisample is one row, listed if any of its notes matches.
+    pub fn query_library(&self, query: &LibraryQuery) -> Result<LibraryPage> {
+        self.catalog.query_library(query)
+    }
+
+    /// The notes of a Multisample that match `query`, lowest pitch first, as
+    /// ordinary Sample rows: what its row expands to. `offset` and `limit` are
+    /// ignored.
+    pub fn multisample_notes(
+        &self,
+        multisample_id: &str,
+        query: &LibraryQuery,
+    ) -> Result<Vec<LibraryRow>> {
+        self.catalog.multisample_notes(multisample_id, query)
+    }
+
+    /// The Tags, Packs and Sound Types to offer in the Library view's filters.
+    pub fn library_filters(&self) -> Result<LibraryFilters> {
+        self.catalog.library_filters()
     }
 
     /// The facts about one Sample and its Versions, read from their files. `id`

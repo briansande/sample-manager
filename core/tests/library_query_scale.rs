@@ -1,0 +1,154 @@
+//! The Library query stays fast with a Catalog the size of the real Library.
+//! Slow to set up (it writes 150k WAVs), so it runs only when asked:
+//! `cargo test --release -p sample_library_core --test library_query_scale -- --ignored --nocapture`
+
+mod support;
+
+use sample_library_core::{Core, LibraryQuery, SoundType};
+use std::time::{Duration, Instant};
+use support::{wav_bytes, WavFormat};
+
+const PACKS: usize = 150;
+const FOLDERS: [&str; 10] = [
+    "01. Bass Drum",
+    "02. Snare",
+    "03. Clap",
+    "05. Hi Hat",
+    "06. Tom",
+    "07. Perc",
+    "Bass",
+    "Leads",
+    "Loops",
+    "FX",
+];
+const PER_FOLDER: usize = 100;
+/// Each Pack also holds one Multisample of this many notes.
+const NOTES: [&str; 12] = [
+    "C2", "C#2", "D2", "D#2", "E2", "F2", "F#2", "G2", "G#2", "A2", "A#2", "B2",
+];
+
+/// The slowest a page query may take.
+const BUDGET: Duration = Duration::from_millis(250);
+
+#[test]
+#[ignore = "writes 150k files; run on demand"]
+fn a_filtered_page_of_150k_samples_comes_back_quickly() {
+    let library = tempfile::tempdir().unwrap();
+    let bytes = wav_bytes(WavFormat::MONO_16, 2);
+    for pack in 0..PACKS {
+        for folder in FOLDERS {
+            let dir = library
+                .path()
+                .join(format!("Vendor/Pack {pack:03} From Mars/WAV/{folder}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            for n in 0..PER_FOLDER {
+                std::fs::write(dir.join(format!("Hit {n:03}.wav")), &bytes).unwrap();
+            }
+        }
+        let keys = library
+            .path()
+            .join(format!("Vendor/Pack {pack:03} From Mars/WAV/Keys"));
+        std::fs::create_dir_all(&keys).unwrap();
+        for note in NOTES {
+            std::fs::write(keys.join(format!("Keys {note}.wav")), &bytes).unwrap();
+        }
+    }
+    let data = tempfile::tempdir().unwrap();
+    let core = Core::open(data.path()).unwrap();
+    core.set_library_root(library.path()).unwrap();
+    let started = Instant::now();
+    let summary = core.rescan().unwrap();
+    println!(
+        "rescan of {} Samples: {:?}",
+        summary.samples_found,
+        started.elapsed()
+    );
+    let hits = PACKS * FOLDERS.len() * PER_FOLDER;
+    assert_eq!(summary.samples_found, hits + PACKS * NOTES.len());
+
+    let page = |label: &str, query: LibraryQuery| {
+        let started = Instant::now();
+        let page = core
+            .query_library(&LibraryQuery {
+                limit: 200,
+                ..query
+            })
+            .unwrap();
+        let took = started.elapsed();
+        println!("{label}: {} of {} in {took:?}", page.rows.len(), page.total);
+        assert!(took < BUDGET, "{label} took {took:?}");
+        page
+    };
+
+    // Each Multisample is one row.
+    assert_eq!(page("everything", LibraryQuery::default()).total, 150_150);
+    page(
+        "last page",
+        LibraryQuery {
+            offset: 150_000,
+            ..LibraryQuery::default()
+        },
+    );
+    assert_eq!(
+        page(
+            "Sound Type",
+            LibraryQuery {
+                sound_type: Some(SoundType::Hat),
+                ..LibraryQuery::default()
+            }
+        )
+        .total,
+        15_000
+    );
+    assert_eq!(
+        page(
+            "search",
+            LibraryQuery {
+                // Each word matches on its own, in the Pack or the name:
+                // Pack 042's Hit 077 and Pack 077's Hit 042, in 10 folders.
+                search: "042 hit 077".into(),
+                ..LibraryQuery::default()
+            }
+        )
+        .total,
+        20
+    );
+    assert_eq!(
+        page(
+            "tags",
+            LibraryQuery {
+                tags: vec!["kick".into(), "Pack 042 From Mars".into()],
+                ..LibraryQuery::default()
+            }
+        )
+        .total,
+        100
+    );
+    assert_eq!(
+        page(
+            "Pack, Sound Type and search",
+            LibraryQuery {
+                pack: Some("Pack 099 From Mars".into()),
+                sound_type: Some(SoundType::Loop),
+                // Hit 050 to Hit 059, and Hit 005.
+                search: "hit 05".into(),
+                ..LibraryQuery::default()
+            }
+        )
+        .total,
+        11
+    );
+    page(
+        "rare tag",
+        LibraryQuery {
+            tags: vec!["Pack 149 From Mars".into()],
+            ..LibraryQuery::default()
+        },
+    );
+
+    let started = Instant::now();
+    let filters = core.library_filters().unwrap();
+    let took = started.elapsed();
+    println!("filters: {} tags in {took:?}", filters.tags.len());
+    assert!(took < BUDGET * 2, "filters took {took:?}");
+}
