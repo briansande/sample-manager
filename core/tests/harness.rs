@@ -30,3 +30,30 @@ fn tree_hash_is_stable_for_an_unchanged_tree() {
     let library = LibraryFixture::typical();
     assert_eq!(tree_hash(library.root()), tree_hash(library.root()));
 }
+
+#[test]
+#[should_panic(expected = "differs only by case")]
+fn fixture_refuses_a_file_that_clashes_with_a_folder_by_case() {
+    LibraryFixture::empty()
+        .file("Vendor/Pack/WAV/Kick 01.wav", b"wav")
+        .file("Vendor/Pack/wav", b"no extension");
+}
+
+#[test]
+#[should_panic(expected = "differs only by case")]
+fn fixture_refuses_a_folder_that_clashes_with_another_folder_by_case() {
+    LibraryFixture::empty()
+        .file("Vendor/Pack/Maschine/Kick 01.wav", b"wav")
+        .file("Vendor/Pack/maschine/Kick 02.wav", b"wav");
+}
+
+#[test]
+fn fixture_allows_writing_the_same_path_twice() {
+    let library = LibraryFixture::empty()
+        .file("Vendor/Pack/Kick.wav", b"one")
+        .file("Vendor/Pack/Kick.wav", b"two");
+    assert_eq!(
+        fs::read(library.root().join("Vendor/Pack/Kick.wav")).unwrap(),
+        b"two"
+    );
+}

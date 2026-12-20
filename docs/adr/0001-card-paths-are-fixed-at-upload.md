@@ -5,4 +5,4 @@ M8 songs refer to samples by their path on the Card, so moving or renaming a fil
 ## Consequences
 
 - A Sample can sit in a Sound Type folder that no longer matches its current Sound Type in the Library. This is deliberate; don't "fix" it by re-filing.
-- The record file on the Card, not the Library database, is the source of truth for what is on the Card and where.
+- The record file on the Card, not the Catalog, is the source of truth for what is on the Card and where.

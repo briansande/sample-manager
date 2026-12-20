@@ -70,11 +70,31 @@ impl LibraryFixture {
         self.file(rel, &wav_bytes(format, 8))
     }
 
+    /// Writes a file. Panics if any part of `rel` differs only by case from an
+    /// existing entry: Windows would silently merge the two, so the fixture
+    /// would not hold what the test describes.
     pub fn file(self, rel: &str, bytes: &[u8]) -> Self {
+        self.assert_no_case_clash(rel);
         let path = self.root().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
         self
+    }
+
+    fn assert_no_case_clash(&self, rel: &str) {
+        let mut dir = self.root().to_path_buf();
+        for part in rel.split('/') {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries {
+                    let existing = entry.unwrap().file_name().to_string_lossy().into_owned();
+                    assert!(
+                        existing == part || !existing.eq_ignore_ascii_case(part),
+                        "fixture path {rel:?}: {part:?} differs only by case from existing {existing:?}"
+                    );
+                }
+            }
+            dir.push(part);
+        }
     }
 
     /// A Library laid out like real Packs: vendor / pack / WAV / nested hit

@@ -47,7 +47,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            // SAMPLE_LIBRARY_DATA_DIR lets scripts/drive-app.mjs run against a
+            // throwaway Catalog instead of the user's real one.
+            let data_dir = match std::env::var_os("SAMPLE_LIBRARY_DATA_DIR") {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_data_dir()?,
+            };
             let core = Core::open(&data_dir)?;
             app.manage::<SharedCore>(Arc::new(Mutex::new(core)));
             Ok(())

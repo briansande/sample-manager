@@ -1,0 +1,25 @@
+# Running and driving the app
+
+Use this to check a change in the real running app, beyond what the core tests show.
+
+## Steps
+
+1. Build: `cargo build -p sample_library_app`.
+2. Drive: `node scripts/drive-app.mjs "<expr>" ...`. The script starts the app with WebView2's debug port open, runs each expression in the page (promises are awaited), prints each result as JSON, then closes the app.
+3. Done when every expression's printed result matches what the change should produce.
+
+## Reference
+
+- **Data**: by default the app gets a throwaway Catalog (via `SAMPLE_LIBRARY_DATA_DIR`), so the user's settings and scan results are untouched. Pass `--real-data` only to check the user's own setup.
+- **Commands**: call the core the way the UI does: `window.__TAURI__.core.invoke("<command>", {...})`. Commands are listed in `src-tauri/src/main.rs`.
+- **Folder picker**: the native dialog cannot be automated. Set the root with `invoke("set_library_root", { path })`, then call `showSettings(await invoke("get_settings"))` so the page reflects it.
+- **Waiting on a Rescan**: click the button, then await a promise that polls the status text:
+
+  ```sh
+  node scripts/drive-app.mjs \
+    "window.__TAURI__.core.invoke('set_library_root', { path: 'Z:\\\\media\\\\samples' }).then(() => window.__TAURI__.core.invoke('get_settings')).then(showSettings)" \
+    "document.getElementById('rescan').click()" \
+    "new Promise(r => { const t = setInterval(() => { const s = document.getElementById('status').textContent; if (s !== 'Scanning…') { clearInterval(t); r(s); } }, 500); })"
+  ```
+
+- **Port**: 9333. A copy of the app left open (`--keep-open`) holds it; stop that copy before driving again.

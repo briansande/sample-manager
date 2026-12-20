@@ -14,6 +14,10 @@ _Avoid_: Collection, source, database
 The folder the Library is read from (currently `Z:\media\samples`).
 _Avoid_: Source folder, base path
 
+**Catalog**:
+The app's own record of what it knows about the Library: the Samples it has found, their Tags, the Crates, and the user's settings. It describes the Library but holds none of its files, and it is not the record of what is on the Card.
+_Avoid_: Database, index, library
+
 **Pack**:
 A released product of Samples, such as "808 From Mars"; by default the folder two levels below the Library Root (root / vendor / pack), unless marked otherwise. Sibling Packs that differ only by a format suffix (e.g. "- 16bit") hold Versions of the same Samples; a "- Legacy" Pack is a different Pack.
 _Avoid_: Library, kit, bank

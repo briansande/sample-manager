@@ -1,0 +1,108 @@
+// Launch the built desktop app and run JavaScript expressions inside its page,
+// printing each result. See docs/agents/running-the-app.md.
+//
+//   node scripts/drive-app.mjs [--real-data] [--keep-open] "<expr>" ["<expr>" ...]
+//
+// Each expression runs in the app's page (promises are awaited) and its result
+// is printed as JSON. Expressions run in order in the same page, so later ones
+// see what earlier ones did.
+
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PORT = 9333;
+const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
+const exe = join(repo, "target", "debug", "sample_library_app.exe");
+
+const args = process.argv.slice(2);
+const realData = args.includes("--real-data");
+const keepOpen = args.includes("--keep-open");
+const expressions = args.filter((a) => !a.startsWith("--"));
+
+if (!existsSync(exe)) {
+  console.error(`App not built: ${exe}\nRun: cargo build -p sample_library_app`);
+  process.exit(1);
+}
+
+const dataDir = realData ? null : mkdtempSync(join(tmpdir(), "sample-library-data-"));
+const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` };
+if (dataDir) env.SAMPLE_LIBRARY_DATA_DIR = dataDir;
+const app = spawn(exe, [], { env, stdio: "ignore" });
+
+async function pageSocketUrl() {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const pages = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+      const page = pages.find((p) => p.type === "page");
+      if (page) return page.webSocketDebuggerUrl;
+    } catch {
+      // not listening yet
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`app page did not appear on port ${PORT} within 30 s`);
+}
+
+async function waitForUi(evaluate) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if (await evaluate(`document.readyState === "complete" && !!window.__TAURI__`)) return;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("app page never finished loading");
+}
+
+function connect(url) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    const pending = new Map();
+    let nextId = 0;
+    socket.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      pending.get(msg.id)?.(msg);
+      pending.delete(msg.id);
+    };
+    socket.onerror = reject;
+    socket.onopen = () =>
+      resolve({
+        socket,
+        evaluate: (expression) =>
+          new Promise((done) => {
+            const id = ++nextId;
+            pending.set(id, (msg) => {
+              const r = msg.result;
+              if (r?.exceptionDetails) done({ error: r.exceptionDetails.exception?.description ?? r.exceptionDetails.text });
+              else done(r?.result?.value);
+            });
+            socket.send(
+              JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }),
+            );
+          }),
+      });
+  });
+}
+
+let exitCode = 0;
+try {
+  const { socket, evaluate } = await connect(await pageSocketUrl());
+  await waitForUi(evaluate);
+  for (const expression of expressions) {
+    const result = await evaluate(expression);
+    console.log(`> ${expression}\n${JSON.stringify(result, null, 2)}`);
+  }
+  socket.close();
+} catch (err) {
+  console.error(err);
+  exitCode = 1;
+} finally {
+  if (keepOpen) {
+    console.log(`App left running (pid ${app.pid}).`);
+    app.unref();
+  } else {
+    app.kill();
+    if (dataDir) setTimeout(() => rmSync(dataDir, { recursive: true, force: true }), 1000);
+  }
+}
+process.exitCode = exitCode;
