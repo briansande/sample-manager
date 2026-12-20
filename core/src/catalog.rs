@@ -1,8 +1,9 @@
 //! The Catalog: the app's local SQLite database.
 
-use crate::scanner::ScannedSample;
+use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
 use crate::{Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const LIBRARY_ROOT: &str = "library_root";
@@ -10,6 +11,7 @@ const PREVIEW_VOLUME: &str = "preview_volume";
 const DEFAULT_PREVIEW_VOLUME: f64 = 0.8;
 const AUDIO_CACHE_LIMIT: &str = "audio_cache_limit";
 const DEFAULT_AUDIO_CACHE_LIMIT: u64 = 500 * 1024 * 1024;
+const SKIP_LIST: &str = "skip_list";
 
 /// A Sample with its chosen Version: the user's choice while that file is still
 /// one of its Versions, otherwise the default (best) Version.
@@ -82,6 +84,15 @@ impl Catalog {
             CREATE TABLE IF NOT EXISTS chosen_versions (
                 sample_id TEXT PRIMARY KEY,
                 path      TEXT NOT NULL
+            );
+            -- Scan results: WAV header facts by file, reused by the next Rescan
+            -- while the file's size and modification time are unchanged.
+            CREATE TABLE IF NOT EXISTS scan_headers (
+                path            TEXT PRIMARY KEY,
+                file_size       INTEGER NOT NULL,
+                modified        INTEGER NOT NULL,
+                bits_per_sample INTEGER,
+                sample_rate     INTEGER
             );",
         )?;
         crate::checks::create_tables(&conn)?;
@@ -92,8 +103,12 @@ impl Catalog {
     /// Replace every Sample with the result of a full scan.
     pub fn replace_samples(&self, samples: &[ScannedSample]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute_batch("DELETE FROM samples; DELETE FROM versions;")?;
+        tx.execute_batch("DELETE FROM samples; DELETE FROM versions; DELETE FROM scan_headers;")?;
         {
+            let mut insert_header = tx.prepare(
+                "INSERT INTO scan_headers (path, file_size, modified, bits_per_sample, sample_rate)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
             let mut insert_sample = tx.prepare(
                 "INSERT INTO samples (id, name, pack, default_path, version_count)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -118,11 +133,47 @@ impl Catalog {
                         version.file_size,
                         rank
                     ])?;
+                    if let Some(h) = version.header {
+                        insert_header.execute(params![
+                            version.path,
+                            h.file_size,
+                            h.modified,
+                            h.facts.map(|f| f.bits_per_sample),
+                            h.facts.map(|f| f.sample_rate)
+                        ])?;
+                    }
                 }
             }
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Header facts recorded by the last scan, by Library-relative path.
+    pub fn known_headers(&self) -> Result<HashMap<String, KnownHeader>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, file_size, modified, bits_per_sample, sample_rate FROM scan_headers",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                let bits: Option<u16> = r.get(3)?;
+                let rate: Option<u32> = r.get(4)?;
+                Ok((
+                    r.get(0)?,
+                    KnownHeader {
+                        file_size: r.get(1)?,
+                        modified: r.get(2)?,
+                        facts: bits
+                            .zip(rate)
+                            .map(|(bits_per_sample, sample_rate)| RankFacts {
+                                bits_per_sample,
+                                sample_rate,
+                            }),
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
     }
 
     pub fn samples(&self) -> Result<Vec<SampleRow>> {
@@ -209,6 +260,19 @@ impl Catalog {
         Ok(())
     }
 
+    /// The skip list: the user's, or the default until they edit it. Entries
+    /// are stored one per line (folder names cannot hold a line break).
+    pub fn skip_list(&self) -> Result<Vec<String>> {
+        Ok(match self.setting(SKIP_LIST)? {
+            Some(list) => list.lines().map(str::to_string).collect(),
+            None => DEFAULT_SKIP_LIST.iter().map(|e| e.to_string()).collect(),
+        })
+    }
+
+    pub fn set_skip_list(&self, entries: &[String]) -> Result<()> {
+        Self::set_setting(&self.conn, SKIP_LIST, &entries.join("\n"))
+    }
+
     pub fn library_root(&self) -> Result<Option<PathBuf>> {
         Ok(self.setting(LIBRARY_ROOT)?.map(PathBuf::from))
     }
@@ -244,7 +308,7 @@ impl Catalog {
         }
         let tx = self.conn.unchecked_transaction()?;
         Self::set_setting(&tx, LIBRARY_ROOT, &root.to_string_lossy())?;
-        tx.execute_batch("DELETE FROM samples; DELETE FROM versions;")?;
+        tx.execute_batch("DELETE FROM samples; DELETE FROM versions; DELETE FROM scan_headers;")?;
         tx.commit()?;
         Ok(())
     }

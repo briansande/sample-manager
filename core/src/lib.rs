@@ -35,6 +35,8 @@ pub enum Error {
     CrateNameTaken(String),
     #[error("a Crate needs a name")]
     BlankCrateName,
+    #[error("the Library Root changed during the Rescan; Rescan again")]
+    LibraryRootChanged,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -49,6 +51,9 @@ pub struct Settings {
     /// Folders the user marked as Packs, relative to the Library Root,
     /// `/`-separated, in order.
     pub pack_folders: Vec<String>,
+    /// Folder names skipped inside Packs, in the user's order. An entry ending
+    /// in `*` matches any folder name starting with it; matching ignores case.
+    pub skip_list: Vec<String>,
 }
 
 /// One Sample as listed in the Library view.
@@ -136,6 +141,62 @@ pub const WAVEFORM_POINTS: usize = 512;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanSummary {
     pub samples_found: usize,
+    /// How many WAV headers the Rescan read from disk. Files unchanged since
+    /// the last Rescan (same size and modification time) are not read again.
+    pub headers_read: usize,
+}
+
+/// How far a Rescan has got, reported as it runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum ScanProgress {
+    /// Walking the Library Root.
+    Finding {
+        folders_searched: usize,
+        wavs_found: usize,
+    },
+    /// Reading the headers needed to rank Versions.
+    Reading {
+        headers_read: usize,
+        headers_to_read: usize,
+    },
+    /// Writing the results to the Catalog.
+    Saving { samples_found: usize },
+}
+
+/// A Rescan's slow part, taken out of the core so that it can run without
+/// holding it: start with [`Core::start_rescan`], [`RescanJob::run`] it, then
+/// hand the result to [`Core::finish_rescan`].
+pub struct RescanJob {
+    root: PathBuf,
+    pack_folders: Vec<String>,
+    skip_list: Vec<String>,
+    known_headers: std::collections::HashMap<String, scanner::KnownHeader>,
+}
+
+/// What a [`RescanJob`] found, ready to be saved by [`Core::finish_rescan`].
+pub struct FinishedScan {
+    root: PathBuf,
+    scan: scanner::Scan,
+}
+
+impl RescanJob {
+    /// Walk the Library Root, reporting progress. Reads only; touches no Catalog.
+    pub fn run(self, mut progress: impl FnMut(ScanProgress)) -> Result<FinishedScan> {
+        let options = scanner::ScanOptions {
+            pack_folders: &self.pack_folders,
+            skip_list: &self.skip_list,
+            known_headers: &self.known_headers,
+        };
+        let scan = scanner::scan(&self.root, &options, &mut progress)?;
+        progress(ScanProgress::Saving {
+            samples_found: scan.samples.len(),
+        });
+        Ok(FinishedScan {
+            root: self.root,
+            scan,
+        })
+    }
 }
 
 /// The core command interface.
@@ -161,7 +222,20 @@ impl Core {
             preview_volume: self.catalog.preview_volume()?,
             audio_cache_limit: self.catalog.audio_cache_limit()?,
             pack_folders: self.catalog.pack_folders()?,
+            skip_list: self.catalog.skip_list()?,
         })
+    }
+
+    /// Replace the skip list; it applies from the next Rescan. Entries are
+    /// trimmed, and blank or repeated ones dropped. An empty list skips nothing.
+    pub fn set_skip_list(&self, entries: &[String]) -> Result<()> {
+        let mut list: Vec<String> = Vec::new();
+        for entry in entries.iter().map(|e| e.trim()) {
+            if !entry.is_empty() && !list.iter().any(|e| e.eq_ignore_ascii_case(entry)) {
+                list.push(entry.to_string());
+            }
+        }
+        self.catalog.set_skip_list(&list)
     }
 
     /// Mark a folder as a Pack: on the next Rescan every Sample beneath it
@@ -221,13 +295,41 @@ impl Core {
         self.catalog.set_library_root(root)
     }
 
-    /// Walk the Library Root and replace the Catalog's Samples with what is found.
+    /// Walk the Library Root and replace the Catalog's Samples with what is
+    /// found. Samples whose files are gone drop out; what the user chose for a
+    /// Sample is kept by its identity, so it comes back with the Sample.
     pub fn rescan(&self) -> Result<ScanSummary> {
-        let root = self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?;
-        let samples = scanner::scan(&root, &self.catalog.pack_folders()?)?;
-        self.catalog.replace_samples(&samples)?;
+        self.rescan_with_progress(|_| {})
+    }
+
+    /// [`Core::rescan`], reporting progress as it goes.
+    pub fn rescan_with_progress(&self, progress: impl FnMut(ScanProgress)) -> Result<ScanSummary> {
+        let scan = self.start_rescan()?.run(progress)?;
+        self.finish_rescan(scan)
+    }
+
+    /// Everything a Rescan needs from the Catalog, so that the walk itself can
+    /// run while other commands use the core.
+    pub fn start_rescan(&self) -> Result<RescanJob> {
+        Ok(RescanJob {
+            root: self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?,
+            pack_folders: self.catalog.pack_folders()?,
+            skip_list: self.catalog.skip_list()?,
+            known_headers: self.catalog.known_headers()?,
+        })
+    }
+
+    /// Save what a [`RescanJob`] found. Refused if the Library Root changed
+    /// meanwhile, since the paths found belong to the old one.
+    pub fn finish_rescan(&self, finished: FinishedScan) -> Result<ScanSummary> {
+        if self.catalog.library_root()?.as_deref() != Some(finished.root.as_path()) {
+            return Err(Error::LibraryRootChanged);
+        }
+        let samples = &finished.scan.samples;
+        self.catalog.replace_samples(samples)?;
         Ok(ScanSummary {
             samples_found: samples.len(),
+            headers_read: finished.scan.headers_read,
         })
     }
 

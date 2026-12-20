@@ -28,6 +28,7 @@ function showSettings(settings) {
   markPackBtn.disabled = settings.library_root == null;
   libraryRoot = settings.library_root;
   showPackFolders(settings.pack_folders);
+  showSkipList(settings.skip_list);
   volumeEl.value = settings.preview_volume;
   player.volume = settings.preview_volume;
 }
@@ -270,6 +271,7 @@ async function chooseRoot() {
 async function rescan() {
   rescanBtn.disabled = chooseBtn.disabled = true;
   statusEl.textContent = "Scanning…";
+  scanProgressEl.textContent = "";
   try {
     const summary = await invoke("rescan");
     showSamples(await invoke("list_samples"));
@@ -278,9 +280,51 @@ async function rescan() {
   } catch (err) {
     statusEl.textContent = `Rescan failed: ${err}`;
   } finally {
+    scanProgressEl.textContent = "";
     rescanBtn.disabled = chooseBtn.disabled = false;
   }
 }
+
+// --- Rescan progress -----------------------------------------------------------
+// The scan runs in the background: the list stays browsable meanwhile.
+
+const scanProgressEl = document.getElementById("scan-progress");
+
+function describeScanProgress(p) {
+  const n = (x) => x.toLocaleString();
+  switch (p.stage) {
+    case "finding":
+      return `${n(p.wavs_found)} WAVs found in ${n(p.folders_searched)} folders`;
+    case "reading":
+      return `Reading WAV headers: ${n(p.headers_read)} of ${n(p.headers_to_read)}`;
+    case "saving":
+      return `Saving ${n(p.samples_found)} Samples`;
+    default:
+      return "";
+  }
+}
+
+window.__TAURI__.event.listen("scan-progress", (event) => {
+  if (rescanBtn.disabled) scanProgressEl.textContent = describeScanProgress(event.payload);
+});
+
+// --- Skip list -------------------------------------------------------------------
+
+const skipListEl = document.getElementById("skip-list");
+
+function showSkipList(entries) {
+  skipListEl.value = entries.join("\n");
+}
+
+async function saveSkipList() {
+  await invoke("set_skip_list", { entries: skipListEl.value.split("\n") });
+  showSettings(await invoke("get_settings"));
+  statusEl.textContent = "Skipped folders saved. Rescan to apply.";
+}
+
+document
+  .getElementById("save-skip-list")
+  .addEventListener("click", () => saveSkipList().catch((err) => (statusEl.textContent = String(err))));
 
 // --- Folders marked as Packs ---------------------------------------------------
 

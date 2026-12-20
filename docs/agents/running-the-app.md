@@ -22,4 +22,5 @@ Use this to check a change in the real running app, beyond what the core tests s
     "new Promise(r => { const t = setInterval(() => { const s = document.getElementById('status').textContent; if (s !== 'Scanning…') { clearInterval(t); r(s); } }, 500); })"
   ```
 
+- **Rescan progress**: the walk runs in the background and sends `scan-progress` events (`stage`: `finding`, `reading`, `saving`), shown in `#scan-progress`; the status text stays `Scanning…` until it ends. Other commands answer during a scan.
 - **Port**: 9333. A copy of the app left open (`--keep-open`) holds it; stop that copy before driving again.

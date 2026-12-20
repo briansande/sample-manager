@@ -14,6 +14,7 @@
       <button id="choose-root" type="button">Choose…</button>
       <button id="rescan" type="button" disabled>Rescan</button>
       <span id="status" role="status"></span>
+      <span id="scan-progress" class="hint" aria-live="polite"></span>
       <label class="cache-limit" title="Recently played audio is kept on this PC, up to this size">Audio cache
         <input id="cache-limit" type="number" min="0" step="50" value="500"> MB
       </label>
@@ -27,6 +28,12 @@
       <ul id="pack-folders"></ul>
       <span class="hint">Changes apply on the next Rescan.</span>
     </section>
+    <details class="skip-list">
+      <summary>Skipped folders</summary>
+      <p class="hint">Folders with these names inside a Pack are left out (copies for other software). One name per line; a <code>*</code> at the end matches any name starting with it. Case is ignored. Changes apply on the next Rescan.</p>
+      <textarea id="skip-list" rows="9" spellcheck="false" aria-label="Skipped folder names"></textarea>
+      <div><button id="save-skip-list" type="button">Save</button></div>
+    </details>
   </header>
   <div class="body">
     <nav class="crates" aria-label="Crates">
