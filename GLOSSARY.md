@@ -1,0 +1,69 @@
+# Sample Library
+
+A browser for a large personal WAV collection that lets you audition, tag and pick samples, then puts a small, flat selection of them onto an M8 tracker's SD card.
+
+## Language
+
+### The PC side
+
+**Library**:
+The user's WAV collection as it sits on the PC, under one or more root folders. It is never modified by the app.
+_Avoid_: Collection, source, database
+
+**Library Root**:
+The folder the Library is read from (currently `Z:\media\samples`).
+_Avoid_: Source folder, base path
+
+**Pack**:
+A released product of Samples, such as "808 From Mars"; by default the folder two levels below the Library Root (root / vendor / pack), unless marked otherwise. Sibling Packs that differ only by a format suffix (e.g. "- 16bit") hold Versions of the same Samples; a "- Legacy" Pack is a different Pack.
+_Avoid_: Library, kit, bank
+
+**Sound Type**:
+The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CYMBAL, TOM, PERC, BASS, SYNTH, PAD, KEYS, LOOP, FX, VOX, OTHER. It decides which folder the Sample lands in on the Card.
+_Avoid_: Category, instrument, class
+
+**Sample**:
+One distinct sound in the Library, shown as a single row however many copies of it exist.
+_Avoid_: Sound, file, clip
+
+**Version**:
+One WAV file that holds a Sample; a Sample has one or more Versions (e.g. a 24-bit and a 16-bit release of the same hit). Only one Version of a Sample is ever put on the Card.
+_Avoid_: Copy, duplicate, variant
+
+**Multisample**:
+A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes.
+_Avoid_: Instrument, sample set, chromatic set
+
+**Tag**:
+A descriptive label attached to a Sample, saying what it is or what it suits (e.g. `kick`, `techno`, `8-bit`). Tags are either Auto Tags or User Tags.
+_Avoid_: Category, genre, label
+
+**Auto Tag**:
+A Tag produced by the app (or an agent acting for it) from the Sample's path, name or audio, which may be regenerated at any time.
+_Avoid_: Generated tag, suggested tag
+
+**User Tag**:
+A Tag the user applied, which nothing automatic will ever change or remove.
+_Avoid_: Manual tag, custom tag
+
+**Crate**:
+A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates.
+_Avoid_: Playlist, kit, collection, folder
+
+### The M8 side
+
+**Card**:
+The M8's SD card, as seen when it is plugged into the PC.
+_Avoid_: Device, drive, SD
+
+**Managed Folder**:
+The single folder on the Card that the app owns (`/LIB`, with one subfolder per Sound Type); everything in it was put there by an Upload, and nothing outside it is ever touched.
+_Avoid_: Sync folder, output folder
+
+**Upload**:
+Copying chosen Samples (individually checked or a whole Crate) into the Managed Folder. Upload only ever adds.
+_Avoid_: Sync, send, push, export
+
+**Remove**:
+Erasing a Sample from the Managed Folder, done explicitly from the Card view. The only way anything leaves the Card.
+_Avoid_: Delete, unsync
