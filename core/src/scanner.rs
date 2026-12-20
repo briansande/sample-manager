@@ -11,7 +11,9 @@ pub fn scan(root: &Path) -> Result<Vec<SampleRow>> {
     let walker = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !(e.depth() > 0 && e.file_type().is_dir() && is_skipped(e.file_name())));
+        .filter_entry(|e| {
+            !(e.depth() > PACK_DEPTH && e.file_type().is_dir() && is_skipped(e.file_name()))
+        });
     for entry in walker {
         let entry = match entry {
             Ok(entry) => entry,
@@ -42,6 +44,11 @@ pub fn scan(root: &Path) -> Result<Vec<SampleRow>> {
     Ok(rows)
 }
 
+/// Depth of a Pack folder below the Library Root (root / vendor / pack). The
+/// skip list applies only inside Packs, so a vendor or Pack whose name looks
+/// like a skip-list entry (e.g. "MPC60 From Mars") is never hidden.
+const PACK_DEPTH: usize = 2;
+
 /// Folders that only hold copies of a Pack for other software. An entry ending
 /// in `*` matches any folder name starting with it; the rest match whole names.
 /// Matching ignores case.
@@ -67,7 +74,9 @@ fn is_skipped(folder: &OsStr) -> bool {
         })
 }
 
+/// Whether the file name ends in `.wav`, in any case. Matches on the name rather
+/// than `Path::extension`, which reads a bare ".wav" as a dotfile with none.
 fn is_wav(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+    let name = path.file_name().unwrap_or_default().as_encoded_bytes();
+    name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(b".wav")
 }

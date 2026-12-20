@@ -213,3 +213,52 @@ fn rescan_of_an_unreachable_library_root_fails_and_keeps_existing_samples() {
         vec!["Vendor/Pack/Kick 01.wav"]
     );
 }
+
+#[test]
+fn rescan_never_skips_vendor_or_pack_folders_that_resemble_skip_list_names() {
+    let library = LibraryFixture::empty()
+        .wav(
+            "Samples From Mars/MPC60 From Mars/WAV/Kick 01.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "Samples From Mars/MPC60 From Mars/MPC1000 & MPC2500/Kick 01.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "Reason Sounds/Battery Pack/WAV/Snare 01.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "Reason Sounds/Battery Pack/Kontakt/Snare 01.wav",
+            WavFormat::MONO_16,
+        );
+    let (_data, core) = core_with_root(&library);
+
+    core.rescan().unwrap();
+
+    assert_eq!(
+        paths(&core.list_samples().unwrap()),
+        vec![
+            "Reason Sounds/Battery Pack/WAV/Snare 01.wav",
+            "Samples From Mars/MPC60 From Mars/WAV/Kick 01.wav",
+        ]
+    );
+}
+
+#[test]
+fn rescan_finds_a_wav_whose_name_is_only_the_extension() {
+    // Seen in a real Pack: a WAV shipped with its name lost, as just ".wav".
+    let library = LibraryFixture::empty().wav("Vendor/Pack/WAV/Bass/.wav", WavFormat::MONO_16);
+    let (_data, core) = core_with_root(&library);
+
+    core.rescan().unwrap();
+
+    assert_eq!(
+        core.list_samples().unwrap(),
+        vec![SampleRow {
+            name: ".wav".into(),
+            path: "Vendor/Pack/WAV/Bass/.wav".into()
+        }]
+    );
+}
