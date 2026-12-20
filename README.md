@@ -14,6 +14,7 @@ Needs Rust (stable, MSVC), Node, and WebView2.
 
 ```sh
 npm install
+git config core.hooksPath .githooks   # once per clone: checks run before every push
 cargo test -p sample_library_core   # core tests
 npm run tauri dev                   # run the app
 npm run tauri build                 # installer in target/release/bundle
