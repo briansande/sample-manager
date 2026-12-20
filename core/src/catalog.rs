@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 const LIBRARY_ROOT: &str = "library_root";
 const PREVIEW_VOLUME: &str = "preview_volume";
 const DEFAULT_PREVIEW_VOLUME: f64 = 0.8;
+const AUDIO_CACHE_LIMIT: &str = "audio_cache_limit";
+const DEFAULT_AUDIO_CACHE_LIMIT: u64 = 500 * 1024 * 1024;
 
 pub struct Catalog {
     conn: Connection,
@@ -105,6 +107,18 @@ impl Catalog {
 
     pub fn set_preview_volume(&self, volume: f64) -> Result<()> {
         Self::set_setting(&self.conn, PREVIEW_VOLUME, &volume.to_string())
+    }
+
+    /// The most bytes of recently played audio kept locally.
+    pub fn audio_cache_limit(&self) -> Result<u64> {
+        Ok(self
+            .setting(AUDIO_CACHE_LIMIT)?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(DEFAULT_AUDIO_CACHE_LIMIT))
+    }
+
+    pub fn set_audio_cache_limit(&self, bytes: u64) -> Result<()> {
+        Self::set_setting(&self.conn, AUDIO_CACHE_LIMIT, &bytes.to_string())
     }
 
     /// Set the Library Root. A different root drops the old root's Samples,

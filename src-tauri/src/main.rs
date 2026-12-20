@@ -2,7 +2,7 @@
 //! the core command interface in `sample_library_core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings};
+use sample_library_core::{Core, SampleDetail, SampleRow, ScanSummary, Settings, Waveform};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
@@ -48,16 +48,33 @@ fn get_sample_detail(core: State<'_, SharedCore>, path: String) -> Result<Sample
     with_core(&core, |c| c.get_sample_detail(&path))
 }
 
-/// The file to play for a Sample. The page may load it through the asset
-/// protocol, whose scope starts empty and grows by exactly the files handed out
-/// here, so the page can read nothing else from disk.
+/// Off the main thread: an uncached waveform reads the whole WAV, which can be
+/// slow on a network share.
 #[tauri::command]
-fn preview_file(
+async fn get_waveform(core: State<'_, SharedCore>, path: String) -> Result<Waveform, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.get_waveform(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The file to play for a Sample. Off the main thread: the first play of a
+/// Sample copies it into the local audio cache.
+///
+/// The page may load the file through the asset protocol, whose scope starts
+/// empty and grows by exactly the files handed out here, so the page can read
+/// nothing else from disk.
+#[tauri::command]
+async fn preview_file(
     app: AppHandle,
     core: State<'_, SharedCore>,
     path: String,
 ) -> Result<PathBuf, String> {
-    let file = with_core(&core, |c| c.preview_file(&path))?;
+    let core = core.inner().clone();
+    let file =
+        tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.preview_file(&path)))
+            .await
+            .map_err(|e| e.to_string())??;
     app.asset_protocol_scope()
         .allow_file(&file)
         .map_err(|e| e.to_string())?;
@@ -67,6 +84,11 @@ fn preview_file(
 #[tauri::command]
 fn set_preview_volume(core: State<'_, SharedCore>, volume: f64) -> Result<(), String> {
     with_core(&core, |c| c.set_preview_volume(volume))
+}
+
+#[tauri::command]
+fn set_audio_cache_limit(core: State<'_, SharedCore>, bytes: u64) -> Result<(), String> {
+    with_core(&core, |c| c.set_audio_cache_limit(bytes))
 }
 
 fn main() {
@@ -89,8 +111,10 @@ fn main() {
             rescan,
             list_samples,
             get_sample_detail,
+            get_waveform,
             preview_file,
-            set_preview_volume
+            set_preview_volume,
+            set_audio_cache_limit
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

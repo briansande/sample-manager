@@ -14,6 +14,9 @@
       <button id="choose-root" type="button">Choose…</button>
       <button id="rescan" type="button" disabled>Rescan</button>
       <span id="status" role="status"></span>
+      <label class="cache-limit" title="Recently played audio is kept on this PC, up to this size">Audio cache
+        <input id="cache-limit" type="number" min="0" step="50" value="500"> MB
+      </label>
       <label class="volume">Volume
         <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8">
       </label>
@@ -31,6 +34,7 @@
       <p id="detail-none" class="empty">Select a Sample to play it. Up and down move through the list; space replays or stops.</p>
       <div id="detail" hidden>
         <h2 id="detail-name"></h2>
+        <canvas id="waveform" class="waveform" aria-label="Waveform"></canvas>
         <dl>
           <dt>Length</dt><dd id="detail-length"></dd>
           <dt>Channels</dt><dd id="detail-channels"></dd>

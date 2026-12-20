@@ -9,7 +9,11 @@ const statusEl = document.getElementById("status");
 const samplesEl = document.getElementById("samples");
 const emptyEl = document.getElementById("empty");
 const volumeEl = document.getElementById("volume");
+const cacheLimitEl = document.getElementById("cache-limit");
+const waveformEl = document.getElementById("waveform");
 const player = document.getElementById("player");
+
+const MB = 1024 * 1024;
 
 // The Samples currently listed, and the index of the selected one (or -1).
 let rows = [];
@@ -18,6 +22,7 @@ let selected = -1;
 function showSettings(settings) {
   rootEl.textContent = settings.library_root ?? "not set";
   rescanBtn.disabled = settings.library_root == null;
+  cacheLimitEl.value = Math.round(settings.audio_cache_limit / MB);
   volumeEl.value = settings.preview_volume;
   player.volume = settings.preview_volume;
 }
@@ -54,8 +59,12 @@ function select(index) {
   tr.scrollIntoView({ block: "nearest" });
   const { path } = rows[index];
   play(path);
+  drawWaveform([]);
   invoke("get_sample_detail", { path })
     .then((detail) => rows[selected]?.path === path && showDetail(detail))
+    .catch((err) => (statusEl.textContent = String(err)));
+  invoke("get_waveform", { path })
+    .then((waveform) => rows[selected]?.path === path && drawWaveform(waveform.peaks))
     .catch((err) => (statusEl.textContent = String(err)));
 }
 
@@ -114,6 +123,16 @@ volumeEl.addEventListener("change", () =>
   invoke("set_preview_volume", { volume: Number(volumeEl.value) }).catch((err) => (statusEl.textContent = String(err))),
 );
 
+cacheLimitEl.addEventListener("change", async () => {
+  const mb = Math.max(0, Math.round(Number(cacheLimitEl.value) || 0));
+  try {
+    await invoke("set_audio_cache_limit", { bytes: mb * MB });
+    showSettings(await invoke("get_settings"));
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+});
+
 // --- Detail panel ----------------------------------------------------------
 
 function showDetail(detail) {
@@ -130,6 +149,31 @@ function showDetail(detail) {
   set("detail-rate", audio ? `${(audio.sample_rate / 1000).toLocaleString()} kHz` : unknown);
   set("detail-size", formatSize(detail.file_size));
   set("detail-path", detail.original_path);
+  drawWaveform(shownPeaks); // the canvas had no size while the panel was hidden
+}
+
+// The peaks drawn last, redrawn when the detail panel appears.
+let shownPeaks = [];
+
+/** Draw a waveform's peaks across the canvas; no peaks leaves it blank. */
+function drawWaveform(peaks) {
+  shownPeaks = peaks;
+  const scale = window.devicePixelRatio || 1;
+  const width = Math.round(waveformEl.clientWidth * scale);
+  const height = Math.round(waveformEl.clientHeight * scale);
+  waveformEl.width = width;
+  waveformEl.height = height;
+  const ctx = waveformEl.getContext("2d");
+  ctx.clearRect(0, 0, width, height);
+  if (peaks.length === 0 || width === 0) return;
+  ctx.fillStyle = getComputedStyle(waveformEl).color;
+  const mid = height / 2;
+  const step = width / peaks.length;
+  peaks.forEach(({ min, max }, i) => {
+    const top = mid - max * mid;
+    const bar = Math.max((max - min) * mid, scale); // silence still shows a line
+    ctx.fillRect(i * step, top, Math.max(step, scale), bar);
+  });
 }
 
 function formatLength(seconds) {

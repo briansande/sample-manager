@@ -49,3 +49,23 @@ fn preview_volume_is_kept_between_silent_and_full() {
     core.set_preview_volume(f64::NAN).unwrap();
     assert_eq!(core.get_settings().unwrap().preview_volume, 0.0);
 }
+
+#[test]
+fn audio_cache_limit_defaults_to_500_mb_and_persists_across_restarts() {
+    let data_dir = tempfile::tempdir().unwrap();
+
+    {
+        let core = Core::open(data_dir.path()).unwrap();
+        assert_eq!(
+            core.get_settings().unwrap().audio_cache_limit,
+            500 * 1024 * 1024
+        );
+        core.set_audio_cache_limit(64 * 1024 * 1024).unwrap();
+    }
+
+    let reopened = Core::open(data_dir.path()).unwrap();
+    assert_eq!(
+        reopened.get_settings().unwrap().audio_cache_limit,
+        64 * 1024 * 1024
+    );
+}

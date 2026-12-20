@@ -70,6 +70,38 @@ pub fn wav_bytes_with_chunks(
     out
 }
 
+/// Bytes of a PCM WAV holding the given samples, interleaved by channel, each
+/// from -1.0 to 1.0 (1.0 is clipped to the largest positive value).
+pub fn wav_from_samples(format: WavFormat, samples: &[f64]) -> Vec<u8> {
+    wav_from_samples_with_chunks(format, samples, &[])
+}
+
+/// [`wav_from_samples`] with extra chunks before the audio, as in
+/// [`wav_bytes_with_chunks`].
+pub fn wav_from_samples_with_chunks(
+    format: WavFormat,
+    samples: &[f64],
+    extra: &[(&[u8; 4], &[u8])],
+) -> Vec<u8> {
+    let frames = (samples.len() / format.channels as usize) as u32;
+    let mut bytes = wav_bytes_with_chunks(format, frames, extra);
+    let data_start = bytes.len() - samples.len() * (format.bits / 8) as usize;
+    let mut data = Vec::new();
+    for &s in samples {
+        match format.bits {
+            8 => data.push(((s * 128.0).clamp(-128.0, 127.0) + 128.0) as u8),
+            16 => data
+                .extend_from_slice(&((s * 32768.0).clamp(-32768.0, 32767.0) as i16).to_le_bytes()),
+            24 => data.extend_from_slice(
+                &((s * 8_388_608.0).clamp(-8_388_608.0, 8_388_607.0) as i32).to_le_bytes()[..3],
+            ),
+            bits => panic!("no fixture encoder for {bits}-bit samples"),
+        }
+    }
+    bytes[data_start..].copy_from_slice(&data);
+    bytes
+}
+
 /// A fake Library Root in a temp dir. Paths are relative to the root and use `/`.
 pub struct LibraryFixture {
     dir: TempDir,
@@ -159,6 +191,20 @@ impl LibraryFixture {
                 WavFormat::MONO_16,
             )
     }
+}
+
+/// Replace a file's bytes but put its modification time back, so its size and
+/// time look unchanged: a cache that answers from the old bytes afterwards
+/// cannot have read the file again.
+pub fn overwrite_keeping_modified_time(path: &Path, bytes: &[u8]) {
+    let modified = fs::metadata(path).unwrap().modified().unwrap();
+    fs::write(path, bytes).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
 }
 
 /// A hash of a directory tree: every relative path (files and folders) and the
