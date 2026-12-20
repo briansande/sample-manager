@@ -155,8 +155,10 @@ impl LibraryFixture {
     }
 
     /// A Library laid out like real Packs: vendor / pack / WAV / nested hit
-    /// folders, DAW-copy folders that must be skipped, upper-case `.WAV`, and
-    /// non-WAV files that must be ignored.
+    /// folders, DAW-copy folders that must be skipped, upper-case `.WAV`,
+    /// non-WAV files that must be ignored, a "- 16bit" sibling Pack holding
+    /// 16-bit Versions at identical relative paths, and a "- Legacy" Pack whose
+    /// different recordings must not be merged.
     pub fn typical() -> Self {
         Self::empty()
             .wav(
@@ -188,6 +190,18 @@ impl LibraryFixture {
             .file("Vendor/808 From Mars/Project.als", b"ableton project")
             .wav(
                 "Vendor/SID From Mars/WAV/Leads/Lead 01.wav",
+                WavFormat::MONO_16,
+            )
+            .wav(
+                "Vendor/808 From Mars - 16bit/WAV/Kicks/Kick 01.wav",
+                WavFormat::MONO_16,
+            )
+            .wav(
+                "Vendor/808 From Mars - 16bit/WAV/Hats/Closed/CH 01.WAV",
+                WavFormat::MONO_16,
+            )
+            .wav(
+                "Vendor/808 From Mars - Legacy/WAV/Kick 01.wav",
                 WavFormat::MONO_16,
             )
     }

@@ -29,3 +29,12 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .library tr.selected td { background: Highlight; color: HighlightText; }
 .empty { padding: 16px; opacity: 0.7; }
 .detail .empty { padding: 0; }
+.badge { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 11px; background: #8884; }
+.pack-folders { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.pack-folders ul { display: contents; list-style: none; }
+.pack-folders li { display: flex; align-items: center; gap: 4px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 1px 6px; border: 1px solid #8884; border-radius: 4px; }
+.pack-folders li button { padding: 0 4px; }
+.hint { opacity: 0.7; font-size: 12px; }
+.versions { margin: 12px 0 0; padding: 6px 10px; border: 1px solid #8884; border-radius: 4px; }
+.versions label { display: block; padding: 2px 0; }
+.versions .path { display: block; margin-left: 22px; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: 0.7; }

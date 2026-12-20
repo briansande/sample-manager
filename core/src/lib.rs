@@ -19,6 +19,10 @@ pub enum Error {
     Catalog(#[from] rusqlite::Error),
     #[error("no Sample at {0:?} in the Catalog")]
     UnknownSample(String),
+    #[error("{path:?} is not a Version of the Sample {sample:?}")]
+    UnknownVersion { sample: String, path: String },
+    #[error("{0:?} is not a folder inside the Library Root")]
+    OutsideLibraryRoot(PathBuf),
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -32,24 +36,38 @@ pub struct Settings {
     pub preview_volume: f64,
     /// The most bytes of recently played audio kept in the local cache.
     pub audio_cache_limit: u64,
+    /// Folders the user marked as Packs, relative to the Library Root,
+    /// `/`-separated, in order.
+    pub pack_folders: Vec<String>,
 }
 
-/// One Sample as listed in the Library view. Until Versions are grouped, every
-/// WAV found is its own Sample.
+/// One Sample as listed in the Library view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SampleRow {
+    /// The Sample's identity, stable across Rescans: its Pack-group plus its
+    /// relative path inside the Pack, `/`-separated. Commands address a Sample by it.
+    pub id: String,
     /// File name without extension.
     pub name: String,
-    /// Path relative to the Library Root, `/`-separated.
+    /// Library-relative path of the Sample's chosen Version, `/`-separated.
     pub path: String,
+    /// Name of the Pack the Sample belongs to (without any format suffix).
+    pub pack: String,
+    /// How many Versions the Sample has; more than one earns a badge.
+    pub version_count: usize,
 }
 
 /// The facts about one Sample shown in the detail panel.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SampleDetail {
+    /// The Sample's identity, as in [`SampleRow::id`].
+    pub id: String,
     /// File name without extension.
     pub name: String,
-    /// Path relative to the Library Root, `/`-separated.
+    /// Name of the Pack the Sample belongs to.
+    pub pack: String,
+    /// Library-relative path of the chosen Version, `/`-separated. The facts
+    /// below are about this file.
     pub path: String,
     /// The file's full path on the PC.
     pub original_path: PathBuf,
@@ -57,6 +75,21 @@ pub struct SampleDetail {
     pub file_size: u64,
     /// What the WAV header says, or `None` if the header can't be read.
     pub audio: Option<AudioFacts>,
+    /// Every Version of the Sample, best first.
+    pub versions: Vec<VersionDetail>,
+}
+
+/// One Version of a Sample, as shown in the Version picker.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VersionDetail {
+    /// Path relative to the Library Root, `/`-separated.
+    pub path: String,
+    /// Folder name of the Pack holding this file (with any format suffix).
+    pub pack: String,
+    pub file_size: u64,
+    pub audio: Option<AudioFacts>,
+    /// Whether this is the Sample's chosen Version.
+    pub chosen: bool,
 }
 
 /// Facts read from a WAV header.
@@ -117,7 +150,44 @@ impl Core {
             library_root: self.catalog.library_root()?,
             preview_volume: self.catalog.preview_volume()?,
             audio_cache_limit: self.catalog.audio_cache_limit()?,
+            pack_folders: self.catalog.pack_folders()?,
         })
+    }
+
+    /// Mark a folder as a Pack: on the next Rescan every Sample beneath it
+    /// belongs to it, unless a deeper marked folder claims it. `folder` is a
+    /// full path inside the Library Root or a path relative to it.
+    pub fn mark_pack(&self, folder: &Path) -> Result<()> {
+        let folder = self.library_folder(folder)?;
+        self.catalog.mark_pack(&folder)
+    }
+
+    /// Undo [`Core::mark_pack`]; takes effect on the next Rescan.
+    pub fn unmark_pack(&self, folder: &Path) -> Result<()> {
+        let folder = self.library_folder(folder)?;
+        self.catalog.unmark_pack(&folder)
+    }
+
+    /// A folder strictly inside the Library Root, as a `/`-separated relative path.
+    fn library_folder(&self, folder: &Path) -> Result<String> {
+        let root = self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?;
+        let outside = || Error::OutsideLibraryRoot(folder.to_path_buf());
+        let rel = if folder.is_absolute() {
+            folder.strip_prefix(&root).map_err(|_| outside())?
+        } else {
+            folder
+        };
+        let parts = rel
+            .components()
+            .map(|c| match c {
+                std::path::Component::Normal(part) => Ok(part.to_string_lossy()),
+                _ => Err(outside()),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if parts.is_empty() {
+            return Err(outside());
+        }
+        Ok(parts.join("/"))
     }
 
     /// Set the preview loudness; values outside 0.0–1.0 are clamped to it.
@@ -144,56 +214,93 @@ impl Core {
     /// Walk the Library Root and replace the Catalog's Samples with what is found.
     pub fn rescan(&self) -> Result<ScanSummary> {
         let root = self.catalog.library_root()?.ok_or(Error::NoLibraryRoot)?;
-        let rows = scanner::scan(&root)?;
-        self.catalog.replace_samples(&rows)?;
+        let samples = scanner::scan(&root, &self.catalog.pack_folders()?)?;
+        self.catalog.replace_samples(&samples)?;
         Ok(ScanSummary {
-            samples_found: rows.len(),
+            samples_found: samples.len(),
         })
     }
 
-    /// Every Sample in the Library, ordered by path.
+    /// Every Sample in the Library, ordered by id.
     pub fn list_samples(&self) -> Result<Vec<SampleRow>> {
         self.catalog.samples()
     }
 
-    /// The facts about one Sample, read from its file. `path` is the Sample's
-    /// Library-relative path as listed by [`Core::list_samples`].
-    pub fn get_sample_detail(&self, path: &str) -> Result<SampleDetail> {
-        let row = self.known_sample(path)?;
+    /// The facts about one Sample and its Versions, read from their files. `id`
+    /// is the Sample's identity as listed by [`Core::list_samples`].
+    pub fn get_sample_detail(&self, id: &str) -> Result<SampleDetail> {
+        let row = self.known_sample(id)?;
         let original_path = self.original_path(&row.path)?;
         let file_size = std::fs::metadata(&original_path)?.len();
+        let versions = self
+            .catalog
+            .versions(&row.id)?
+            .into_iter()
+            .map(|v| {
+                let file = self.original_path(&v.path)?;
+                Ok(VersionDetail {
+                    file_size: std::fs::metadata(&file)?.len(),
+                    audio: wav::read_facts(&file)?,
+                    chosen: v.path == row.path,
+                    path: v.path,
+                    pack: v.pack,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(SampleDetail {
+            id: row.id,
             name: row.name,
+            pack: row.pack,
             path: row.path,
             audio: wav::read_facts(&original_path)?,
             original_path,
             file_size,
+            versions,
         })
     }
 
-    /// The waveform of a Sample. It is cached locally, so asking again does not
-    /// re-read the WAV unless the file has changed.
-    pub fn get_waveform(&self, path: &str) -> Result<Waveform> {
-        let row = self.known_sample(path)?;
+    /// The waveform of a Sample's chosen Version. It is cached locally, so
+    /// asking again does not re-read the WAV unless the file has changed.
+    pub fn get_waveform(&self, id: &str) -> Result<Waveform> {
+        let row = self.known_sample(id)?;
         let original_path = self.original_path(&row.path)?;
         self.preview.waveform(&row.path, &original_path)
     }
 
-    /// The file the UI should play to preview a Sample: a copy in the local
-    /// audio cache, so replaying it never waits on the network, or the WAV
-    /// itself if it is larger than the whole cache. Only Samples in the Catalog
-    /// are handed out, so the player can never be pointed elsewhere.
-    pub fn preview_file(&self, path: &str) -> Result<PathBuf> {
-        let row = self.known_sample(path)?;
+    /// The file the UI should play to preview a Sample's chosen Version: a copy
+    /// in the local audio cache, so replaying it never waits on the network, or
+    /// the WAV itself if it is larger than the whole cache. Only Samples in the
+    /// Catalog are handed out, so the player can never be pointed elsewhere.
+    pub fn preview_file(&self, id: &str) -> Result<PathBuf> {
+        let row = self.known_sample(id)?;
         let original_path = self.original_path(&row.path)?;
         let limit = self.catalog.audio_cache_limit()?;
         self.preview.audio_file(&row.path, &original_path, limit)
     }
 
-    fn known_sample(&self, path: &str) -> Result<SampleRow> {
+    /// Choose which Version of a Sample is previewed and Uploaded. `path` is the
+    /// Library-relative path of one of its Versions. The choice survives Rescans;
+    /// if that file later disappears, the default Version is used again.
+    pub fn choose_version(&self, id: &str, path: &str) -> Result<()> {
+        let row = self.known_sample(id)?;
+        if !self
+            .catalog
+            .versions(&row.id)?
+            .iter()
+            .any(|v| v.path == path)
+        {
+            return Err(Error::UnknownVersion {
+                sample: row.id,
+                path: path.to_string(),
+            });
+        }
+        self.catalog.choose_version(&row.id, path)
+    }
+
+    fn known_sample(&self, id: &str) -> Result<SampleRow> {
         self.catalog
-            .sample(path)?
-            .ok_or_else(|| Error::UnknownSample(path.to_string()))
+            .sample(id)?
+            .ok_or_else(|| Error::UnknownSample(id.to_string()))
     }
 
     /// The full path on the PC of a Library-relative path.

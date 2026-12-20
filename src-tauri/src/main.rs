@@ -43,17 +43,33 @@ fn list_samples(core: State<'_, SharedCore>) -> Result<Vec<SampleRow>, String> {
     with_core(&core, |c| c.list_samples())
 }
 
+/// `id` is a Sample's identity, as listed by `list_samples`.
 #[tauri::command]
-fn get_sample_detail(core: State<'_, SharedCore>, path: String) -> Result<SampleDetail, String> {
-    with_core(&core, |c| c.get_sample_detail(&path))
+fn get_sample_detail(core: State<'_, SharedCore>, id: String) -> Result<SampleDetail, String> {
+    with_core(&core, |c| c.get_sample_detail(&id))
+}
+
+#[tauri::command]
+fn choose_version(core: State<'_, SharedCore>, id: String, path: String) -> Result<(), String> {
+    with_core(&core, |c| c.choose_version(&id, &path))
+}
+
+#[tauri::command]
+fn mark_pack(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), String> {
+    with_core(&core, |c| c.mark_pack(&path))
+}
+
+#[tauri::command]
+fn unmark_pack(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), String> {
+    with_core(&core, |c| c.unmark_pack(&path))
 }
 
 /// Off the main thread: an uncached waveform reads the whole WAV, which can be
 /// slow on a network share.
 #[tauri::command]
-async fn get_waveform(core: State<'_, SharedCore>, path: String) -> Result<Waveform, String> {
+async fn get_waveform(core: State<'_, SharedCore>, id: String) -> Result<Waveform, String> {
     let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.get_waveform(&path)))
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.get_waveform(&id)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -68,11 +84,11 @@ async fn get_waveform(core: State<'_, SharedCore>, path: String) -> Result<Wavef
 async fn preview_file(
     app: AppHandle,
     core: State<'_, SharedCore>,
-    path: String,
+    id: String,
 ) -> Result<PathBuf, String> {
     let core = core.inner().clone();
     let file =
-        tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.preview_file(&path)))
+        tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.preview_file(&id)))
             .await
             .map_err(|e| e.to_string())??;
     app.asset_protocol_scope()
@@ -112,6 +128,9 @@ fn main() {
             list_samples,
             get_sample_detail,
             get_waveform,
+            choose_version,
+            mark_pack,
+            unmark_pack,
             preview_file,
             set_preview_volume,
             set_audio_cache_limit
