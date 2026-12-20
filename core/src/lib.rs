@@ -2,11 +2,15 @@
 //! [`Core`] command interface, which the UI calls over IPC and tests call directly.
 
 mod catalog;
+mod checks;
+mod crates;
 mod preview;
 mod scanner;
 mod wav;
 
 use catalog::Catalog;
+pub use checks::CheckSummary;
+pub use crates::{Crate, CrateSample};
 use preview::PreviewCache;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -25,6 +29,12 @@ pub enum Error {
     OutsideLibraryRoot(PathBuf),
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("no Crate with id {0}")]
+    UnknownCrate(i64),
+    #[error("a Crate named {0:?} already exists")]
+    CrateNameTaken(String),
+    #[error("a Crate needs a name")]
+    BlankCrateName,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

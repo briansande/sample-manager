@@ -29,9 +29,39 @@
     </section>
   </header>
   <div class="body">
+    <nav class="crates" aria-label="Crates">
+      <button id="show-library" type="button" class="crate-link current">Library</button>
+      <h2>Crates</h2>
+      <ul id="crate-list"></ul>
+      <form id="new-crate" class="new-crate">
+        <input id="new-crate-name" type="text" placeholder="New Crate name" aria-label="New Crate name">
+        <button type="submit">Create</button>
+      </form>
+    </nav>
     <main>
+      <section class="checks" aria-label="Checked Samples">
+        <span id="check-summary">Nothing checked</span>
+        <button id="clear-checks" type="button" disabled>Clear checks</button>
+        <label>Add checked to
+          <select id="add-to-crate-target"></select>
+        </label>
+        <button id="add-to-crate" type="button" disabled>Add</button>
+      </section>
+      <section id="crate-view" class="crate-view" aria-label="Crate" hidden>
+        <h2 id="crate-name"></h2>
+        <form id="rename-crate" class="rename-crate">
+          <input id="rename-crate-name" type="text" aria-label="Crate name">
+          <button type="submit">Rename</button>
+        </form>
+        <button id="remove-from-crate" type="button">Remove checked from this Crate</button>
+        <button id="delete-crate" type="button">Delete Crate</button>
+        <div id="crate-missing" class="crate-missing" hidden>
+          <p>Not found in the Library at the last Rescan:</p>
+          <ul id="crate-missing-list"></ul>
+        </div>
+      </section>
       <table class="library">
-        <thead><tr><th>Name</th><th>Pack</th><th>Path</th></tr></thead>
+        <thead><tr><th class="check" aria-label="Checked"></th><th>Name</th><th>Pack</th><th>Path</th></tr></thead>
         <tbody id="samples"></tbody>
       </table>
       <p id="empty" class="empty">No Samples yet. Choose a Library Root, then press Rescan.</p>

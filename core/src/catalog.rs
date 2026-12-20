@@ -36,7 +36,7 @@ pub struct VersionRecord {
 }
 
 pub struct Catalog {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 /// Schema version of the scan results. Scan results can always be rebuilt by a
@@ -84,6 +84,8 @@ impl Catalog {
                 path      TEXT NOT NULL
             );",
         )?;
+        crate::checks::create_tables(&conn)?;
+        crate::crates::create_tables(&conn)?;
         Ok(Catalog { conn })
     }
 

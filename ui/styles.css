@@ -38,3 +38,19 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .versions { margin: 12px 0 0; padding: 6px 10px; border: 1px solid #8884; border-radius: 4px; }
 .versions label { display: block; padding: 2px 0; }
 .versions .path { display: block; margin-left: 22px; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: 0.7; }
+.crates { width: 180px; flex-shrink: 0; overflow: auto; border-right: 1px solid #8884; padding: 8px; }
+.crates h2 { font-size: 13px; margin: 12px 4px 4px; opacity: 0.7; }
+.crates ul { list-style: none; margin: 0; padding: 0; }
+.crate-link { display: flex; justify-content: space-between; width: 100%; text-align: left; border: none; background: none; padding: 4px 6px; border-radius: 4px; color: inherit; font: inherit; }
+.crate-link:hover { background: #8882; }
+.crate-link.current { background: Highlight; color: HighlightText; }
+.crate-link .count { opacity: 0.7; font-size: 12px; }
+.new-crate { display: flex; gap: 4px; margin-top: 8px; }
+.new-crate input { flex: 1; min-width: 0; }
+.checks, .crate-view { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 16px; border-bottom: 1px solid #8884; }
+.crate-view h2 { font-size: 16px; margin: 0; }
+.rename-crate { display: flex; gap: 4px; }
+.crate-missing { flex-basis: 100%; }
+.crate-missing p { margin: 4px 0; opacity: 0.7; }
+.crate-missing ul { margin: 0; padding-left: 16px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.library th.check, .library td.check { width: 1px; padding-right: 0; }
