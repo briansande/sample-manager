@@ -1,18 +1,148 @@
-//! The Scanner: walks the Library Root and finds Samples. It only ever reads.
+//! The Scanner: walks the Library Root, finds WAVs, assigns each to a Pack and
+//! groups them into Samples with one or more Versions. It only ever reads.
 
-use crate::{Result, SampleRow};
+use crate::{wav, AudioFacts, Result};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use walkdir::WalkDir;
 
-/// Every WAV under `root`, as rows with Library-relative `/`-separated paths.
-pub fn scan(root: &Path) -> Result<Vec<SampleRow>> {
+/// One Sample found by a scan.
+pub struct ScannedSample {
+    /// Pack-group path plus the relative path inside the Pack, `/`-separated.
+    pub id: String,
+    /// File name without extension.
+    pub name: String,
+    /// Name of the Pack-group: the Pack's folder name without a format suffix.
+    pub pack: String,
+    /// Every Version, best first: the first is the default chosen Version.
+    pub versions: Vec<ScannedVersion>,
+}
+
+pub struct ScannedVersion {
+    /// Path relative to the Library Root, `/`-separated.
+    pub path: String,
+    /// Folder name of the Pack this file is in (with any format suffix).
+    pub pack: String,
+    pub file_size: u64,
+}
+
+/// One WAV found under the Library Root.
+struct FoundFile {
+    path: String,
+    name: String,
+    /// The Pack folder the file belongs to, relative to the Library Root.
+    pack_path: String,
+    file_size: u64,
+}
+
+/// Every Sample under `root`, ordered by id. `pack_folders` are the folders
+/// the user marked as Packs, relative to `root` and `/`-separated.
+pub fn scan(root: &Path, pack_folders: &[String]) -> Result<Vec<ScannedSample>> {
+    Ok(group_versions(root, find_files(root, pack_folders)?))
+}
+
+/// Groups files into Samples: files at the same relative path inside sibling
+/// Packs that differ only by a format suffix are Versions of one Sample.
+fn group_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedSample> {
+    let mut groups: BTreeMap<String, Vec<FoundFile>> = BTreeMap::new();
+    for file in files {
+        let group_path = pack_group_path(&file.pack_path);
+        let id = match file.pack_path.as_str() {
+            "" => file.path.clone(),
+            pack => format!("{group_path}/{}", &file.path[pack.len() + 1..]),
+        };
+        groups.entry(id).or_default().push(file);
+    }
+    groups
+        .into_iter()
+        .map(|(id, files)| {
+            let pack = last_part(&pack_group_path(&files[0].pack_path)).to_string();
+            let name = files[0].name.clone();
+            ScannedSample {
+                id,
+                name,
+                pack,
+                versions: rank_versions(root, files),
+            }
+        })
+        .collect()
+}
+
+/// Orders a Sample's files best first: highest bit depth, then highest sample
+/// rate, then largest file; ties go to the Pack without a format suffix, then
+/// to path order. Headers are read only when there is a choice to make.
+fn rank_versions(root: &Path, files: Vec<FoundFile>) -> Vec<ScannedVersion> {
+    let mut ranked: Vec<(Option<AudioFacts>, FoundFile)> = if files.len() == 1 {
+        files.into_iter().map(|f| (None, f)).collect()
+    } else {
+        files
+            .into_iter()
+            .map(|f| {
+                let full = f.path.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
+                (wav::read_facts(&full).ok().flatten(), f)
+            })
+            .collect()
+    };
+    ranked.sort_by_key(|(audio, f)| {
+        (
+            std::cmp::Reverse(audio.as_ref().map_or(0, |a| a.bits_per_sample)),
+            std::cmp::Reverse(audio.as_ref().map_or(0, |a| a.sample_rate)),
+            std::cmp::Reverse(f.file_size),
+            format_suffix(last_part(&f.pack_path)).is_some(),
+            f.path.clone(),
+        )
+    });
+    ranked
+        .into_iter()
+        .map(|(_, f)| ScannedVersion {
+            pack: last_part(&f.pack_path).to_string(),
+            path: f.path,
+            file_size: f.file_size,
+        })
+        .collect()
+}
+
+/// A Pack's path with any format suffix removed from its folder name, so that
+/// "Vendor/Pack - 16bit" and "Vendor/Pack" share the Pack-group "Vendor/Pack".
+fn pack_group_path(pack_path: &str) -> String {
+    match format_suffix(last_part(pack_path)) {
+        Some(stripped) => format!(
+            "{}{stripped}",
+            &pack_path[..pack_path.len() - last_part(pack_path).len()]
+        ),
+        None => pack_path.to_string(),
+    }
+}
+
+/// If a Pack folder name ends in a format suffix such as " - 16bit",
+/// " - 24-bit" or " - 8 Bit", the name without it. Other suffixes (" - Legacy",
+/// " - Samples From Mars") are part of a different Pack's name.
+fn format_suffix(pack_name: &str) -> Option<&str> {
+    let (stripped, suffix) = pack_name.rsplit_once(" - ")?;
+    let compact: String = suffix
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-'))
+        .collect::<String>()
+        .to_lowercase();
+    let digits = compact.strip_suffix("bit")?;
+    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then_some(stripped)
+}
+
+fn last_part(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// Every WAV under `root`, with Library-relative `/`-separated paths.
+fn find_files(root: &Path, pack_folders: &[String]) -> Result<Vec<FoundFile>> {
     let mut rows = Vec::new();
     let walker = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| {
-            !(e.depth() > PACK_DEPTH && e.file_type().is_dir() && is_skipped(e.file_name()))
+            !(e.file_type().is_dir()
+                && is_skipped(e.file_name())
+                && is_inside_a_pack(&relative_path(root, e.path()), pack_folders))
         });
     for entry in walker {
         let entry = match entry {
@@ -25,21 +155,22 @@ pub fn scan(root: &Path) -> Result<Vec<SampleRow>> {
         if !entry.file_type().is_file() || !is_wav(entry.path()) {
             continue;
         }
-        let rel = entry
+        let path = relative_path(root, entry.path());
+        let name = entry
             .path()
-            .strip_prefix(root)
-            .expect("walked path is under root");
-        let path = rel
-            .iter()
-            .map(|c| c.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        let name = rel
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        rows.push(SampleRow { name, path });
+        let pack_path = pack_path(&path, pack_folders);
+        // On Windows the size comes with the directory listing, at no extra cost.
+        let file_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        rows.push(FoundFile {
+            path,
+            name,
+            pack_path,
+            file_size,
+        });
     }
     Ok(rows)
 }
@@ -48,6 +179,52 @@ pub fn scan(root: &Path) -> Result<Vec<SampleRow>> {
 /// skip list applies only inside Packs, so a vendor or Pack whose name looks
 /// like a skip-list entry (e.g. "MPC60 From Mars") is never hidden.
 const PACK_DEPTH: usize = 2;
+
+/// A walked path relative to the Library Root, `/`-separated.
+fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .expect("walked path is under root")
+        .iter()
+        .map(|c| c.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The Pack folder of a Library-relative file path: the deepest folder above
+/// it marked as a Pack, otherwise the default Pack.
+fn pack_path(path: &str, pack_folders: &[String]) -> String {
+    pack_folders
+        .iter()
+        .filter(|folder| is_below(path, folder))
+        .max_by_key(|folder| folder.len())
+        .cloned()
+        .unwrap_or_else(|| default_pack_path(path))
+}
+
+/// Whether a folder (Library-relative) lies strictly inside a Pack: below the
+/// default Pack depth or below a folder marked as a Pack. A marked folder is a
+/// Pack itself, never inside one.
+fn is_inside_a_pack(folder: &str, pack_folders: &[String]) -> bool {
+    if pack_folders.iter().any(|f| f == folder) {
+        return false;
+    }
+    folder.split('/').count() > PACK_DEPTH || pack_folders.iter().any(|f| is_below(folder, f))
+}
+
+/// Whether `path` lies strictly below the folder `folder`.
+fn is_below(path: &str, folder: &str) -> bool {
+    path.len() > folder.len() + 1
+        && path.starts_with(folder)
+        && path.as_bytes()[folder.len()] == b'/'
+}
+
+/// The default Pack of a Library-relative file path: its folder at
+/// [`PACK_DEPTH`], or its own folder if it sits higher up.
+fn default_pack_path(path: &str) -> String {
+    let folders: Vec<&str> = path.split('/').collect();
+    let folders = &folders[..folders.len() - 1];
+    folders[..folders.len().min(PACK_DEPTH)].join("/")
+}
 
 /// Folders that only hold copies of a Pack for other software. An entry ending
 /// in `*` matches any folder name starting with it; the rest match whole names.

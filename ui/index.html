@@ -14,15 +14,21 @@
       <button id="choose-root" type="button">Choose…</button>
       <button id="rescan" type="button" disabled>Rescan</button>
       <span id="status" role="status"></span>
+      <button id="mark-pack" type="button" disabled>Mark folder as Pack…</button>
       <label class="volume">Volume
         <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8">
       </label>
+    </section>
+    <section id="pack-folders-section" class="pack-folders" aria-label="Folders marked as Packs" hidden>
+      <span class="label">Marked as Packs</span>
+      <ul id="pack-folders"></ul>
+      <span class="hint">Changes apply on the next Rescan.</span>
     </section>
   </header>
   <div class="body">
     <main>
       <table class="library">
-        <thead><tr><th>Name</th><th>Path</th></tr></thead>
+        <thead><tr><th>Name</th><th>Pack</th><th>Path</th></tr></thead>
         <tbody id="samples"></tbody>
       </table>
       <p id="empty" class="empty">No Samples yet. Choose a Library Root, then press Rescan.</p>
@@ -32,6 +38,7 @@
       <div id="detail" hidden>
         <h2 id="detail-name"></h2>
         <dl>
+          <dt>Pack</dt><dd id="detail-pack"></dd>
           <dt>Length</dt><dd id="detail-length"></dd>
           <dt>Channels</dt><dd id="detail-channels"></dd>
           <dt>Bit depth</dt><dd id="detail-bits"></dd>
@@ -39,6 +46,10 @@
           <dt>File size</dt><dd id="detail-size"></dd>
           <dt>Original path</dt><dd id="detail-path" class="path"></dd>
         </dl>
+        <fieldset id="versions" class="versions" hidden>
+          <legend>Versions</legend>
+          <div id="version-list"></div>
+        </fieldset>
       </div>
     </aside>
   </div>

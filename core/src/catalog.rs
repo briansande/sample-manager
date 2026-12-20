@@ -1,5 +1,6 @@
 //! The Catalog: the app's local SQLite database.
 
+use crate::scanner::ScannedSample;
 use crate::{Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -8,34 +9,112 @@ const LIBRARY_ROOT: &str = "library_root";
 const PREVIEW_VOLUME: &str = "preview_volume";
 const DEFAULT_PREVIEW_VOLUME: f64 = 0.8;
 
+/// A Sample with its chosen Version: the user's choice while that file is still
+/// one of its Versions, otherwise the default (best) Version.
+const SAMPLE_ROW: &str = "SELECT s.id, s.name, COALESCE(v.path, s.default_path), s.pack,
+        s.version_count
+    FROM samples s
+    LEFT JOIN chosen_versions c ON c.sample_id = s.id
+    LEFT JOIN versions v ON v.path = c.path AND v.sample_id = s.id";
+
+fn sample_row(r: &rusqlite::Row) -> rusqlite::Result<SampleRow> {
+    Ok(SampleRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        path: r.get(2)?,
+        pack: r.get(3)?,
+        version_count: r.get(4)?,
+    })
+}
+
+/// One Version of a Sample as the Catalog records it.
+pub struct VersionRecord {
+    pub path: String,
+    pub pack: String,
+}
+
 pub struct Catalog {
     conn: Connection,
 }
 
+/// Schema version of the scan results. Scan results can always be rebuilt by a
+/// Rescan, so an older layout is simply dropped; user choices are kept.
+const SCHEMA_VERSION: i64 = 2;
+
 impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "DROP TABLE IF EXISTS samples;
+                 DROP TABLE IF EXISTS versions;
+                 PRAGMA user_version = {SCHEMA_VERSION};"
+            ))?;
+        }
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS settings (
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS samples (
-                path TEXT PRIMARY KEY,
-                name TEXT NOT NULL
+                id            TEXT PRIMARY KEY,
+                name          TEXT NOT NULL,
+                pack          TEXT NOT NULL,
+                default_path  TEXT NOT NULL,
+                version_count INTEGER NOT NULL
+            );
+            -- rank orders a Sample's Versions best first (0 = the default).
+            CREATE TABLE IF NOT EXISTS versions (
+                path      TEXT PRIMARY KEY,
+                sample_id TEXT NOT NULL,
+                pack      TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                rank      INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS versions_by_sample ON versions (sample_id, rank);
+            -- User choices: kept across Rescans, keyed by Sample identity.
+            CREATE TABLE IF NOT EXISTS pack_folders (
+                path TEXT PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS chosen_versions (
+                sample_id TEXT PRIMARY KEY,
+                path      TEXT NOT NULL
             );",
         )?;
         Ok(Catalog { conn })
     }
 
     /// Replace every Sample with the result of a full scan.
-    pub fn replace_samples(&self, rows: &[SampleRow]) -> Result<()> {
+    pub fn replace_samples(&self, samples: &[ScannedSample]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM samples", [])?;
+        tx.execute_batch("DELETE FROM samples; DELETE FROM versions;")?;
         {
-            let mut insert = tx.prepare("INSERT INTO samples (path, name) VALUES (?1, ?2)")?;
-            for row in rows {
-                insert.execute(params![row.path, row.name])?;
+            let mut insert_sample = tx.prepare(
+                "INSERT INTO samples (id, name, pack, default_path, version_count)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            let mut insert_version = tx.prepare(
+                "INSERT INTO versions (path, sample_id, pack, file_size, rank)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for sample in samples {
+                insert_sample.execute(params![
+                    sample.id,
+                    sample.name,
+                    sample.pack,
+                    sample.versions[0].path,
+                    sample.versions.len()
+                ])?;
+                for (rank, version) in sample.versions.iter().enumerate() {
+                    insert_version.execute(params![
+                        version.path,
+                        sample.id,
+                        version.pack,
+                        version.file_size,
+                        rank
+                    ])?;
+                }
             }
         }
         tx.commit()?;
@@ -43,35 +122,69 @@ impl Catalog {
     }
 
     pub fn samples(&self) -> Result<Vec<SampleRow>> {
+        let mut stmt = self.conn.prepare(&format!("{SAMPLE_ROW} ORDER BY s.id"))?;
+        let rows = stmt
+            .query_map([], sample_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The Sample with identity `id`, if the Catalog has one.
+    pub fn sample(&self, id: &str) -> Result<Option<SampleRow>> {
+        Ok(self
+            .conn
+            .query_row(&format!("{SAMPLE_ROW} WHERE s.id = ?1"), [id], sample_row)
+            .optional()?)
+    }
+
+    /// A Sample's Versions, best first.
+    pub fn versions(&self, sample_id: &str) -> Result<Vec<VersionRecord>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT name, path FROM samples ORDER BY path")?;
+            .prepare("SELECT path, pack FROM versions WHERE sample_id = ?1 ORDER BY rank")?;
         let rows = stmt
-            .query_map([], |r| {
-                Ok(SampleRow {
-                    name: r.get(0)?,
-                    path: r.get(1)?,
+            .query_map([sample_id], |r| {
+                Ok(VersionRecord {
+                    path: r.get(0)?,
+                    pack: r.get(1)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
 
-    /// The Sample at a Library-relative path, if the Catalog has one.
-    pub fn sample(&self, path: &str) -> Result<Option<SampleRow>> {
-        Ok(self
+    pub fn choose_version(&self, sample_id: &str, path: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO chosen_versions (sample_id, path) VALUES (?1, ?2)
+             ON CONFLICT(sample_id) DO UPDATE SET path = excluded.path",
+            params![sample_id, path],
+        )?;
+        Ok(())
+    }
+
+    /// Folders marked as Packs, Library-relative, in order.
+    pub fn pack_folders(&self) -> Result<Vec<String>> {
+        let mut stmt = self
             .conn
-            .query_row(
-                "SELECT name, path FROM samples WHERE path = ?1",
-                [path],
-                |r| {
-                    Ok(SampleRow {
-                        name: r.get(0)?,
-                        path: r.get(1)?,
-                    })
-                },
-            )
-            .optional()?)
+            .prepare("SELECT path FROM pack_folders ORDER BY path")?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn mark_pack(&self, folder: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO pack_folders (path) VALUES (?1)",
+            [folder],
+        )?;
+        Ok(())
+    }
+
+    pub fn unmark_pack(&self, folder: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM pack_folders WHERE path = ?1", [folder])?;
+        Ok(())
     }
 
     fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -115,7 +228,7 @@ impl Catalog {
         }
         let tx = self.conn.unchecked_transaction()?;
         Self::set_setting(&tx, LIBRARY_ROOT, &root.to_string_lossy())?;
-        tx.execute("DELETE FROM samples", [])?;
+        tx.execute_batch("DELETE FROM samples; DELETE FROM versions;")?;
         tx.commit()?;
         Ok(())
     }

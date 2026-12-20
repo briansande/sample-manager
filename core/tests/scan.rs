@@ -15,6 +15,12 @@ fn paths(rows: &[SampleRow]) -> Vec<&str> {
     rows.iter().map(|r| r.path.as_str()).collect()
 }
 
+fn names_and_paths(rows: &[SampleRow]) -> Vec<(&str, &str)> {
+    rows.iter()
+        .map(|r| (r.name.as_str(), r.path.as_str()))
+        .collect()
+}
+
 #[test]
 fn rescan_finds_wavs_regardless_of_extension_case() {
     let library = LibraryFixture::empty()
@@ -26,20 +32,11 @@ fn rescan_finds_wavs_regardless_of_extension_case() {
     core.rescan().unwrap();
 
     assert_eq!(
-        core.list_samples().unwrap(),
+        names_and_paths(&core.list_samples().unwrap()),
         vec![
-            SampleRow {
-                name: "CH 01".into(),
-                path: "Vendor/Pack/WAV/Hats/CH 01.WAV".into()
-            },
-            SampleRow {
-                name: "Kick 01".into(),
-                path: "Vendor/Pack/WAV/Kick 01.wav".into()
-            },
-            SampleRow {
-                name: "Snare 01".into(),
-                path: "Vendor/Pack/WAV/Snare 01.Wav".into()
-            },
+            ("CH 01", "Vendor/Pack/WAV/Hats/CH 01.WAV"),
+            ("Kick 01", "Vendor/Pack/WAV/Kick 01.wav"),
+            ("Snare 01", "Vendor/Pack/WAV/Snare 01.Wav"),
         ]
     );
 }
@@ -144,10 +141,11 @@ fn rescan_of_a_typical_library_lists_only_its_samples() {
 
     let summary = core.rescan().unwrap();
 
-    assert_eq!(summary.samples_found, 4);
+    assert_eq!(summary.samples_found, 5);
     assert_eq!(
         paths(&core.list_samples().unwrap()),
         vec![
+            "Vendor/808 From Mars - Legacy/WAV/Kick 01.wav",
             "Vendor/808 From Mars/WAV/Hats/Closed/CH 01.WAV",
             "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav",
             "Vendor/808 From Mars/WAV/Kicks/Kick 02.wav",
@@ -255,10 +253,7 @@ fn rescan_finds_a_wav_whose_name_is_only_the_extension() {
     core.rescan().unwrap();
 
     assert_eq!(
-        core.list_samples().unwrap(),
-        vec![SampleRow {
-            name: ".wav".into(),
-            path: "Vendor/Pack/WAV/Bass/.wav".into()
-        }]
+        names_and_paths(&core.list_samples().unwrap()),
+        vec![(".wav", "Vendor/Pack/WAV/Bass/.wav")]
     );
 }

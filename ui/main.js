@@ -9,15 +9,20 @@ const statusEl = document.getElementById("status");
 const samplesEl = document.getElementById("samples");
 const emptyEl = document.getElementById("empty");
 const volumeEl = document.getElementById("volume");
+const markPackBtn = document.getElementById("mark-pack");
 const player = document.getElementById("player");
 
 // The Samples currently listed, and the index of the selected one (or -1).
 let rows = [];
 let selected = -1;
+let libraryRoot = null;
 
 function showSettings(settings) {
   rootEl.textContent = settings.library_root ?? "not set";
   rescanBtn.disabled = settings.library_root == null;
+  markPackBtn.disabled = settings.library_root == null;
+  libraryRoot = settings.library_root;
+  showPackFolders(settings.pack_folders);
   volumeEl.value = settings.preview_volume;
   player.volume = settings.preview_volume;
 }
@@ -32,10 +37,18 @@ function showSamples(newRows) {
     const tr = document.createElement("tr");
     tr.dataset.index = index;
     const name = document.createElement("td");
+    const pack = document.createElement("td");
     const path = document.createElement("td");
     name.textContent = row.name;
+    if (row.version_count > 1) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = `${row.version_count} Versions`;
+      name.append(badge);
+    }
+    pack.textContent = row.pack;
     path.textContent = row.path;
-    tr.append(name, path);
+    tr.append(name, pack, path);
     fragment.append(tr);
   });
   samplesEl.replaceChildren(fragment);
@@ -52,19 +65,23 @@ function select(index) {
   const tr = samplesEl.children[index];
   tr.classList.add("selected");
   tr.scrollIntoView({ block: "nearest" });
-  const { path } = rows[index];
-  play(path);
-  invoke("get_sample_detail", { path })
-    .then((detail) => rows[selected]?.path === path && showDetail(detail))
+  const { id } = rows[index];
+  play(id);
+  loadDetail(id);
+}
+
+function loadDetail(id) {
+  invoke("get_sample_detail", { id })
+    .then((detail) => rows[selected]?.id === id && showDetail(detail))
     .catch((err) => (statusEl.textContent = String(err)));
 }
 
 /** Play a Sample from the start, cutting off whatever was playing. */
-async function play(path) {
+async function play(id) {
   stop();
   try {
-    const file = await invoke("preview_file", { path });
-    if (rows[selected]?.path !== path) return; // the selection moved on meanwhile
+    const file = await invoke("preview_file", { id });
+    if (rows[selected]?.id !== id) return; // the selection moved on meanwhile
     player.src = convertFileSrc(file);
     await player.play();
   } catch (err) {
@@ -124,12 +141,58 @@ function showDetail(detail) {
   const unknown = "unknown";
   const set = (id, text) => (document.getElementById(id).textContent = text);
   set("detail-name", detail.name);
+  set("detail-pack", detail.pack);
   set("detail-length", audio ? formatLength(audio.length_seconds) : unknown);
   set("detail-channels", audio ? formatChannels(audio.channels) : unknown);
   set("detail-bits", audio ? `${audio.bits_per_sample}-bit` : unknown);
   set("detail-rate", audio ? `${(audio.sample_rate / 1000).toLocaleString()} kHz` : unknown);
   set("detail-size", formatSize(detail.file_size));
   set("detail-path", detail.original_path);
+  showVersions(detail);
+}
+
+/** The Version picker: shown only when a Sample has more than one Version. */
+function showVersions(detail) {
+  const fieldset = document.getElementById("versions");
+  fieldset.hidden = detail.versions.length < 2;
+  const list = document.getElementById("version-list");
+  list.replaceChildren(
+    ...detail.versions.map((version) => {
+      const label = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "version";
+      radio.checked = version.chosen;
+      radio.addEventListener("change", () => {
+        radio.blur(); // so the arrow keys go back to moving through the list
+        chooseVersion(detail.id, version.path);
+      });
+      const audio = version.audio;
+      const facts = audio ? `${audio.bits_per_sample}-bit, ${(audio.sample_rate / 1000).toLocaleString()} kHz` : "unknown format";
+      const path = document.createElement("span");
+      path.className = "path";
+      path.textContent = version.path;
+      label.append(radio, ` ${version.pack}: ${facts}, ${formatSize(version.file_size)}`, path);
+      return label;
+    }),
+  );
+}
+
+async function chooseVersion(id, path) {
+  try {
+    await invoke("choose_version", { id, path });
+    const row = rows.find((r) => r.id === id);
+    if (row) {
+      row.path = path;
+      samplesEl.children[rows.indexOf(row)].lastElementChild.textContent = path;
+    }
+    if (rows[selected]?.id === id) {
+      loadDetail(id);
+      play(id);
+    }
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
 }
 
 function formatLength(seconds) {
@@ -171,6 +234,39 @@ async function rescan() {
   }
 }
 
+// --- Folders marked as Packs ---------------------------------------------------
+
+function showPackFolders(folders) {
+  document.getElementById("pack-folders-section").hidden = folders.length === 0;
+  document.getElementById("pack-folders").replaceChildren(
+    ...folders.map((folder) => {
+      const li = document.createElement("li");
+      const unmark = document.createElement("button");
+      unmark.type = "button";
+      unmark.title = "Unmark as Pack";
+      unmark.textContent = "×";
+      unmark.addEventListener("click", () => unmarkPack(folder).catch((err) => (statusEl.textContent = String(err))));
+      li.append(folder, unmark);
+      return li;
+    }),
+  );
+}
+
+async function markPack() {
+  const path = await open({ directory: true, title: "Choose a folder to mark as a Pack", defaultPath: libraryRoot });
+  if (typeof path !== "string") return;
+  await invoke("mark_pack", { path });
+  showSettings(await invoke("get_settings"));
+  statusEl.textContent = "Marked as a Pack. Rescan to apply.";
+}
+
+async function unmarkPack(folder) {
+  await invoke("unmark_pack", { path: folder });
+  showSettings(await invoke("get_settings"));
+  statusEl.textContent = "Unmarked. Rescan to apply.";
+}
+
+markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));
 chooseBtn.addEventListener("click", () => chooseRoot().catch((err) => (statusEl.textContent = String(err))));
 rescanBtn.addEventListener("click", rescan);
 
