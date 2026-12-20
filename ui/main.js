@@ -53,7 +53,8 @@ const packEl = document.getElementById("pack-filter");
 const tagInputEl = document.getElementById("tag-input");
 const countEl = document.getElementById("count");
 const COLUMNS = 6;
-const ROW_HEIGHT = 24; // matches `.library td` in styles.css
+// The height of one list row, in pixels: the `--row-height` design value in styles.css.
+const ROW_HEIGHT = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
 const PAGE_SIZE = 200;
 const OVERSCAN = 20;
 
