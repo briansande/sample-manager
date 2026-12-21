@@ -373,7 +373,7 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .library tr.odd td { background: var(--row-alt); }
 .library tbody tr[data-v]:hover td { background: var(--row-hover); }
 .library tr.selected td, .library tr.selected:hover td { background: var(--selected-bg); color: var(--text); }
-.library tr.selected td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.library tr.current td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .library tr.multisample .toggle { display: inline-block; width: 1.1em; color: var(--text-muted); }
 .library tr.multisample .toggle::before { content: "\25B8"; }
 .library tr.multisample[aria-expanded="true"] .toggle::before { content: "\25BE"; }
@@ -508,6 +508,20 @@ button.warning { background: var(--warning-soft); border-color: var(--warning); 
 }
 .row-menu-item { position: relative; padding: var(--space-1) var(--space-3); cursor: default; }
 .row-menu-item:hover, .row-menu-item:focus-within { background: var(--control-hover); }
+button.row-menu-item { display: block; width: 100%; height: auto; border: none; background: none; text-align: left; }
+button.row-menu-item:hover { background: var(--control-hover); }
+.row-menu-item[hidden] { display: none; }
+.row-menu-title {
+  max-width: 20rem;
+  padding: var(--space-1) var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-1);
+}
 .row-menu-sub {
   display: none;
   position: absolute;

@@ -16,7 +16,7 @@ const player = document.getElementById("player");
 
 const MB = 1024 * 1024;
 
-// The selected row (see "Positions" below), or null.
+// The row shown in the detail panel and played (see "Positions" below), or null.
 let selected = null;
 let libraryRoot = null;
 // The chosen M8 Card from the settings (`{ volume_id, label }`), or null.
@@ -122,6 +122,72 @@ function samePosition(a, b) {
   return a != null && b != null && a.top === b.top && a.note === b.note;
 }
 
+// --- Selection -------------------------------------------------------------------
+// Rows highlighted together to act on from the right-click menu. Not saved, and
+// not a Check: any change to the list clears it.
+
+let selection = new Map();
+// Where Shift-click and Shift+Arrow ranges start, and where Shift+Arrow last moved to.
+let anchor = null;
+let rangeEnd = null;
+
+function positionKey(pos) {
+  return `${pos.top}:${pos.note}`;
+}
+
+function inSelection(pos) {
+  return selection.has(positionKey(pos));
+}
+
+function selectOnly(pos) {
+  selection = new Map(pos ? [[positionKey(pos), pos]] : []);
+  anchor = rangeEnd = pos;
+}
+
+function clearSelection() {
+  selectOnly(null);
+  renderRows();
+}
+
+/** Select every shown row from the anchor to `pos`, keeping the anchor. */
+function selectRange(pos) {
+  anchor ??= selected ?? pos;
+  const [from, to] = [virtualIndex(anchor), virtualIndex(pos)].sort((a, b) => a - b);
+  selection = new Map();
+  for (let v = from; v <= to; v++) {
+    const p = positionAt(v);
+    selection.set(positionKey(p), p);
+  }
+  rangeEnd = pos;
+  renderRows();
+}
+
+function toggleInSelection(pos) {
+  const key = positionKey(pos);
+  if (selection.has(key)) {
+    selection.delete(key);
+    // A Multisample's header stands for all its notes, so dropping one drops it.
+    if (pos.note >= 0) selection.delete(positionKey({ top: pos.top, note: -1 }));
+  } else {
+    selection.set(key, pos);
+  }
+  anchor = rangeEnd = pos;
+  renderRows();
+}
+
+/** Positions as the core's `RowSelection`: runs of query rows, and notes of expanded Multisamples by id. */
+function rowSelection(positions) {
+  const tops = positions.filter((p) => p.note < 0).map((p) => p.top).sort((a, b) => a - b);
+  const rows = [];
+  for (const top of tops) {
+    const last = rows[rows.length - 1];
+    if (last && last.end === top) last.end += 1;
+    else rows.push({ start: top, end: top + 1 });
+  }
+  const samples = positions.filter((p) => p.note >= 0).map((p) => rowOf(p)?.id).filter((id) => id != null);
+  return { query: currentQuery(), rows, samples };
+}
+
 function currentQuery() {
   return { ...filters };
 }
@@ -179,6 +245,7 @@ async function refreshList() {
   pages = new Map();
   expansions = [];
   selected = null;
+  selectOnly(null);
   stop();
   showDetail(null);
   scroller.scrollTop = 0;
@@ -222,7 +289,8 @@ function rowElement(v, pos, row) {
   const tr = document.createElement("tr");
   tr.dataset.v = v;
   if (v % 2 === 1) tr.classList.add("odd");
-  if (samePosition(pos, selected)) tr.classList.add("selected");
+  if (inSelection(pos)) tr.classList.add("selected");
+  if (samePosition(pos, selected)) tr.classList.add("current");
   if (!row) {
     tr.classList.add("loading");
     const cells = Array.from({ length: COLUMNS }, () => document.createElement("td"));
@@ -332,7 +400,17 @@ async function setExpanded(top, open) {
   const isOpen = expansions.some((e) => e.top === top);
   if (open === isOpen) return;
   if (!open) {
-    if (selected?.top === top && selected.note >= 0) selected = { top, note: -1 };
+    const toHeader = (pos) => (pos?.top === top && pos.note >= 0 ? { top, note: -1 } : pos);
+    selected = toHeader(selected);
+    anchor = toHeader(anchor);
+    rangeEnd = toHeader(rangeEnd);
+    // The header stands for all the notes, so it joins only if they all were selected.
+    const notes = [...selection].filter(([, pos]) => pos.top === top && pos.note >= 0);
+    for (const [key] of notes) selection.delete(key);
+    const header = { top, note: -1 };
+    if (notes.length > 0 && notes.length === expansions.find((e) => e.top === top).notes.length) {
+      selection.set(positionKey(header), header);
+    }
     expansions = expansions.filter((e) => e.top !== top);
     renderRows();
     return;
@@ -343,6 +421,10 @@ async function setExpanded(top, open) {
   const notes = await invoke("multisample_notes", { multisampleId: row.multisample.id, query: currentQuery() });
   if (asked !== generation || expansions.some((e) => e.top === top)) return;
   expansions = [...expansions, { top, id: row.multisample.id, notes }].sort((a, b) => a.top - b.top);
+  // A selected Multisample stands for its notes, so they show as selected too.
+  if (inSelection({ top, note: -1 })) {
+    notes.forEach((_, note) => selection.set(positionKey({ top, note }), { top, note }));
+  }
   renderRows();
 }
 
@@ -476,30 +558,54 @@ function replayOrStop() {
   }
 }
 
+/** A plain click or arrow key: a Selection of just this row, which plays. */
+function pick(pos) {
+  selectOnly(pos);
+  select(pos);
+}
+
+samplesEl.addEventListener("mousedown", (event) => {
+  // Shift and Ctrl build a Selection rather than selecting the page's text.
+  if ((event.shiftKey || event.ctrlKey || event.metaKey) && !event.target.matches("input")) event.preventDefault();
+});
+
 samplesEl.addEventListener("click", (event) => {
   if (event.target.matches("input[type=checkbox]")) return; // checking doesn't select
   const tr = event.target.closest("tr[data-v]");
   if (!tr) return;
   const pos = positionAt(Number(tr.dataset.v));
+  if (event.shiftKey) return selectRange(pos);
+  if (event.ctrlKey || event.metaKey) return toggleInSelection(pos);
   // The toggle, or a click on the already selected Multisample, expands or collapses it.
   if (tr.classList.contains("multisample") && (event.target.closest(".toggle") || samePosition(pos, selected))) {
     setExpanded(pos.top, !isExpanded(pos.top)).catch(showError);
   }
-  select(pos);
+  pick(pos);
 });
 
 document.addEventListener("keydown", (event) => {
   const target = event.target;
   const typing = target.matches?.("input:not([type=range]):not([type=checkbox]), textarea, select");
   if (typing) return;
+  if (event.key === "Escape") {
+    if (rowMenuEl.hidden && !confirmDialogEl.open) clearSelection(); // else Escape closes those first
+    return;
+  }
   if (cardView && event.key !== " ") return; // the arrows move through the Library list, hidden here
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (target === volumeEl) return; // arrows adjust the focused volume slider
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const current = selected == null ? -1 : virtualIndex(selected);
+    const from = event.shiftKey ? (rangeEnd ?? selected) : selected;
+    const current = from == null ? -1 : virtualIndex(from);
     const next = current < 0 ? 0 : Math.min(Math.max(current + step, 0), listLength() - 1);
-    if (next !== current) select(positionAt(next)); // at either end of the list, stay quiet
+    if (next === current) return; // at either end of the list, stay quiet
+    if (event.shiftKey) {
+      selectRange(positionAt(next));
+      scrollToRow(next);
+    } else {
+      pick(positionAt(next));
+    }
   } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
     // Right expands the selected Multisample; left collapses it, or from one of
     // its notes goes back to it.
@@ -510,7 +616,7 @@ document.addEventListener("keydown", (event) => {
       event.preventDefault();
       const header = { top: selected.top, note: -1 };
       setExpanded(selected.top, false);
-      select(header);
+      pick(header);
       return;
     }
     if (!rowAt(selected.top)?.multisample) return;
@@ -1023,28 +1129,54 @@ checkShownBtn.addEventListener("click", async () => {
 });
 
 // --- Row menu ------------------------------------------------------------------
-// Right-click on a checked row acts on every checked Sample; on another row,
-// on that Sample alone.
+// Right-click on a row in a Selection of two or more acts on the Selection; on
+// a checked row, on every checked Sample; on another row, on that row alone (a
+// Multisample's row on its notes).
 
 const rowMenuEl = document.getElementById("row-menu");
+const rowMenuTitleEl = document.getElementById("row-menu-title");
 const rowMenuTagsEl = document.getElementById("row-menu-tags");
+const rowMenuCheckBtn = document.getElementById("row-menu-check");
+const rowMenuUncheckBtn = document.getElementById("row-menu-uncheck");
+// What the open menu acts on: `{ title, target, ids }`, `ids` unset for the checked Samples.
+let rowMenuFor = null;
+
+/** What a right-click on the row at `pos` acts on. */
+async function rowMenuSubject(pos, row) {
+  if (selection.size > 1 && inSelection(pos)) {
+    const ids = await invoke("selected_samples", { selection: rowSelection([...selection.values()]) });
+    return { title: plural(ids.length, "selected Sample"), target: { kind: "samples", ids }, ids };
+  }
+  if (!row.multisample && checked.has(row.id)) {
+    return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
+  }
+  if (!row.multisample) return { title: row.name, target: { kind: "samples", ids: [row.id] }, ids: [row.id] };
+  const ids = await invoke("selected_samples", { selection: rowSelection([pos]) });
+  return { title: `${row.multisample.name}, ${plural(ids.length, "note")}`, target: { kind: "samples", ids }, ids };
+}
 
 samplesEl.addEventListener("contextmenu", async (event) => {
   const tr = event.target.closest("tr[data-v]");
   if (!tr) return;
   event.preventDefault();
   hideRowMenu();
-  const row = rowOf(positionAt(Number(tr.dataset.v)));
-  if (!row || row.multisample) return; // a collapsed Multisample stands for several notes
-  const target = checked.has(row.id) ? { kind: "checked" } : { kind: "samples", ids: [row.id] };
+  const pos = positionAt(Number(tr.dataset.v));
+  const row = rowOf(pos);
+  if (!row) return;
   try {
-    showRowMenu(event.clientX, event.clientY, target, await invoke("user_tags_on", { target }));
+    const subject = await rowMenuSubject(pos, row);
+    showRowMenu(event.clientX, event.clientY, subject, await invoke("user_tags_on", { target: subject.target }));
   } catch (err) {
     showError(err);
   }
 });
 
-function showRowMenu(x, y, target, tags) {
+function showRowMenu(x, y, subject, tags) {
+  rowMenuFor = subject;
+  const { target } = subject;
+  rowMenuTitleEl.textContent = subject.title;
+  rowMenuTitleEl.title = subject.title;
+  rowMenuCheckBtn.hidden = rowMenuUncheckBtn.hidden = subject.ids == null;
   rowMenuTagsEl.replaceChildren(
     ...(tags.length === 0
       ? [Object.assign(document.createElement("li"), { className: "none", textContent: "No User Tags" })]
@@ -1069,6 +1201,16 @@ function showRowMenu(x, y, target, tags) {
 function hideRowMenu() {
   rowMenuEl.hidden = true;
 }
+
+async function checkFromMenu(on) {
+  hideRowMenu();
+  const { ids } = rowMenuFor;
+  await setChecked(ids, on);
+  statusEl.textContent = `${on ? "Checked" : "Unchecked"} ${plural(ids.length, "Sample")}`;
+}
+
+rowMenuCheckBtn.addEventListener("click", () => checkFromMenu(true).catch(showError));
+rowMenuUncheckBtn.addEventListener("click", () => checkFromMenu(false).catch(showError));
 
 async function removeTagFromMenu(tag, target) {
   hideRowMenu();

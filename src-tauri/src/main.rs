@@ -5,8 +5,8 @@
 use sample_library_core::{
     CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, PackChangeImpact,
-    SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPlan,
-    UploadSource, UploadSummary, UserTagCount, Waveform,
+    RowSelection, SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SystemDrives,
+    TagTarget, UploadPlan, UploadSource, UploadSummary, UserTagCount, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,6 +113,15 @@ fn multisample_notes(
     query: LibraryQuery,
 ) -> Result<Vec<LibraryRow>, String> {
     with_core(&core, |c| c.multisample_notes(&multisample_id, &query))
+}
+
+/// The Samples a Selection of the Library view's rows reaches.
+#[tauri::command]
+fn selected_samples(
+    core: State<'_, SharedCore>,
+    selection: RowSelection,
+) -> Result<Vec<String>, String> {
+    with_core(&core, |c| c.selected_samples(&selection))
 }
 
 /// The Tags, Packs and Sound Types offered by the Library view's filters.
@@ -541,6 +550,7 @@ fn main() {
             list_multisamples,
             query_library,
             multisample_notes,
+            selected_samples,
             library_filters,
             add_user_tag,
             user_tags_on,

@@ -5,10 +5,11 @@ use super::Catalog;
 use crate::auto_tagger::{auto_tag, SoundType};
 use crate::scanner::ScannedSample;
 use crate::{
-    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, Result, Tag,
-    TagSource,
+    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, Result,
+    RowSelection, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection};
+use std::collections::BTreeSet;
 
 /// Every Sample identity with a User Tag or a Sound Type override, in the
 /// Library or not.
@@ -177,6 +178,27 @@ impl Catalog {
             .iter()
             .map(|(_, id)| self.library_row(id))
             .collect()
+    }
+
+    pub fn selected_samples(&self, selection: &RowSelection) -> Result<Vec<String>> {
+        let (filter, values) = filter(&selection.query);
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT s.id FROM samples s WHERE {filter} AND s.list_key IN (
+                 SELECT s.list_key FROM samples s WHERE {filter}
+                 GROUP BY s.list_key ORDER BY s.list_key LIMIT ? OFFSET ?)"
+        ))?;
+        let mut ids = BTreeSet::new();
+        for range in &selection.rows {
+            let mut range_values = values.clone();
+            range_values.extend(values.iter().cloned());
+            range_values.push(Value::Integer(range.len() as i64));
+            range_values.push(Value::Integer(range.start as i64));
+            for id in stmt.query_map(params_from_iter(range_values.iter()), |r| r.get(0))? {
+                ids.insert(id?);
+            }
+        }
+        ids.extend(selection.samples.iter().cloned());
+        Ok(ids.into_iter().collect())
     }
 
     /// One Sample as the Library view lists it.

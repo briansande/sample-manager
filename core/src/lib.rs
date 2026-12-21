@@ -240,6 +240,19 @@ pub struct LibraryQuery {
     pub limit: usize,
 }
 
+/// Rows of the Library view picked together: a Selection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct RowSelection {
+    /// What the list showed when the rows were picked; offset and limit are ignored.
+    pub query: LibraryQuery,
+    /// Ranges of the query's rows by index in list order, end excluded. A
+    /// Multisample's row stands for every note of it that matches the query.
+    pub rows: Vec<std::ops::Range<usize>>,
+    /// Single Samples by identity, such as notes under an expanded Multisample.
+    pub samples: Vec<String>,
+}
+
 /// One page of the Library query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryPage {
@@ -539,6 +552,15 @@ impl Core {
         query: &LibraryQuery,
     ) -> Result<Vec<LibraryRow>> {
         self.catalog.multisample_notes(multisample_id, query)
+    }
+
+    /// The Samples a Selection reaches, by identity, each once, ordered by id.
+    /// Fails if a named Sample is not in the Catalog.
+    pub fn selected_samples(&self, selection: &RowSelection) -> Result<Vec<String>> {
+        for id in &selection.samples {
+            self.known_sample(id)?;
+        }
+        self.catalog.selected_samples(selection)
     }
 
     /// The Tags, Packs and Sound Types to offer in the Library view's filters.

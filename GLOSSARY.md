@@ -75,8 +75,12 @@ A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
-To mark a Sample in the Library as part of the selection to Upload or add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: selecting a row plays it.
+To mark a Sample in the Library as one to Upload or add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
 _Avoid_: Tick, mark, select
+
+**Selection**:
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down) to Check, Uncheck or remove User Tags from at once with the right-click menu. Building one never plays anything. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
+_Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:
 A JSON file, written by an agent or script, that puts User Tags on Samples and adds Samples to Crates; its format is in `docs/import-format.md`. Entries that name no Sample are reported back.
