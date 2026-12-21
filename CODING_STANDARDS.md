@@ -5,7 +5,8 @@ Judgement rules for reviewing a change. Formatting, clippy, JavaScript syntax an
 ## Layers
 
 - **The core owns every domain rule.** `core/` decides what a Sample, Pack, Tag or Sound Type is and what a command does. Other layers ask it.
-- **The shell forwards.** Each command in `src-tauri/src/main.rs` calls one `Core` method and converts the error to a string. A command that reads files or walks the Library runs in `spawn_blocking`, as `rescan`, `get_waveform` and `preview_file` do.
+- **The shell forwards.** Each command in `src-tauri/src/main.rs` calls one `Core` method and converts the error to a string. A command that reads files or walks the Library runs in `spawn_blocking`, as `rescan`, `get_waveform` and `preview_file` do. The shell's only other code is setup for `scripts/drive-app.mjs`, switched on by an environment variable (`SAMPLE_LIBRARY_DATA_DIR`, `SAMPLE_LIBRARY_FAKE_CARD`).
+- **Core code reuses the core's lookups.** A Sample by id comes from `Core::known_sample`, which fails with `Error::UnknownSample`; a Library-relative path becomes a path on the PC through `Core::original_path`.
 - **The UI calls commands and renders the answers.** `ui/main.js` holds layout, list paging and selection. Facts about the domain come from the core: a fixed list, a folder of a Sample, which Samples a bulk action reaches.
 
 ## The Catalog
@@ -24,4 +25,4 @@ Judgement rules for reviewing a change. Formatting, clippy, JavaScript syntax an
 
 - **Names, comments and UI text use the GLOSSARY's terms**, capitalised as it writes them (Sample, Pack, User Tag, Rescan).
 - **Tests go through `Core`.** Files in `core/tests/` call public `Core` methods on a `LibraryFixture` and assert literal expected values. A fixture's layout imitates the real Library Root.
-- **Every public item has a doc comment** saying what it is in domain words.
+- **Comments are few.** Names and types say what code does; a comment says only what they cannot: why it is so, a domain rule, a gotcha. A comment that restates its code is removed.

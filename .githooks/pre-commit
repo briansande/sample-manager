@@ -19,6 +19,9 @@ echo "pre-commit: running clippy..."
 cargo clippy --workspace --all-targets --quiet -- -D warnings
 
 echo "pre-commit: running tests..."
-cargo test --workspace --quiet
+# Output only on failure, so a passing run stays one line.
+if ! test_output=$(cargo test --workspace --quiet 2>&1); then
+  echo "$test_output"; exit 1
+fi
 
 echo "pre-commit: all checks passed."

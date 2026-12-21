@@ -61,12 +61,24 @@ _Avoid_: Playlist, kit, collection, folder
 ### The M8 side
 
 **Card**:
-The M8's SD card, as seen when it is plugged into the PC.
-_Avoid_: Device, drive, SD
+The M8's SD card, as seen when it is plugged into the PC. The user chooses which Drive it is once; after that it is found by its Volume identity.
+_Avoid_: Device, SD, and "drive" as a name for the Card itself (a Drive is any disk the PC sees)
+
+**Drive**:
+Any disk the PC sees, such as the system disk, a USB stick or the Card. The user picks the Card from the Drives plugged in.
+_Avoid_: Volume, disk, device
+
+**Volume identity**:
+What tells one Drive from another whatever drive letter Windows gives it, so the Card is recognised as E: today and F: tomorrow.
+_Avoid_: Drive letter, serial, drive ID
 
 **Managed Folder**:
 The single folder on the Card that the app owns (`/LIB`, with one subfolder per Sound Type); everything in it was put there by an Upload, and nothing outside it is ever touched.
 _Avoid_: Sync folder, output folder
+
+**Record file**:
+The app's list, kept inside the Managed Folder, of every file an Upload put there and the Sample each one holds. It, not the Catalog, says what is on the Card and where.
+_Avoid_: Manifest, index, sync state
 
 **Upload**:
 Copying chosen Samples (individually checked or a whole Crate) into the Managed Folder. Upload only ever adds.
