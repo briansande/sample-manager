@@ -4,9 +4,9 @@
 
 use sample_library_core::{
     CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
-    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, SampleDetail, SampleRow,
-    ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPlan, UploadSource,
-    UploadSummary, Waveform,
+    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, PackChangeImpact,
+    SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPlan,
+    UploadSource, UploadSummary, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +33,14 @@ fn get_settings(core: State<'_, SharedCore>) -> Result<Settings, String> {
 #[tauri::command]
 fn set_library_root(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), String> {
     with_core(&core, |c| c.set_library_root(&path))
+}
+
+#[tauri::command]
+fn library_root_change_hides_choices(
+    core: State<'_, SharedCore>,
+    path: PathBuf,
+) -> Result<bool, String> {
+    with_core(&core, |c| c.library_root_change_hides_choices(&path))
 }
 
 /// Whether a Rescan is running; only one runs at a time.
@@ -132,6 +140,30 @@ fn mark_pack(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), String> {
 #[tauri::command]
 fn unmark_pack(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), String> {
     with_core(&core, |c| c.unmark_pack(&path))
+}
+
+/// Off the main thread, as it reads the Record file.
+#[tauri::command]
+async fn mark_pack_impact(
+    core: State<'_, SharedCore>,
+    path: PathBuf,
+) -> Result<PackChangeImpact, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.mark_pack_impact(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Off the main thread, as it reads the Record file.
+#[tauri::command]
+async fn unmark_pack_impact(
+    core: State<'_, SharedCore>,
+    path: PathBuf,
+) -> Result<PackChangeImpact, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.unmark_pack_impact(&path)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Off the main thread: an uncached waveform reads the whole WAV, which can be
@@ -465,6 +497,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_library_root,
+            library_root_change_hides_choices,
             rescan,
             list_samples,
             get_sample_detail,
@@ -472,6 +505,8 @@ fn main() {
             choose_version,
             mark_pack,
             unmark_pack,
+            mark_pack_impact,
+            unmark_pack_impact,
             preview_file,
             set_preview_volume,
             set_audio_cache_limit,

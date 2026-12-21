@@ -2,6 +2,8 @@
 
 mod library_query;
 
+pub(crate) use library_query::USER_TAG_AND_OVERRIDE_IDS;
+
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
 use crate::{multisample, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -34,6 +36,9 @@ fn sample_row(r: &rusqlite::Row) -> rusqlite::Result<SampleRow> {
         version_count: r.get(4)?,
     })
 }
+
+/// Every Sample identity with a Chosen Version, in the Library or not.
+pub(crate) const CHOSEN_VERSION_IDS: &str = "SELECT sample_id FROM chosen_versions";
 
 /// One Version of a Sample as the Catalog records it.
 pub struct VersionRecord {
@@ -228,6 +233,15 @@ impl Catalog {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Every Version's Library-relative path with its Sample's identity.
+    pub fn version_samples(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self.conn.prepare("SELECT path, sample_id FROM versions")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         Ok(rows)
     }
 

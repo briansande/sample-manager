@@ -10,6 +10,12 @@ use crate::{
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection};
 
+/// Every Sample identity with a User Tag or a Sound Type override, in the
+/// Library or not.
+pub(crate) const USER_TAG_AND_OVERRIDE_IDS: &str =
+    "SELECT sample_id FROM tags WHERE source = 'user'
+    UNION SELECT sample_id FROM sound_type_overrides";
+
 /// Tables for Tags and Sound Types. Auto rows are rebuilt from every Rescan;
 /// User Tags and Sound Type overrides are the user's and are never touched by it.
 pub(super) fn create_tables(conn: &Connection) -> Result<()> {

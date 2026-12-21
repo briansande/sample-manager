@@ -164,6 +164,16 @@
       </div>
     </aside>
   </div>
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <p id="confirm-title" class="confirm-title"></p>
+      <ul id="confirm-lines"></ul>
+      <div class="confirm-buttons">
+        <button value="cancel" type="submit" autofocus>Cancel</button>
+        <button id="confirm-ok" value="ok" type="submit" class="warning"></button>
+      </div>
+    </form>
+  </dialog>
   <audio id="player" preload="auto"></audio>
   <script src="main.js"></script>
 </body>

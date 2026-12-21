@@ -19,6 +19,9 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// Every Sample identity an Import file tagged, in the Library or not.
+pub(crate) const IMPORTED_TAG_IDS: &str = "SELECT sample_id FROM imported_tags";
+
 /// Add every imported Auto Tag of a Sample in the Catalog back to the tags
 /// table, after a Rescan has rebuilt the Auto Tags.
 pub(crate) fn restore_imported_tags(conn: &Connection) -> rusqlite::Result<()> {

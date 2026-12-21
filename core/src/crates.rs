@@ -42,6 +42,9 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// Every Sample identity in some Crate, in the Library or not.
+pub(crate) const CRATE_MEMBER_IDS: &str = "SELECT sample_id FROM crate_samples";
+
 /// The id of the Crate named `name` ignoring case, creating it if there is
 /// none; and whether it was created.
 pub(crate) fn find_or_create_crate(conn: &Connection, name: &str) -> Result<(i64, bool)> {

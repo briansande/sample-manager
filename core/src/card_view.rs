@@ -186,7 +186,7 @@ impl Core {
 
 /// Every file in the Managed Folder but the record file, keyed by its Card
 /// path lower-cased (the Card's file system ignores case): its Card path and size.
-fn managed_files(card_root: &Path) -> Result<HashMap<String, (String, u64)>> {
+pub(crate) fn managed_files(card_root: &Path) -> Result<HashMap<String, (String, u64)>> {
     let mut found = HashMap::new();
     let managed = card_root.join(MANAGED_FOLDER);
     if !managed.is_dir() {

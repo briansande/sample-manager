@@ -152,12 +152,10 @@ impl HeaderReader<'_> {
 fn group_versions(reader: &mut HeaderReader, files: Vec<FoundFile>) -> Vec<ScannedSample> {
     let mut groups: BTreeMap<String, Vec<FoundFile>> = BTreeMap::new();
     for file in files {
-        let group_path = pack_group_path(&file.pack_path);
-        let id = match file.pack_path.as_str() {
-            "" => file.path.clone(),
-            pack => format!("{group_path}/{}", &file.path[pack.len() + 1..]),
-        };
-        groups.entry(id).or_default().push(file);
+        groups
+            .entry(identity_in_pack(&file.path, &file.pack_path))
+            .or_default()
+            .push(file);
     }
     reader.to_read = groups
         .values()
@@ -178,6 +176,34 @@ fn group_versions(reader: &mut HeaderReader, files: Vec<FoundFile>) -> Vec<Scann
             }
         })
         .collect()
+}
+
+/// The Sample identity of a file in the Pack at `pack_path`: its Pack-group
+/// plus its path inside the Pack.
+fn identity_in_pack(path: &str, pack_path: &str) -> String {
+    match pack_path {
+        "" => path.to_string(),
+        pack => format!("{}/{}", pack_group_path(pack), &path[pack.len() + 1..]),
+    }
+}
+
+/// The identity a scan with these marked Pack folders and skip list would give
+/// the Sample holding the file at a Library-relative path, or `None` if the
+/// scan would skip the file. Reads nothing from disk.
+pub fn sample_identity(
+    path: &str,
+    pack_folders: &[String],
+    skip_list: &[String],
+) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let skipped = (1..parts.len()).any(|depth| {
+        is_skipped(OsStr::new(parts[depth - 1]), skip_list)
+            && is_inside_a_pack(&parts[..depth].join("/"), pack_folders)
+    });
+    if skipped {
+        return None;
+    }
+    Some(identity_in_pack(path, &pack_path(path, pack_folders)))
 }
 
 /// Orders a Sample's files best first: highest bit depth, then highest sample

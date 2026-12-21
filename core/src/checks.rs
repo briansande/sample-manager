@@ -25,6 +25,9 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// Every Sample identity with a Check, in the Library or not.
+pub(crate) const CHECKED_IDS: &str = "SELECT sample_id FROM checks";
+
 /// Checked Samples that are in the Library now. A check on a Sample that a
 /// Rescan no longer finds is kept, and counts again if the Sample comes back.
 const CHECKED: &str =

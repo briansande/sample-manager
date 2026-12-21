@@ -764,9 +764,63 @@ document.getElementById("bulk-tag-remove").addEventListener("click", () => bulkT
 
 // --- Library Root and Rescan -------------------------------------------------
 
+// --- Confirming a change that hides user choices ----------------------------
+
+const confirmDialogEl = document.getElementById("confirm-dialog");
+
+// Resolves true if the user chose `action`, false on Cancel or Escape.
+function confirmChange(title, lines, action) {
+  document.getElementById("confirm-title").textContent = title;
+  document.getElementById("confirm-lines").replaceChildren(
+    ...lines.map((line) => {
+      const li = document.createElement("li");
+      li.textContent = line;
+      return li;
+    }),
+  );
+  document.getElementById("confirm-ok").textContent = action;
+  confirmDialogEl.returnValue = "";
+  confirmDialogEl.showModal();
+  return new Promise((resolve) =>
+    confirmDialogEl.addEventListener("close", () => resolve(confirmDialogEl.returnValue === "ok"), { once: true }),
+  );
+}
+
+// True if the Pack change may go ahead: nothing would be hidden, or the user confirmed.
+async function confirmPackChange(impact, action, undo) {
+  const onCard = impact.samples_on_card ?? 0;
+  if (impact.samples_with_choices === 0 && onCard === 0) return true;
+  const lines = [];
+  if (impact.samples_with_choices > 0) {
+    lines.push(
+      `${plural(impact.samples_with_choices, "Sample")} with your Tags, Crates, Checks, Chosen Versions or Sound Type choices would be split, joined or left out: the files that move would no longer show those choices.`,
+    );
+  }
+  if (onCard > 0) {
+    lines.push(
+      `${plural(onCard, "Sample")} on the Card would no longer show as Uploaded: Upload would copy ${onCard === 1 ? "it" : "them"} again.`,
+    );
+  }
+  lines.push(`Nothing is deleted: ${undo} brings them back.`);
+  return confirmChange("After the next Rescan, some of your choices would stop showing.", lines, action);
+}
+
 async function chooseRoot() {
   const path = await open({ directory: true, title: "Choose the Library Root" });
   if (typeof path !== "string") return;
+  if (
+    (await invoke("library_root_change_hides_choices", { path })) &&
+    !(await confirmChange(
+      "Your choices stay with the old Library Root.",
+      [
+        "Tags, Crates, Checks, Chosen Versions and Sound Type choices won't appear under the new Library Root, and Samples on the Card won't show as Uploaded.",
+        "Nothing is deleted: choosing the old Library Root again brings them back.",
+      ],
+      "Change Library Root",
+    ))
+  ) {
+    return;
+  }
   await invoke("set_library_root", { path });
   showSettings(await invoke("get_settings"));
 }
@@ -850,12 +904,16 @@ function showPackFolders(folders) {
 async function markPack() {
   const path = await open({ directory: true, title: "Choose a folder to mark as a Pack", defaultPath: libraryRoot });
   if (typeof path !== "string") return;
+  const impact = await invoke("mark_pack_impact", { path });
+  if (!(await confirmPackChange(impact, "Mark as Pack", "unmarking the folder"))) return;
   await invoke("mark_pack", { path });
   showSettings(await invoke("get_settings"));
   statusEl.textContent = "Marked as a Pack. Rescan to apply.";
 }
 
 async function unmarkPack(folder) {
+  const impact = await invoke("unmark_pack_impact", { path: folder });
+  if (!(await confirmPackChange(impact, "Unmark", "marking the folder again"))) return;
   await invoke("unmark_pack", { path: folder });
   showSettings(await invoke("get_settings"));
   statusEl.textContent = "Unmarked. Rescan to apply.";
