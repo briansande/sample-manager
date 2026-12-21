@@ -7,12 +7,20 @@ A browser for a large personal WAV collection that lets you audition, tag and pi
 ### The PC side
 
 **Library**:
-The user's WAV collection as it sits on the PC, under one or more root folders. It is never modified by the app.
+The user's WAV collection as it sits on the PC, under the Library Root. It is never modified by the app.
 _Avoid_: Collection, source, database
 
 **Library Root**:
 The folder the Library is read from (currently `Z:\media\samples`).
 _Avoid_: Source folder, base path
+
+**Rescan**:
+Reading the Library Root again so the Catalog matches what is there now; the only time the app looks at the Library's folders. New Samples appear, Samples whose files are gone drop out, and everything kept by Sample identity comes back with its Sample.
+_Avoid_: Scan, refresh, sync, import
+
+**Skip list**:
+Folder names a Rescan ignores inside a Pack because they only hold copies for other software (e.g. Maschine, MPC). The user can edit it.
+_Avoid_: Ignore list, exclusions, blacklist
 
 **Catalog**:
 The app's own record of what it knows about the Library: the Samples it has found, their Tags, the Crates, and the user's settings. It describes the Library but holds none of its files, and it is not the record of what is on the Card.
@@ -21,6 +29,10 @@ _Avoid_: Database, index, library
 **Pack**:
 A released product of Samples, such as "808 From Mars"; by default the folder two levels below the Library Root (root / vendor / pack), unless marked otherwise. Sibling Packs that differ only by a format suffix (e.g. "- 16bit") hold Versions of the same Samples; a "- Legacy" Pack is a different Pack.
 _Avoid_: Library, kit, bank
+
+**Pack-group**:
+A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" and "Essential WAV From Mars - 16bit"), shown in the app as one Pack under the name without the suffix.
+_Avoid_: Pack family, product
 
 **Sound Type**:
 The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CYMBAL, TOM, PERC, BASS, SYNTH, PAD, KEYS, LOOP, FX, VOX, OTHER. It decides which folder the Sample lands in on the Card.
@@ -37,6 +49,10 @@ _Avoid_: Sample path, file path, key
 **Version**:
 One WAV file that holds a Sample; a Sample has one or more Versions (e.g. a 24-bit and a 16-bit release of the same hit). Only one Version of a Sample is ever put on the Card.
 _Avoid_: Copy, duplicate, variant
+
+**Chosen Version**:
+The Version of a Sample that is previewed and Uploaded: the best one (highest bit depth, then sample rate, then largest file) unless the user picked another. Choosing a different Version does not change a Sample already on the Card.
+_Avoid_: Default version, active version, selected version
 
 **Multisample**:
 A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes.
@@ -57,6 +73,10 @@ _Avoid_: Manual tag, custom tag
 **Crate**:
 A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates.
 _Avoid_: Playlist, kit, collection, folder
+
+**Check**:
+To mark a Sample in the Library as part of the selection to Upload or add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: selecting a row plays it.
+_Avoid_: Tick, mark, select
 
 **Import file**:
 A JSON file, written by an agent or script, that puts Auto Tags on Samples and adds Samples to Crates; its format is in `docs/import-format.md`. Entries that name no Sample are reported back, and it never touches User Tags.
@@ -90,6 +110,7 @@ _Avoid_: Sync, send, push, export
 
 **Remove**:
 Erasing files from the Managed Folder, done explicitly from the Card view: Samples, or Unrecognised files. A Missing file is only dropped from the Record file. The only way anything leaves the Card.
+_Avoid_: Delete, unsync
 
 **Card view**:
 What is actually on the Card, read fresh each time: the Managed Folder grouped by its Sound Type folders, each file with its Library origin, then everything outside `/LIB`, shown read-only.
@@ -101,4 +122,3 @@ A file the Record file lists that is not on the Card (e.g. deleted on the M8). U
 **Unrecognised**:
 A file in the Managed Folder that the Record file does not list, so no Upload put it there (e.g. placed by hand).
 _Avoid_: Unknown, orphan, stray
-_Avoid_: Delete, unsync
