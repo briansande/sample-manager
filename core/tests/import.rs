@@ -48,26 +48,26 @@ fn row(core: &Core, id: &str) -> LibraryRow {
     .unwrap_or_else(|| panic!("{id} is listed"))
 }
 
-fn auto(name: &str) -> Tag {
+fn user(name: &str) -> Tag {
     Tag {
         name: name.into(),
-        source: TagSource::Auto,
+        source: TagSource::User,
     }
 }
 
 #[test]
-fn an_imported_tag_is_an_auto_tag_on_the_sample_at_a_library_relative_path() {
+fn an_imported_tag_is_a_user_tag_on_the_sample_at_a_library_relative_path() {
     let library = library();
     let (_data, core) = scanned(&library);
 
     core.import(r#"{"tags": [{"path": "Vendor/Drums/Kicks/Kick 1.wav", "tags": ["punchy"]}]}"#)
         .unwrap();
 
-    assert!(row(&core, KICK).tags.contains(&auto("punchy")));
+    assert!(row(&core, KICK).tags.contains(&user("punchy")));
 }
 
 #[test]
-fn imported_tags_come_back_after_a_rescan() {
+fn imported_tags_are_kept_by_a_rescan() {
     let library = library();
     let (_data, core) = scanned(&library);
     core.import(r#"{"tags": [{"path": "Vendor/Drums/Kicks/Kick 1.wav", "tags": ["punchy"]}]}"#)
@@ -75,7 +75,32 @@ fn imported_tags_come_back_after_a_rescan() {
 
     core.rescan().unwrap();
 
-    assert!(row(&core, KICK).tags.contains(&auto("punchy")));
+    assert!(row(&core, KICK).tags.contains(&user("punchy")));
+}
+
+#[test]
+fn a_removed_imported_tag_stays_gone_after_a_rescan_until_imported_again() {
+    let library = library();
+    let (_data, core) = scanned(&library);
+    let file = r#"{"tags": [{"path": "Vendor/Drums/Kicks/Kick 1.wav", "tags": ["chiptune"]}]}"#;
+    core.import(file).unwrap();
+
+    let removed = core
+        .remove_user_tag(
+            "chiptune",
+            &TagTarget::Samples {
+                ids: vec![KICK.into()],
+            },
+        )
+        .unwrap();
+    core.rescan().unwrap();
+
+    assert_eq!(removed, 1);
+    assert_eq!(user_tags(&core, KICK), Vec::<String>::new());
+    assert_eq!(auto_tags(&core, KICK), ["Drums", "kick"]);
+
+    core.import(file).unwrap();
+    assert_eq!(user_tags(&core, KICK), ["chiptune"]);
 }
 
 #[test]
@@ -91,8 +116,8 @@ fn a_sample_is_named_by_pack_and_path_inside_it_or_by_any_version_path() {
     )
     .unwrap();
 
-    assert!(row(&core, SNARE).tags.contains(&auto("crack")));
-    assert!(row(&core, KICK).tags.contains(&auto("deep")));
+    assert!(row(&core, SNARE).tags.contains(&user("crack")));
+    assert!(row(&core, KICK).tags.contains(&user("deep")));
 }
 
 #[test]
@@ -139,8 +164,8 @@ fn entries_that_match_no_one_sample_are_reported_and_the_rest_applied() {
             ],
         }
     );
-    assert_eq!(auto_tags(&core, SNARE), ["Drums", "crack", "snare"]);
-    assert!(!auto_tags(&core, KICK).contains(&"lost".to_string()));
+    assert_eq!(user_tags(&core, SNARE), ["crack"]);
+    assert_eq!(user_tags(&core, KICK), Vec::<String>::new());
 }
 
 fn crate_members(core: &Core, name: &str) -> Vec<String> {
@@ -224,7 +249,7 @@ fn user_tags(core: &Core, id: &str) -> Vec<String> {
 }
 
 #[test]
-fn import_never_changes_or_removes_user_tags() {
+fn importing_a_user_tag_the_sample_already_has_adds_nothing_and_keeps_the_others() {
     let library = library();
     let (_data, core) = scanned(&library);
     for tag in ["techno", "keep"] {
@@ -237,15 +262,17 @@ fn import_never_changes_or_removes_user_tags() {
         .unwrap();
     }
 
-    core.import(
-        r#"{"tags": [{"path": "Vendor/Drums/Kicks/Kick 1.wav", "tags": ["Techno", "dark"]}]}"#,
-    )
-    .unwrap();
-    assert_eq!(user_tags(&core, KICK), ["keep", "techno"]);
-    assert_eq!(auto_tags(&core, KICK), ["Drums", "dark", "kick", "techno"]);
+    let summary = core
+        .import(
+            r#"{"tags": [{"path": "Vendor/Drums/Kicks/Kick 1.wav", "tags": ["Techno", "dark"]}]}"#,
+        )
+        .unwrap();
+    assert_eq!(summary.tags_added, 1);
+    assert_eq!(user_tags(&core, KICK), ["dark", "keep", "techno"]);
+    assert_eq!(auto_tags(&core, KICK), ["Drums", "kick"]);
 
     core.rescan().unwrap();
-    assert_eq!(user_tags(&core, KICK), ["keep", "techno"]);
+    assert_eq!(user_tags(&core, KICK), ["dark", "keep", "techno"]);
 }
 
 #[test]
@@ -265,7 +292,7 @@ fn a_file_not_in_the_import_format_changes_nothing() {
     }
 
     assert!(matches!(core.import("not json"), Err(Error::BadImport(_))));
-    assert_eq!(auto_tags(&core, KICK), ["Drums", "kick"]);
+    assert_eq!(row(&core, KICK).tags.len(), 2);
     assert_eq!(core.list_crates().unwrap(), []);
 }
 
@@ -281,5 +308,52 @@ fn an_import_file_is_read_from_disk() {
     .unwrap();
 
     assert_eq!(core.import_file(&file).unwrap().tags_added, 1);
-    assert_eq!(auto_tags(&core, KICK), ["Drums", "dark", "kick"]);
+    assert_eq!(user_tags(&core, KICK), ["dark"]);
+}
+
+#[test]
+fn tags_an_earlier_version_imported_become_removable_user_tags_on_upgrade() {
+    let library = library();
+    let data_dir = tempfile::tempdir().unwrap();
+    {
+        let core = Core::open(data_dir.path()).unwrap();
+        core.set_library_root(library.root()).unwrap();
+        core.rescan().unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(data_dir.path().join("catalog.sqlite")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE imported_tags (
+                 sample_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (sample_id, name)
+             ) WITHOUT ROWID;
+             INSERT INTO imported_tags VALUES
+                 ('Vendor/Drums/Kicks/Kick 1.wav', 'chiptune'),
+                 ('Vendor/Drums/Kicks/Kick 1.wav', 'kick'),
+                 ('Vendor/Drums/Snares/Snare 1.wav', 'chiptune');
+             INSERT INTO tags VALUES
+                 ('Vendor/Drums/Kicks/Kick 1.wav', 'chiptune', 'auto'),
+                 ('Vendor/Drums/Snares/Snare 1.wav', 'chiptune', 'auto');",
+        )
+        .unwrap();
+    }
+
+    let core = Core::open(data_dir.path()).unwrap();
+    assert_eq!(user_tags(&core, KICK), ["chiptune", "kick"]);
+    assert_eq!(auto_tags(&core, KICK), ["Drums", "kick"]);
+    assert_eq!(user_tags(&core, SNARE), ["chiptune"]);
+
+    core.remove_user_tag(
+        "chiptune",
+        &TagTarget::Samples {
+            ids: vec![KICK.into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(row(&core, KICK).tags.len(), 3);
+    core.rescan().unwrap();
+    drop(core);
+    let core = Core::open(data_dir.path()).unwrap();
+    assert_eq!(user_tags(&core, KICK), ["kick"]);
+    assert_eq!(auto_tags(&core, KICK), ["Drums", "kick"]);
+    assert_eq!(user_tags(&core, SNARE), ["chiptune"]);
 }

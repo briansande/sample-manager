@@ -33,7 +33,7 @@ pub use upload::{
     FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadProgress, UploadSource, UploadSummary,
     UploadedFile,
 };
-pub use user_tags::TagTarget;
+pub use user_tags::{TagTarget, UserTagCount};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -294,7 +294,7 @@ pub struct Tag {
 }
 
 /// Who applied a Tag: the app (an Auto Tag, regenerated on every Rescan) or
-/// the user (a User Tag, which nothing automatic changes).
+/// the user or an Import file (a User Tag, which nothing automatic changes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TagSource {

@@ -64,8 +64,7 @@ const HAS_SOUND_TYPE: &str = "s.id IN (
 
 impl Catalog {
     /// Replace every Auto Tag and inferred Sound Type with what the Auto Tagger
-    /// derives for `samples`, plus the imported Auto Tags. User Tags and Sound
-    /// Type overrides are kept.
+    /// derives for `samples`. User Tags and Sound Type overrides are kept.
     pub fn replace_auto_tags(&self, samples: &[ScannedSample]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch("DELETE FROM tags WHERE source = 'auto'; DELETE FROM sound_types;")?;
@@ -83,7 +82,6 @@ impl Catalog {
                 }
             }
         }
-        crate::import::restore_imported_tags(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -299,6 +297,13 @@ impl Catalog {
 /// The pitch of C3, which a collapsed Multisample row auditions (or the note
 /// nearest it).
 const MIDDLE_C: i32 = 60;
+
+/// A SELECT of the identity of every Sample matching `query`'s search and
+/// filters (each note of a Multisample on its own), and its parameters.
+pub(crate) fn matching_sample_ids(query: &LibraryQuery) -> (String, Vec<Value>) {
+    let (filter, values) = filter(query);
+    (format!("SELECT s.id FROM samples s WHERE {filter}"), values)
+}
 
 /// The SQL condition on Sample `s` for every filter in `query` (`1` if none),
 /// and its parameters.

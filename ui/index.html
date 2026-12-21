@@ -73,6 +73,7 @@
     <main>
       <section class="checks" aria-label="Checked Samples">
         <span id="check-summary">Nothing checked</span>
+        <button id="check-shown" type="button" disabled>Check all shown</button>
         <button id="clear-checks" type="button" disabled>Clear checks</button>
         <label>Add checked to
           <select id="add-to-crate-target"></select>
@@ -163,6 +164,11 @@
         </fieldset>
       </div>
     </aside>
+  </div>
+  <div id="row-menu" class="row-menu" role="menu" hidden>
+    <div class="row-menu-item" role="menuitem" aria-haspopup="true" tabindex="-1">Remove Tag ▸
+      <ul id="row-menu-tags" class="row-menu-sub" role="menu"></ul>
+    </div>
   </div>
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog">

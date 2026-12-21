@@ -1,7 +1,7 @@
 mod support;
 
-use sample_library_core::{CheckSummary, Core, Error};
-use support::LibraryFixture;
+use sample_library_core::{CheckSummary, Core, Error, LibraryQuery, TagTarget};
+use support::{LibraryFixture, WavFormat};
 use tempfile::TempDir;
 
 const KICK: &str = "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav";
@@ -106,4 +106,61 @@ fn a_check_on_a_sample_that_leaves_the_library_returns_with_it() {
     std::fs::write(&kick_16, kick_16_bytes).unwrap();
     core.rescan().unwrap();
     assert_eq!(core.checked_samples().unwrap(), ids(&[HAT, KICK]));
+}
+
+#[test]
+fn checking_all_shown_checks_every_sample_matching_the_search_and_filters() {
+    // 2,500 kicks the list would page through, plus Samples the filters leave out.
+    let library = (0..2_500)
+        .fold(LibraryFixture::empty(), |lib, n| {
+            lib.wav(
+                &format!("V/Drums/Kicks/Kick {n:04}.wav"),
+                WavFormat::MONO_16,
+            )
+        })
+        .wav("V/Drums/Snares/Snare 0001.wav", WavFormat::MONO_16)
+        .wav("V/Other/Kicks/Kick 0001.wav", WavFormat::MONO_16);
+    let (_data, core) = scanned(&library);
+    core.add_user_tag(
+        "chiptune",
+        &TagTarget::Samples {
+            ids: ids(&[
+                "V/Drums/Kicks/Kick 0001.wav",
+                "V/Drums/Kicks/Kick 1001.wav",
+                "V/Drums/Kicks/Kick 2499.wav",
+                "V/Drums/Snares/Snare 0001.wav",
+                "V/Other/Kicks/Kick 0001.wav",
+            ]),
+        },
+    )
+    .unwrap();
+    core.check_samples(&ids(&["V/Drums/Kicks/Kick 0001.wav"]))
+        .unwrap();
+
+    let newly = core
+        .check_matching(&LibraryQuery {
+            search: "kick".into(),
+            tags: vec!["chiptune".into()],
+            pack: Some("Drums".into()),
+            limit: 100,
+            ..LibraryQuery::default()
+        })
+        .unwrap();
+    assert_eq!(newly, 2);
+    assert_eq!(
+        core.checked_samples().unwrap(),
+        ids(&[
+            "V/Drums/Kicks/Kick 0001.wav",
+            "V/Drums/Kicks/Kick 1001.wav",
+            "V/Drums/Kicks/Kick 2499.wav",
+        ])
+    );
+
+    core.check_matching(&LibraryQuery {
+        pack: Some("Drums".into()),
+        limit: 100,
+        ..LibraryQuery::default()
+    })
+    .unwrap();
+    assert_eq!(core.check_summary().unwrap().count, 2_501);
 }

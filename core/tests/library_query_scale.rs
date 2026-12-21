@@ -4,7 +4,7 @@
 
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, SoundType};
+use sample_library_core::{Core, LibraryQuery, SoundType, TagTarget};
 use std::time::{Duration, Instant};
 use support::{wav_bytes, WavFormat};
 
@@ -151,4 +151,25 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     let took = started.elapsed();
     println!("filters: {} tags in {took:?}", filters.tags.len());
     assert!(took < BUDGET * 2, "filters took {took:?}");
+
+    let started = Instant::now();
+    let checked = core
+        .check_matching(&LibraryQuery {
+            sound_type: Some(SoundType::Hat),
+            ..LibraryQuery::default()
+        })
+        .unwrap();
+    let took = started.elapsed();
+    println!("check all shown: {checked} in {took:?}");
+    assert_eq!(checked, 15_000);
+    assert!(took < BUDGET * 2, "check all shown took {took:?}");
+
+    let started = Instant::now();
+    core.user_tags_on(&TagTarget::Checked).unwrap();
+    let took = started.elapsed();
+    println!("User Tags on the checked Samples: {took:?}");
+    assert!(
+        took < BUDGET,
+        "User Tags on the checked Samples took {took:?}"
+    );
 }

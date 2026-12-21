@@ -6,7 +6,7 @@ use sample_library_core::{
     CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, PackChangeImpact,
     SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPlan,
-    UploadSource, UploadSummary, Waveform,
+    UploadSource, UploadSummary, UserTagCount, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -216,6 +216,11 @@ fn check_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), St
 }
 
 #[tauri::command]
+fn check_matching(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<usize, String> {
+    with_core(&core, |c| c.check_matching(&query))
+}
+
+#[tauri::command]
 fn uncheck_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), String> {
     with_core(&core, |c| c.uncheck_samples(&ids))
 }
@@ -292,6 +297,14 @@ fn add_user_tag(
     target: TagTarget,
 ) -> Result<usize, String> {
     with_core(&core, |c| c.add_user_tag(&tag, &target))
+}
+
+#[tauri::command]
+fn user_tags_on(
+    core: State<'_, SharedCore>,
+    target: TagTarget,
+) -> Result<Vec<UserTagCount>, String> {
+    with_core(&core, |c| c.user_tags_on(&target))
 }
 
 /// Remove a User Tag; answers how many Samples had it.
@@ -511,6 +524,7 @@ fn main() {
             set_preview_volume,
             set_audio_cache_limit,
             check_samples,
+            check_matching,
             uncheck_samples,
             clear_checks,
             checked_samples,
@@ -529,6 +543,7 @@ fn main() {
             multisample_notes,
             library_filters,
             add_user_tag,
+            user_tags_on,
             remove_user_tag,
             import_file,
             set_sound_type,

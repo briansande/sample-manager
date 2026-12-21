@@ -2,8 +2,9 @@
 //! add to a Crate or to Upload. Checks are kept in the Catalog, keyed by Sample
 //! identity, so they survive restarts and Rescans.
 
-use crate::{Core, Error, Result};
-use rusqlite::{params, Connection};
+use crate::catalog::matching_sample_ids;
+use crate::{Core, Error, LibraryQuery, Result};
+use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 
 /// What is checked, as shown under the Library list.
@@ -30,7 +31,7 @@ pub(crate) const CHECKED_IDS: &str = "SELECT sample_id FROM checks";
 
 /// Checked Samples that are in the Library now. A check on a Sample that a
 /// Rescan no longer finds is kept, and counts again if the Sample comes back.
-const CHECKED: &str =
+pub(crate) const CHECKED: &str =
     "SELECT s.id, s.default_path FROM checks k JOIN samples s ON s.id = k.sample_id";
 
 impl Core {
@@ -49,6 +50,16 @@ impl Core {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Check every Sample matching `query`'s search and filters, on every page
+    /// (its offset and limit are ignored); returns how many were not checked yet.
+    pub fn check_matching(&self, query: &LibraryQuery) -> Result<usize> {
+        let (ids, values) = matching_sample_ids(query);
+        Ok(self.catalog.conn.execute(
+            &format!("INSERT OR IGNORE INTO checks (sample_id) {ids}"),
+            params_from_iter(values.iter()),
+        )?)
     }
 
     /// Uncheck Samples by identity; unchecked or unknown ones are ignored.

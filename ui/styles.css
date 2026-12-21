@@ -492,5 +492,47 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .confirm-title { margin: 0 0 var(--space-2); color: var(--warning); font-weight: 600; }
 .confirm-dialog ul { margin: 0 0 var(--space-3); padding-left: var(--space-4); }
 .confirm-dialog li { margin-bottom: var(--space-1); }
+.confirm-dialog ul:empty { display: none; }
 .confirm-buttons { display: flex; justify-content: flex-end; gap: var(--space-2); }
 button.warning { background: var(--warning-soft); border-color: var(--warning); color: var(--warning); }
+
+/* --- Row menu (right-click on the Library list) --------------------------------- */
+
+.row-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 11rem;
+  padding: var(--space-1) 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+}
+.row-menu-item { position: relative; padding: var(--space-1) var(--space-3); cursor: default; }
+.row-menu-item:hover, .row-menu-item:focus-within { background: var(--control-hover); }
+.row-menu-sub {
+  display: none;
+  position: absolute;
+  top: calc(-1 * var(--space-1) - 1px);
+  left: 100%;
+  min-width: 10rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+}
+.row-menu.flip .row-menu-sub { left: auto; right: 100%; }
+.row-menu-item:hover .row-menu-sub, .row-menu-item:focus-within .row-menu-sub { display: block; }
+.row-menu-sub button {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: var(--space-1) var(--space-3);
+  border: none;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+}
+.row-menu-sub button:hover { background: var(--control-hover); }
+.row-menu-sub .none { padding: var(--space-1) var(--space-3); color: var(--text-faint); }

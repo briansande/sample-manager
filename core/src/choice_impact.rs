@@ -8,7 +8,6 @@ use crate::card_view::managed_files;
 use crate::catalog::{CHOSEN_VERSION_IDS, USER_TAG_AND_OVERRIDE_IDS};
 use crate::checks::CHECKED_IDS;
 use crate::crates::CRATE_MEMBER_IDS;
-use crate::import::IMPORTED_TAG_IDS;
 use crate::{scanner, Core, Result};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -17,9 +16,9 @@ use std::path::Path;
 /// What the next Rescan would hide if a Pack folder were marked or unmarked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackChangeImpact {
-    /// Samples with a User Tag (an Import file's too), Crate membership, Check,
-    /// Chosen Version or Sound Type override, one of whose Versions would
-    /// belong to a Sample of another identity.
+    /// Samples with a User Tag, Crate membership, Check, Chosen Version or
+    /// Sound Type override, one of whose Versions would belong to a Sample of
+    /// another identity.
     pub samples_with_choices: usize,
     /// Samples on the Card (listed in the Record file and present) whose
     /// Uploaded Version would belong to a Sample of another identity, which
@@ -31,7 +30,6 @@ pub struct PackChangeImpact {
 fn choice_ids_sql() -> String {
     [
         USER_TAG_AND_OVERRIDE_IDS,
-        IMPORTED_TAG_IDS,
         CRATE_MEMBER_IDS,
         CHECKED_IDS,
         CHOSEN_VERSION_IDS,
@@ -60,8 +58,8 @@ impl Core {
     }
 
     /// Whether setting the Library Root to `root` would hide user choices: any
-    /// User Tag (an Import file's too), Crate membership, Check, Chosen Version
-    /// or Sound Type override, all of which stay with the old root's Sample identities.
+    /// User Tag, Crate membership, Check, Chosen Version or Sound Type
+    /// override, all of which stay with the old root's Sample identities.
     pub fn library_root_change_hides_choices(&self, root: &Path) -> Result<bool> {
         if self.catalog.library_root()?.as_deref() == Some(root) {
             return Ok(false);

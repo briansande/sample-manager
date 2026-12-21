@@ -2,7 +2,7 @@
 
 mod library_query;
 
-pub(crate) use library_query::USER_TAG_AND_OVERRIDE_IDS;
+pub(crate) use library_query::{matching_sample_ids, USER_TAG_AND_OVERRIDE_IDS};
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
 use crate::{multisample, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
@@ -111,7 +111,6 @@ impl Catalog {
         )?;
         crate::checks::create_tables(&conn)?;
         crate::crates::create_tables(&conn)?;
-        crate::import::create_tables(&conn)?;
         conn.execute_batch(
             "-- Multisample grouping: rebuilt from the samples table after every scan.
             CREATE TABLE IF NOT EXISTS multisample_notes (
@@ -125,6 +124,7 @@ impl Catalog {
                 ON multisample_notes (multisample_id, pitch);",
         )?;
         library_query::create_tables(&conn)?;
+        crate::import::migrate_imported_tags(&conn)?;
         Ok(Catalog { conn })
     }
 

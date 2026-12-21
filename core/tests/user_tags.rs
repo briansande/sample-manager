@@ -299,3 +299,30 @@ fn a_rescan_never_changes_or_removes_user_tags() {
     core.rescan().unwrap();
     assert_eq!(user_tags(&core, KICK_B), vec!["techno"]);
 }
+
+#[test]
+fn the_user_tags_on_the_checked_samples_or_one_sample_are_listed_without_auto_tags() {
+    let library = library();
+    let (_data, core) = scanned(&library);
+    core.add_user_tag("dark", &samples(&[KICK_A1])).unwrap();
+    core.add_user_tag("Boomy", &samples(&[KICK_A1, KICK_B]))
+        .unwrap();
+    core.add_user_tag("crack", &samples(&[SNARE_A])).unwrap();
+    core.check_samples(&[KICK_A1.to_string(), KICK_B.to_string()])
+        .unwrap();
+
+    let on = |target: &TagTarget| -> Vec<(String, usize)> {
+        core.user_tags_on(target)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name, t.samples))
+            .collect()
+    };
+
+    assert_eq!(
+        on(&TagTarget::Checked),
+        [("Boomy".to_string(), 2), ("dark".to_string(), 1)]
+    );
+    assert_eq!(on(&samples(&[SNARE_A])), [("crack".to_string(), 1)]);
+    assert_eq!(on(&samples(&[HAT_B])), []);
+}

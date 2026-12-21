@@ -1,35 +1,49 @@
-//! Agent import: an Import file, written by an agent or script, that tags
-//! Samples with Auto Tags and fills Crates. The format is documented in
+//! Agent import: an Import file, written by an agent or script, that adds
+//! User Tags to Samples and fills Crates. The format is documented in
 //! `docs/import-format.md`.
 
+use crate::auto_tagger::auto_tag;
 use crate::{Core, Error, Result};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "-- Imported Auto Tags, kept across Rescans by Sample identity; every
-        -- Rescan adds them back to the tags table as Auto Tags.
-        CREATE TABLE IF NOT EXISTS imported_tags (
-            sample_id TEXT NOT NULL,
-            name      TEXT NOT NULL,
-            PRIMARY KEY (sample_id, name)
-        ) WITHOUT ROWID;",
-    )
-}
-
-/// Every Sample identity an Import file tagged, in the Library or not.
-pub(crate) const IMPORTED_TAG_IDS: &str = "SELECT sample_id FROM imported_tags";
-
-/// Add every imported Auto Tag of a Sample in the Catalog back to the tags
-/// table, after a Rescan has rebuilt the Auto Tags.
-pub(crate) fn restore_imported_tags(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "INSERT OR IGNORE INTO tags (sample_id, name, source)
-         SELECT i.sample_id, i.name, 'auto' FROM imported_tags i
-         JOIN samples s ON s.id = i.sample_id",
-    )
+/// Earlier versions kept imported Tags in their own table and as Auto Tags;
+/// turn them into User Tags, once, dropping each Auto copy the Auto Tagger
+/// would not make itself.
+pub(crate) fn migrate_imported_tags(conn: &Connection) -> rusqlite::Result<()> {
+    let has_table: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'imported_tags')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_table {
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "SELECT i.sample_id, i.name, s.pack FROM imported_tags i
+                 JOIN samples s ON s.id = i.sample_id",
+            )?;
+            let imported = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+            for (id, name, pack) in imported {
+                if !auto_tag(&id, &pack).tags.contains(&name) {
+                    tx.execute(
+                        "DELETE FROM tags WHERE sample_id = ?1 AND name = ?2 AND source = 'auto'",
+                        params![id, name],
+                    )?;
+                }
+            }
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO tags (sample_id, name, source)
+             SELECT sample_id, name, 'user' FROM imported_tags;
+             DROP TABLE imported_tags;",
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -102,12 +116,8 @@ impl Core {
                 continue;
             };
             for tag in &tags {
-                tx.execute(
-                    "INSERT OR IGNORE INTO imported_tags (sample_id, name) VALUES (?1, ?2)",
-                    params![id, tag],
-                )?;
                 summary.tags_added += tx.execute(
-                    "INSERT OR IGNORE INTO tags (sample_id, name, source) VALUES (?1, ?2, 'auto')",
+                    "INSERT OR IGNORE INTO tags (sample_id, name, source) VALUES (?1, ?2, 'user')",
                     params![id, tag],
                 )?;
             }

@@ -204,6 +204,7 @@ function renderRows() {
   emptyEl.hidden = total > 0;
   emptyEl.textContent = emptyText();
   countEl.textContent = `${total.toLocaleString()} ${total === 1 ? "row" : "rows"}`;
+  checkShownBtn.disabled = total === 0;
 }
 
 function spacer(height) {
@@ -965,6 +966,7 @@ document.getElementById("import").addEventListener("click", () => importFile().c
 
 const checkSummaryEl = document.getElementById("check-summary");
 const clearChecksBtn = document.getElementById("clear-checks");
+const checkShownBtn = document.getElementById("check-shown");
 let checked = new Set();
 
 /** The checkbox cell at the start of a Sample row. */
@@ -1009,6 +1011,82 @@ async function refreshChecks() {
 clearChecksBtn.addEventListener("click", () =>
   invoke("clear_checks").then(refreshChecks).catch(showError),
 );
+
+checkShownBtn.addEventListener("click", async () => {
+  try {
+    const added = await invoke("check_matching", { query: currentQuery() });
+    await refreshChecks();
+    statusEl.textContent = `Checked ${plural(added, "more Sample")}`;
+  } catch (err) {
+    showError(err);
+  }
+});
+
+// --- Row menu ------------------------------------------------------------------
+// Right-click on a checked row acts on every checked Sample; on another row,
+// on that Sample alone.
+
+const rowMenuEl = document.getElementById("row-menu");
+const rowMenuTagsEl = document.getElementById("row-menu-tags");
+
+samplesEl.addEventListener("contextmenu", async (event) => {
+  const tr = event.target.closest("tr[data-v]");
+  if (!tr) return;
+  event.preventDefault();
+  hideRowMenu();
+  const row = rowOf(positionAt(Number(tr.dataset.v)));
+  if (!row || row.multisample) return; // a collapsed Multisample stands for several notes
+  const target = checked.has(row.id) ? { kind: "checked" } : { kind: "samples", ids: [row.id] };
+  try {
+    showRowMenu(event.clientX, event.clientY, target, await invoke("user_tags_on", { target }));
+  } catch (err) {
+    showError(err);
+  }
+});
+
+function showRowMenu(x, y, target, tags) {
+  rowMenuTagsEl.replaceChildren(
+    ...(tags.length === 0
+      ? [Object.assign(document.createElement("li"), { className: "none", textContent: "No User Tags" })]
+      : tags.map((tag) => {
+          const li = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.role = "menuitem";
+          button.textContent = tag.name;
+          button.addEventListener("click", () => removeTagFromMenu(tag, target).catch(showError));
+          li.append(button);
+          return li;
+        })),
+  );
+  rowMenuEl.hidden = false;
+  const { width, height } = rowMenuEl.getBoundingClientRect();
+  rowMenuEl.style.left = `${Math.min(x, innerWidth - width)}px`;
+  rowMenuEl.style.top = `${Math.min(y, innerHeight - height)}px`;
+  rowMenuEl.classList.toggle("flip", x + width * 2 > innerWidth);
+}
+
+function hideRowMenu() {
+  rowMenuEl.hidden = true;
+}
+
+async function removeTagFromMenu(tag, target) {
+  hideRowMenu();
+  if (tag.samples > 1 && !(await confirmChange(`Remove ${tag.name} from ${plural(tag.samples, "Sample")}?`, [], "Remove"))) {
+    return;
+  }
+  const changed = await changeUserTag("remove_user_tag", tag.name, target);
+  statusEl.textContent = `Removed ${tag.name} from ${plural(changed, "Sample")}`;
+}
+
+document.addEventListener("mousedown", (event) => {
+  if (!rowMenuEl.contains(event.target)) hideRowMenu();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideRowMenu();
+});
+scroller.addEventListener("scroll", hideRowMenu);
+window.addEventListener("blur", hideRowMenu);
 
 // --- Crates --------------------------------------------------------------------
 
