@@ -3,9 +3,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    CheckSummary, Core, Crate, CrateSample, Drive, Drives, LibraryFilters, LibraryPage,
-    LibraryQuery, LibraryRow, Multisample, SampleDetail, SampleRow, ScanSummary, Settings,
-    SoundType, SystemDrives, TagTarget, UploadPlan, UploadSource, UploadSummary, Waveform,
+    CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, LibraryFilters,
+    LibraryPage, LibraryQuery, LibraryRow, Multisample, SampleDetail, SampleRow, ScanSummary,
+    Settings, SoundType, SystemDrives, TagTarget, UploadPlan, UploadSource, UploadSummary,
+    Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -354,6 +355,62 @@ async fn upload(
     .map_err(|e| e.to_string())?
 }
 
+/// What is on the Card now, read fresh and reconciled with its record file.
+#[tauri::command]
+async fn card_contents(core: State<'_, SharedCore>) -> Result<CardContents, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.card_contents()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Identities of the Samples on the Card now, for the Library view's marker.
+#[tauri::command]
+async fn samples_on_card(core: State<'_, SharedCore>) -> Result<Vec<String>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.samples_on_card()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The Card file to play to audition it; added to the asset protocol's scope
+/// as `preview_file` does.
+#[tauri::command]
+async fn card_preview_file(
+    app: AppHandle,
+    core: State<'_, SharedCore>,
+    card_path: String,
+) -> Result<PathBuf, String> {
+    let core = core.inner().clone();
+    let file = tauri::async_runtime::spawn_blocking(move || {
+        with_core(&core, |c| c.card_preview_file(&card_path))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    app.asset_protocol_scope()
+        .allow_file(&file)
+        .map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+/// Remove files from the Managed Folder. Refused during an Upload, which
+/// writes the same record file.
+#[tauri::command]
+async fn remove_from_card(
+    core: State<'_, SharedCore>,
+    card_paths: Vec<String>,
+) -> Result<(), String> {
+    if UPLOADING.load(Ordering::SeqCst) {
+        return Err("an Upload is running; Remove when it is done".into());
+    }
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_core(&core, |c| c.remove_from_card(&card_paths))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The PC's drives plus, for scripts/drive-app.mjs, a folder standing in for
 /// an M8 Card (`SAMPLE_LIBRARY_FAKE_CARD`), with 1 GB free.
 struct DrivesWithFakeCard(PathBuf);
@@ -436,7 +493,11 @@ fn main() {
             choose_card,
             card,
             plan_upload,
-            upload
+            upload,
+            card_contents,
+            samples_on_card,
+            card_preview_file,
+            remove_from_card
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sample Library");

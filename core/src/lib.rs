@@ -5,6 +5,7 @@ mod auto_tagger;
 mod card;
 mod card_namer;
 mod card_record;
+mod card_view;
 mod catalog;
 mod checks;
 mod crates;
@@ -17,6 +18,7 @@ mod wav;
 
 pub use auto_tagger::SoundType;
 pub use card::{CardChoice, Drive, Drives, SystemDrives};
+pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, OutsideFile};
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use crates::{Crate, CrateSample};
@@ -67,6 +69,8 @@ pub enum Error {
     CardFull { needed: u64, free: u64 },
     #[error("the Card's record file {0:?} cannot be read ({1}); nothing was copied")]
     BadCardRecord(PathBuf, String),
+    #[error("{0:?} is not in the Card's Managed Folder; nothing was removed")]
+    NotInManagedFolder(String),
 }
 
 /// Bytes as megabytes with one decimal, for messages.

@@ -14,6 +14,7 @@
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The Managed Folder, at the Card root.
@@ -93,10 +94,36 @@ impl CardRecord {
         written
     }
 
+    /// Forget the files at these Card paths (any case, as the Card's file
+    /// system ignores it) and write the record file. If it cannot be written,
+    /// the record is left as it was.
+    pub fn forget(&mut self, card_paths: &[String], card_root: &Path) -> Result<()> {
+        let forgotten: HashSet<String> = card_paths.iter().map(|p| p.to_lowercase()).collect();
+        let previous = self.files.clone();
+        self.files
+            .retain(|f| !forgotten.contains(&f.card_path.to_lowercase()));
+        if self.files.len() == previous.len() {
+            return Ok(());
+        }
+        let written = self.write(card_root);
+        if written.is_err() {
+            self.files = previous;
+        }
+        written
+    }
+
     /// The record of the file holding a Sample, if one was Uploaded.
     pub fn file_of(&self, sample_id: &str) -> Option<&RecordedFile> {
         self.files.iter().find(|f| f.sample_id == sample_id)
     }
+}
+
+/// Whether a Card path is the record file, or a partly written one left by an
+/// interrupted write.
+pub(crate) fn is_record_file(card_path: &str) -> bool {
+    let record = format!("/{MANAGED_FOLDER}/{RECORD_FILE}").to_lowercase();
+    let path = card_path.to_lowercase();
+    path == record || path == format!("{record}.partial")
 }
 
 fn record_path(card_root: &Path) -> PathBuf {

@@ -261,6 +261,12 @@ function rowElement(v, pos, row) {
       badge.textContent = `${row.version_count} Versions`;
       name.append(badge);
     }
+    if (onCard.has(row.id)) {
+      const marker = document.createElement("span");
+      marker.className = "badge on-card";
+      marker.textContent = "on Card";
+      name.append(marker);
+    }
     tr.append(checkCell(row.id), name);
   }
   const soundType = document.createElement("td");
@@ -460,7 +466,7 @@ function stop() {
 
 /** Space: stop the current Sample if it is playing, otherwise play it again. */
 function replayOrStop() {
-  if (selected == null) return;
+  if (!player.src) return;
   if (!player.paused) {
     stop();
   } else {
@@ -485,6 +491,7 @@ document.addEventListener("keydown", (event) => {
   const target = event.target;
   const typing = target.matches?.("input:not([type=range]):not([type=checkbox]), textarea, select");
   if (typing) return;
+  if (cardView && event.key !== " ") return; // the arrows move through the Library list, hidden here
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (target === volumeEl) return; // arrows adjust the focused volume slider
     event.preventDefault();
@@ -939,7 +946,8 @@ async function afterRescan() {
 /** Reload the Crate list in the side panel and the "Add checked to" picker. */
 async function refreshCrates() {
   crates = await invoke("list_crates");
-  showLibraryBtn.classList.toggle("current", currentCrate == null);
+  showLibraryBtn.classList.toggle("current", currentCrate == null && !cardView);
+  showCardBtn.classList.toggle("current", cardView);
   crateListEl.replaceChildren(
     ...crates.map((c) => {
       const li = document.createElement("li");
@@ -975,6 +983,7 @@ async function refreshCrates() {
 
 /** The Library view: every Sample matching the search and filters. */
 async function showLibrary() {
+  setCardView(false);
   currentCrate = null;
   filters.crate_id = null;
   crateViewEl.hidden = true;
@@ -990,6 +999,7 @@ async function showLibrary() {
 async function showCrate(id) {
   const members = await invoke("crate_samples", { crateId: id });
   const crate = crates.find((c) => c.id === id);
+  setCardView(false);
   currentCrate = id;
   crateViewEl.hidden = false;
   document.getElementById("crate-name").textContent = crate?.name ?? "";
@@ -1161,6 +1171,7 @@ async function upload(source) {
     uploading = uploadCrateBtn.disabled = false;
     await refreshChecks();
     await refreshCard();
+    await refreshOnCard();
   }
 }
 
@@ -1173,7 +1184,224 @@ chooseCardBtn.addEventListener("click", () => pickDrive().catch(showError));
 useDriveBtn.addEventListener("click", () => useDrive().catch(showError));
 uploadCheckedBtn.addEventListener("click", () => upload({ kind: "checked" }).catch(showError));
 uploadCrateBtn.addEventListener("click", () => upload({ kind: "crate", crate_id: currentCrate }).catch(showError));
-window.addEventListener("focus", () => refreshCard().catch(showError));
+window.addEventListener("focus", () =>
+  Promise.all([refreshCard(), refreshOnCard(), cardView ? showCardContents() : null]).catch(showError),
+);
+
+// --- Card view and Remove ----------------------------------------------------------
+// The Card is read afresh each time the view is shown or the window regains
+// focus; the core reconciles it with the record file. Files are auditioned
+// straight from the Card. Remove is the only way anything leaves the Card, so
+// it asks for a second click after warning that songs may break.
+
+const showCardBtn = document.getElementById("show-card");
+const cardViewEl = document.getElementById("card-view");
+const cardManagedEl = document.getElementById("card-managed");
+const cardMessageEl = document.getElementById("card-message");
+const removeCheckedBtn = document.getElementById("remove-checked");
+const removeWarningEl = document.getElementById("remove-warning");
+let cardView = false;
+let onCard = new Set();
+// What a Card file's state column says, and its tooltip.
+const CARD_FILE_FLAGS = {
+  present: ["", ""],
+  missing: ["missing", "In the record file, but not on the Card"],
+  unrecognised: ["unrecognised", "On the Card, but not put there by an Upload"],
+};
+// Card paths checked in the Card view, and the one being auditioned.
+let cardChecked = new Set();
+let cardSelected = null;
+
+async function refreshOnCard() {
+  onCard = new Set(await invoke("samples_on_card"));
+  renderRows();
+}
+
+function setCardView(on) {
+  cardView = on;
+  cardViewEl.hidden = !on;
+  for (const el of document.querySelectorAll("main > .checks, main > .bulk-tag, main > .library")) el.hidden = on;
+  if (on) {
+    crateViewEl.hidden = true;
+    emptyEl.hidden = true;
+  } else {
+    emptyEl.hidden = total > 0;
+  }
+}
+
+async function showCardView() {
+  stop();
+  setCardView(true);
+  currentCrate = null;
+  filters.crate_id = null;
+  cardChecked = new Set();
+  cardSelected = null;
+  await refreshCrates();
+  await showCardContents();
+}
+
+/** Read the Card and draw what is on it; checks of files still there are kept. */
+async function showCardContents() {
+  disarmRemove();
+  let contents;
+  try {
+    contents = await invoke("card_contents");
+  } catch (err) {
+    cardMessageEl.textContent = String(err);
+    cardMessageEl.hidden = false;
+    cardManagedEl.replaceChildren();
+    document.getElementById("card-outside").hidden = true;
+    document.getElementById("card-space").textContent = "";
+    cardChecked = new Set();
+    updateRemoveButton();
+    return;
+  }
+  const files = contents.managed.flatMap((f) => f.files);
+  cardChecked = new Set(files.map((f) => f.card_path).filter((p) => cardChecked.has(p)));
+  document.getElementById("card-space").textContent =
+    `${formatSize(contents.used_bytes)} used, ${formatSize(contents.free_bytes)} free of ${formatSize(contents.total_bytes)}`;
+  cardMessageEl.hidden = files.length > 0;
+  cardMessageEl.textContent = "Nothing in /LIB yet. Check Samples in the Library and Upload them.";
+  cardManagedEl.replaceChildren(...contents.managed.map(cardFolderElement));
+  showOutside(contents.outside);
+  updateRemoveButton();
+}
+
+function cardFolderElement(folder) {
+  const section = document.createElement("section");
+  section.className = "card-folder";
+  const heading = document.createElement("h3");
+  heading.textContent = `${folder.name || "(top of /LIB)"} `;
+  const count = document.createElement("span");
+  count.className = "count";
+  count.textContent = folder.files.length;
+  heading.append(count);
+  const table = document.createElement("table");
+  table.className = "card-files";
+  table.innerHTML = `<colgroup><col class="col-check"><col class="col-name"><col class="col-state"><col class="col-origin"><col class="col-size"></colgroup>`;
+  const body = document.createElement("tbody");
+  body.append(...folder.files.map(cardFileRow));
+  table.append(body);
+  section.append(heading, table);
+  return section;
+}
+
+function cardFileRow(file) {
+  const tr = document.createElement("tr");
+  tr.dataset.cardPath = file.card_path;
+  tr.classList.add(file.state);
+  tr.classList.toggle("selected", file.card_path === cardSelected);
+  const check = document.createElement("td");
+  check.className = "check";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = cardChecked.has(file.card_path);
+  box.setAttribute("aria-label", "Check");
+  box.addEventListener("change", () => {
+    box.blur();
+    if (box.checked) cardChecked.add(file.card_path);
+    else cardChecked.delete(file.card_path);
+    disarmRemove();
+    updateRemoveButton();
+  });
+  check.append(box);
+  const name = document.createElement("td");
+  name.textContent = file.name;
+  name.title = file.card_path;
+  const state = document.createElement("td");
+  state.className = "state";
+  [state.textContent, state.title] = CARD_FILE_FLAGS[file.state];
+  const origin = document.createElement("td");
+  origin.className = "path";
+  origin.textContent = file.origin ?? "";
+  origin.title = file.origin ?? "";
+  const size = document.createElement("td");
+  size.className = "size";
+  size.textContent = formatSize(file.size);
+  tr.append(check, name, state, origin, size);
+  return tr;
+}
+
+function showOutside(outside) {
+  const details = document.getElementById("card-outside");
+  details.hidden = outside.length === 0;
+  const bytes = outside.reduce((n, f) => n + f.size, 0);
+  document.getElementById("card-outside-summary").textContent =
+    `Outside /LIB: ${outside.length.toLocaleString()} ${outside.length === 1 ? "file" : "files"}, ${formatSize(bytes)}`;
+  document.getElementById("card-outside-files").replaceChildren(
+    ...outside.map((f) => {
+      const tr = document.createElement("tr");
+      const path = document.createElement("td");
+      path.className = "path";
+      path.textContent = f.path;
+      const size = document.createElement("td");
+      size.className = "size";
+      size.textContent = formatSize(f.size);
+      tr.append(path, size);
+      return tr;
+    }),
+  );
+}
+
+async function auditionCardFile(cardPath) {
+  stop();
+  cardSelected = cardPath;
+  for (const tr of cardManagedEl.querySelectorAll("tr[data-card-path]")) {
+    tr.classList.toggle("selected", tr.dataset.cardPath === cardPath);
+  }
+  try {
+    const file = await invoke("card_preview_file", { cardPath });
+    if (cardSelected !== cardPath) return;
+    player.src = convertFileSrc(file);
+    await player.play();
+  } catch (err) {
+    if (err?.name !== "AbortError") statusEl.textContent = `Can't play: ${err}`;
+  }
+}
+
+function updateRemoveButton() {
+  removeCheckedBtn.disabled = cardChecked.size === 0;
+}
+
+function disarmRemove() {
+  delete removeCheckedBtn.dataset.armed;
+  removeCheckedBtn.textContent = "Remove checked from Card";
+  removeWarningEl.hidden = true;
+}
+
+async function removeChecked() {
+  const n = cardChecked.size;
+  const files = `${n} ${n === 1 ? "file" : "files"}`;
+  if (!removeCheckedBtn.dataset.armed) {
+    removeCheckedBtn.dataset.armed = "true";
+    removeCheckedBtn.textContent = `Click again to Remove ${files}`;
+    removeWarningEl.textContent = `M8 songs that use ${n === 1 ? "this file" : "these files"} will lose ${n === 1 ? "it" : "them"}.`;
+    removeWarningEl.hidden = false;
+    return;
+  }
+  disarmRemove();
+  stop();
+  player.removeAttribute("src"); // let go of a Card file so it can be erased
+  player.load();
+  try {
+    await invoke("remove_from_card", { cardPaths: [...cardChecked] });
+    statusEl.textContent = `Removed ${files} from the Card`;
+  } catch (err) {
+    statusEl.textContent = `Remove failed: ${err}`;
+  }
+  await showCardContents();
+  await refreshCard();
+  await refreshOnCard();
+}
+
+cardManagedEl.addEventListener("click", (event) => {
+  if (event.target.matches("input[type=checkbox]")) return;
+  const tr = event.target.closest("tr[data-card-path]");
+  if (tr && !tr.classList.contains("missing")) auditionCardFile(tr.dataset.cardPath);
+});
+showCardBtn.addEventListener("click", () => showCardView().catch(showError));
+document.getElementById("refresh-card").addEventListener("click", () => showCardContents().catch(showError));
+removeCheckedBtn.addEventListener("click", () => removeChecked().catch(showError));
 
 markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));
 chooseBtn.addEventListener("click", () => chooseRoot().catch((err) => (statusEl.textContent = String(err))));
@@ -1186,4 +1414,5 @@ rescanBtn.addEventListener("click", rescan);
   refreshList();
   await loadChecksAndCrates();
   await refreshCard();
+  await refreshOnCard();
 })().catch((err) => (statusEl.textContent = String(err)));

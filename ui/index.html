@@ -57,6 +57,7 @@
   <div class="body">
     <nav class="crates" aria-label="Crates">
       <button id="show-library" type="button" class="crate-link current">Library</button>
+      <button id="show-card" type="button" class="crate-link">M8 Card</button>
       <h2>Crates</h2>
       <ul id="crate-list"></ul>
       <form id="new-crate" class="new-crate">
@@ -100,6 +101,25 @@
           <p>Not found in the Library at the last Rescan:</p>
           <ul id="crate-missing-list"></ul>
         </div>
+      </section>
+      <section id="card-view" class="card-view" aria-label="M8 Card" hidden>
+        <div class="card-bar">
+          <h2>M8 Card</h2>
+          <span id="card-space" class="hint"></span>
+          <button id="refresh-card" type="button">Read again</button>
+          <button id="remove-checked" type="button" disabled>Remove checked from Card</button>
+          <span id="remove-warning" class="warning" role="alert" hidden></span>
+        </div>
+        <p id="card-message" class="empty" hidden></p>
+        <div id="card-managed"></div>
+        <details id="card-outside" class="card-outside" hidden>
+          <summary id="card-outside-summary"></summary>
+          <p class="hint">Files outside <code>/LIB</code> are shown, never changed.</p>
+          <table class="card-files">
+            <thead><tr><th>Path</th><th class="size">Size</th></tr></thead>
+            <tbody id="card-outside-files"></tbody>
+          </table>
+        </details>
       </section>
       <table class="library">
         <colgroup><col class="col-check"><col class="col-name"><col class="col-type"><col class="col-pack"><col class="col-tags"><col class="col-path"></colgroup>
