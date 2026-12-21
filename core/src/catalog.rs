@@ -106,6 +106,7 @@ impl Catalog {
         )?;
         crate::checks::create_tables(&conn)?;
         crate::crates::create_tables(&conn)?;
+        crate::import::create_tables(&conn)?;
         conn.execute_batch(
             "-- Multisample grouping: rebuilt from the samples table after every scan.
             CREATE TABLE IF NOT EXISTS multisample_notes (

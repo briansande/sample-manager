@@ -3,10 +3,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, LibraryFilters,
-    LibraryPage, LibraryQuery, LibraryRow, Multisample, SampleDetail, SampleRow, ScanSummary,
-    Settings, SoundType, SystemDrives, TagTarget, UploadPlan, UploadSource, UploadSummary,
-    Waveform,
+    CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
+    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, SampleDetail, SampleRow,
+    ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPlan, UploadSource,
+    UploadSummary, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -272,6 +272,14 @@ fn remove_user_tag(
     with_core(&core, |c| c.remove_user_tag(&tag, &target))
 }
 
+#[tauri::command]
+async fn import_file(core: State<'_, SharedCore>, path: PathBuf) -> Result<ImportSummary, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.import_file(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The fixed list of Sound Types, in order, for the Sound Type picker.
 #[tauri::command]
 fn sound_types() -> Vec<SoundType> {
@@ -487,6 +495,7 @@ fn main() {
             library_filters,
             add_user_tag,
             remove_user_tag,
+            import_file,
             set_sound_type,
             sound_types,
             list_drives,

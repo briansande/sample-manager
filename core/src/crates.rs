@@ -42,8 +42,34 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// The id of the Crate named `name` ignoring case, creating it if there is
+/// none; and whether it was created.
+pub(crate) fn find_or_create_crate(conn: &Connection, name: &str) -> Result<(i64, bool)> {
+    let name = crate_name(name)?;
+    let existing = conn
+        .query_row(
+            "SELECT id FROM crates WHERE name = ?1 COLLATE NOCASE",
+            [name],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok((id, false));
+    }
+    conn.execute("INSERT INTO crates (name) VALUES (?1)", [name])?;
+    Ok((conn.last_insert_rowid(), true))
+}
+
+/// Add a Sample to a Crate unless it is in it already; returns whether it was added.
+pub(crate) fn add_crate_sample(conn: &Connection, crate_id: i64, sample_id: &str) -> Result<bool> {
+    Ok(conn.execute(
+        "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id) VALUES (?1, ?2)",
+        params![crate_id, sample_id],
+    )? == 1)
+}
+
 /// A Crate name with surrounding spaces removed; it may not be blank.
-fn crate_name(name: &str) -> Result<&str> {
+pub(crate) fn crate_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::BlankCrateName);
@@ -116,10 +142,7 @@ impl Core {
             if self.catalog.sample(sample_id)?.is_none() {
                 return Err(Error::UnknownSample(sample_id.clone()));
             }
-            tx.execute(
-                "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id) VALUES (?1, ?2)",
-                params![id, sample_id],
-            )?;
+            add_crate_sample(&tx, id, sample_id)?;
         }
         tx.commit()?;
         Ok(())

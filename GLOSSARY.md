@@ -58,6 +58,10 @@ _Avoid_: Manual tag, custom tag
 A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates.
 _Avoid_: Playlist, kit, collection, folder
 
+**Import file**:
+A JSON file, written by an agent or script, that puts Auto Tags on Samples and adds Samples to Crates; its format is in `docs/import-format.md`. Entries that name no Sample are reported back, and it never touches User Tags.
+_Avoid_: Tag file, batch file
+
 ### The M8 side
 
 **Card**:

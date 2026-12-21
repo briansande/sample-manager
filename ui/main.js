@@ -861,6 +861,47 @@ async function unmarkPack(folder) {
   statusEl.textContent = "Unmarked. Rescan to apply.";
 }
 
+// --- Agent import ------------------------------------------------------------------
+
+const importReportEl = document.getElementById("import-report");
+
+function plural(n, word) {
+  return `${n.toLocaleString()} ${n === 1 ? word : `${word}s`}`;
+}
+
+function describeUnmatched(u) {
+  const where = u.pack == null ? u.path : `${u.pack}: ${u.path}`;
+  const why = u.matches === 0 ? "no Sample" : `${u.matches} Samples`;
+  return `${where} (matches ${why}${u.crate_name == null ? "" : `, for Crate ${u.crate_name}`})`;
+}
+
+async function importFile() {
+  const path = await open({ title: "Choose an Import file", filters: [{ name: "Import file", extensions: ["json"] }] });
+  if (typeof path !== "string") return;
+  const summary = await invoke("import_file", { path });
+  await refreshCrates();
+  await afterTagging();
+  showImportSummary(summary);
+}
+
+function showImportSummary(summary) {
+  const parts = [`${plural(summary.tags_added, "Auto Tag")} added`, `${plural(summary.crate_samples_added, "Sample")} added to Crates`];
+  if (summary.crates_created.length > 0) parts.push(`${plural(summary.crates_created.length, "Crate")} created`);
+  statusEl.textContent = `Import done: ${parts.join(", ")}.`;
+  importReportEl.hidden = summary.unmatched.length === 0;
+  importReportEl.open = true;
+  document.getElementById("import-report-summary").textContent = `Left out of the import (${summary.unmatched.length.toLocaleString()}): entries that match no Sample, or several`;
+  document.getElementById("import-unmatched").replaceChildren(
+    ...summary.unmatched.map((u) => {
+      const li = document.createElement("li");
+      li.textContent = describeUnmatched(u);
+      return li;
+    }),
+  );
+}
+
+document.getElementById("import").addEventListener("click", () => importFile().catch(showError));
+
 // --- Checking ------------------------------------------------------------------
 // The core holds the checks; the UI mirrors their identities to draw the boxes.
 

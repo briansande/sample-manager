@@ -9,6 +9,7 @@ mod card_view;
 mod catalog;
 mod checks;
 mod crates;
+mod import;
 mod multisample;
 mod preview;
 mod scanner;
@@ -22,6 +23,7 @@ pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, OutsideFi
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use crates::{Crate, CrateSample};
+pub use import::{ImportSummary, Unmatched};
 use preview::PreviewCache;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -71,6 +73,8 @@ pub enum Error {
     BadCardRecord(PathBuf, String),
     #[error("{0:?} is not in the Card's Managed Folder; nothing was removed")]
     NotInManagedFolder(String),
+    #[error("the Import file cannot be read: {0}; nothing was imported")]
+    BadImport(String),
 }
 
 /// Bytes as megabytes with one decimal, for messages.

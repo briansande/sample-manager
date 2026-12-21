@@ -254,12 +254,14 @@ h2 { font-family: var(--font); }
 .settings-more { margin-left: auto; display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; }
 .cache-limit, .volume { display: flex; align-items: center; gap: var(--space-1); color: var(--text-muted); white-space: nowrap; }
 .cache-limit input { width: 5.5em; text-align: right; }
-.pack-folders, .skip-list, .filters, .card-setup { flex-basis: 100%; }
+.pack-folders, .skip-list, .import-report, .filters, .card-setup { flex-basis: 100%; }
 .card-setup { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 #card-status, #upload-status { color: var(--text-muted); }
 .pack-folders { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .pack-folders ul { display: contents; list-style: none; }
 .pack-folders li { font-family: var(--font); }
+.import-report summary { font-weight: 600; font-size: var(--font-size-small); }
+.import-report ul { margin: var(--space-2) 0; max-height: 12em; overflow-y: auto; font-size: var(--font-size-small); }
 .skip-list summary { color: var(--text-muted); font-weight: 600; font-size: var(--font-size-small); }
 .skip-list summary:hover { color: var(--text); }
 .skip-list p { margin: var(--space-2) 0; max-width: 60em; }

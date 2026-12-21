@@ -66,7 +66,7 @@ impl Core {
     }
 
     /// `tag` trimmed, spelled as an existing Tag of the same name ignoring case.
-    fn tag_name(&self, tag: &str) -> Result<String> {
+    pub(crate) fn tag_name(&self, tag: &str) -> Result<String> {
         let tag = tag.trim();
         if tag.is_empty() {
             return Err(Error::BlankTagName);
@@ -112,7 +112,7 @@ impl Core {
         }
     }
 
-    fn sample_ids(&self, sql: &str, param: &str) -> Result<Vec<String>> {
+    pub(crate) fn sample_ids(&self, sql: &str, param: &str) -> Result<Vec<String>> {
         let mut stmt = self.catalog.conn.prepare(sql)?;
         let ids = stmt
             .query_map([param], |r| r.get(0))?

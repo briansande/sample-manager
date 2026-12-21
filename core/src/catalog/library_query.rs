@@ -58,7 +58,8 @@ const HAS_SOUND_TYPE: &str = "s.id IN (
 
 impl Catalog {
     /// Replace every Auto Tag and inferred Sound Type with what the Auto Tagger
-    /// derives for `samples`. User Tags and Sound Type overrides are kept.
+    /// derives for `samples`, plus the imported Auto Tags. User Tags and Sound
+    /// Type overrides are kept.
     pub fn replace_auto_tags(&self, samples: &[ScannedSample]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch("DELETE FROM tags WHERE source = 'auto'; DELETE FROM sound_types;")?;
@@ -76,6 +77,7 @@ impl Catalog {
                 }
             }
         }
+        crate::import::restore_imported_tags(&tx)?;
         tx.commit()?;
         Ok(())
     }
