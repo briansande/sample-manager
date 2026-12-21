@@ -326,3 +326,25 @@ fn the_user_tags_on_the_checked_samples_or_one_sample_are_listed_without_auto_ta
     assert_eq!(on(&samples(&[SNARE_A])), [("crack".to_string(), 1)]);
     assert_eq!(on(&samples(&[HAT_B])), []);
 }
+
+#[test]
+fn the_user_tags_offered_as_suggestions_are_every_user_tag_a_sample_has() {
+    let library = library();
+    let (_data, core) = scanned(&library);
+    assert_eq!(core.user_tag_names().unwrap(), Vec::<String>::new());
+
+    core.add_user_tag("techno", &samples(&[KICK_A1, KICK_B]))
+        .unwrap();
+    core.add_user_tag("Boomy", &samples(&[KICK_A1])).unwrap();
+    core.add_user_tag("kick", &samples(&[KICK_A1])).unwrap();
+    core.add_user_tag("gone", &samples(&[HAT_B])).unwrap();
+    std::fs::remove_file(library.root().join(HAT_B)).unwrap();
+    core.rescan().unwrap();
+
+    // Auto Tags are not offered, and neither is a User Tag only a Sample the
+    // Rescan no longer finds has.
+    assert_eq!(
+        core.user_tag_names().unwrap(),
+        vec!["Boomy", "kick", "techno"]
+    );
+}

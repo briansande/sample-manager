@@ -167,6 +167,11 @@
   </div>
   <div id="row-menu" class="row-menu" role="menu" hidden>
     <div id="row-menu-title" class="row-menu-title"></div>
+    <form id="row-menu-add" class="row-menu-add" autocomplete="off">
+      <input id="row-menu-tag" placeholder="Add a User Tag…" aria-label="Add a User Tag"
+             role="combobox" aria-autocomplete="list" aria-controls="row-menu-suggestions" aria-expanded="false">
+      <ul id="row-menu-suggestions" class="row-menu-suggestions" role="listbox" aria-label="User Tags"></ul>
+    </form>
     <button id="row-menu-check" class="row-menu-item" type="button" role="menuitem">Check</button>
     <button id="row-menu-uncheck" class="row-menu-item" type="button" role="menuitem">Uncheck</button>
     <div class="row-menu-item" role="menuitem" aria-haspopup="true" tabindex="-1">Remove Tag ▸

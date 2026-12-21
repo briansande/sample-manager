@@ -1138,8 +1138,14 @@ const rowMenuTitleEl = document.getElementById("row-menu-title");
 const rowMenuTagsEl = document.getElementById("row-menu-tags");
 const rowMenuCheckBtn = document.getElementById("row-menu-check");
 const rowMenuUncheckBtn = document.getElementById("row-menu-uncheck");
+const rowMenuTagEl = document.getElementById("row-menu-tag");
+const rowMenuSuggestionsEl = document.getElementById("row-menu-suggestions");
 // What the open menu acts on: `{ title, target, ids }`, `ids` unset for the checked Samples.
 let rowMenuFor = null;
+// Adding a User Tag: the box suggests existing User Tags as you type.
+let rowMenuTagNames = [];
+let rowMenuSuggestions = [];
+let rowMenuSuggestionAt = -1; // the suggestion picked with the arrow keys, or -1 for the typed name
 
 /** What a right-click on the row at `pos` acts on. */
 async function rowMenuSubject(pos, row) {
@@ -1165,14 +1171,18 @@ samplesEl.addEventListener("contextmenu", async (event) => {
   if (!row) return;
   try {
     const subject = await rowMenuSubject(pos, row);
-    showRowMenu(event.clientX, event.clientY, subject, await invoke("user_tags_on", { target: subject.target }));
+    const [tags, names] = await Promise.all([invoke("user_tags_on", { target: subject.target }), invoke("user_tag_names")]);
+    showRowMenu(event.clientX, event.clientY, subject, tags, names);
   } catch (err) {
     showError(err);
   }
 });
 
-function showRowMenu(x, y, subject, tags) {
+function showRowMenu(x, y, subject, tags, userTagNames) {
   rowMenuFor = subject;
+  rowMenuTagNames = userTagNames;
+  rowMenuTagEl.value = "";
+  showSuggestions();
   const { target } = subject;
   rowMenuTitleEl.textContent = subject.title;
   rowMenuTitleEl.title = subject.title;
@@ -1192,13 +1202,21 @@ function showRowMenu(x, y, subject, tags) {
         })),
   );
   rowMenuEl.hidden = false;
-  const { width, height } = rowMenuEl.getBoundingClientRect();
+  const { width } = rowMenuEl.getBoundingClientRect();
   rowMenuEl.style.left = `${Math.min(x, innerWidth - width)}px`;
-  rowMenuEl.style.top = `${Math.min(y, innerHeight - height)}px`;
+  rowMenuEl.style.top = `${y}px`;
+  keepRowMenuOnScreen();
   rowMenuEl.classList.toggle("flip", x + width * 2 > innerWidth);
+  rowMenuTagEl.focus();
+}
+
+function keepRowMenuOnScreen() {
+  const { top, height } = rowMenuEl.getBoundingClientRect();
+  rowMenuEl.style.top = `${Math.max(0, Math.min(top, innerHeight - height))}px`;
 }
 
 function hideRowMenu() {
+  if (rowMenuEl.contains(document.activeElement)) document.activeElement.blur();
   rowMenuEl.hidden = true;
 }
 
@@ -1211,6 +1229,59 @@ async function checkFromMenu(on) {
 
 rowMenuCheckBtn.addEventListener("click", () => checkFromMenu(true).catch(showError));
 rowMenuUncheckBtn.addEventListener("click", () => checkFromMenu(false).catch(showError));
+
+/** The User Tags containing the typed text ignoring case, those starting with it first. */
+function showSuggestions() {
+  const typed = rowMenuTagEl.value.trim().toLowerCase();
+  const matching = typed === "" ? [] : rowMenuTagNames.filter((name) => name.toLowerCase().includes(typed));
+  const starts = (name) => name.toLowerCase().startsWith(typed);
+  rowMenuSuggestions = [...matching.filter(starts), ...matching.filter((name) => !starts(name))].slice(0, 8);
+  rowMenuSuggestionAt = -1;
+  rowMenuSuggestionsEl.replaceChildren(
+    ...rowMenuSuggestions.map((name, i) => {
+      const li = document.createElement("li");
+      li.id = `row-menu-suggestion-${i}`;
+      li.role = "option";
+      li.textContent = name;
+      li.addEventListener("mousedown", (event) => event.preventDefault()); // keep the box focused
+      li.addEventListener("click", () => addTagFromMenu(name).catch(showError));
+      return li;
+    }),
+  );
+  rowMenuTagEl.setAttribute("aria-expanded", String(rowMenuSuggestions.length > 0));
+  highlightSuggestion();
+  if (!rowMenuEl.hidden) keepRowMenuOnScreen();
+}
+
+function highlightSuggestion() {
+  [...rowMenuSuggestionsEl.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === rowMenuSuggestionAt)));
+  if (rowMenuSuggestionAt < 0) rowMenuTagEl.removeAttribute("aria-activedescendant");
+  else rowMenuTagEl.setAttribute("aria-activedescendant", `row-menu-suggestion-${rowMenuSuggestionAt}`);
+}
+
+rowMenuTagEl.addEventListener("input", showSuggestions);
+rowMenuTagEl.addEventListener("keydown", (event) => {
+  if (rowMenuSuggestions.length === 0 || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+  event.preventDefault();
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  // Cycles through the suggestions and back to the typed name.
+  rowMenuSuggestionAt = ((rowMenuSuggestionAt + 1 + step + rowMenuSuggestions.length + 1) % (rowMenuSuggestions.length + 1)) - 1;
+  highlightSuggestion();
+});
+document.getElementById("row-menu-add").addEventListener("submit", (event) => {
+  event.preventDefault();
+  addTagFromMenu(rowMenuSuggestions[rowMenuSuggestionAt] ?? rowMenuTagEl.value).catch(showError);
+});
+
+async function addTagFromMenu(name) {
+  const typed = name.trim();
+  if (typed === "") return;
+  hideRowMenu();
+  // The core keeps an existing User Tag's spelling, so say that one.
+  const tag = rowMenuTagNames.find((t) => t.toLowerCase() === typed.toLowerCase()) ?? typed;
+  const changed = await changeUserTag("add_user_tag", typed, rowMenuFor.target);
+  statusEl.textContent = `Added ${tag} to ${plural(changed, "Sample")}`;
+}
 
 async function removeTagFromMenu(tag, target) {
   hideRowMenu();

@@ -98,6 +98,20 @@ impl Core {
         Ok(counts.into_values().collect())
     }
 
+    /// Every User Tag name some Sample in the Catalog has, ordered ignoring
+    /// case: the names to suggest when adding a User Tag.
+    pub fn user_tag_names(&self) -> Result<Vec<String>> {
+        let mut stmt = self.catalog.conn.prepare(
+            "SELECT MIN(t.name) FROM tags t JOIN samples s ON s.id = t.sample_id
+             WHERE t.source = 'user'
+             GROUP BY t.name COLLATE NOCASE ORDER BY t.name COLLATE NOCASE",
+        )?;
+        let names = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(names)
+    }
+
     /// Run `sql` with (Sample id, `tag`) for every Sample in `target`, in one
     /// transaction; returns how many rows it changed.
     fn for_each_sample(&self, target: &TagTarget, sql: &str, tag: &str) -> Result<usize> {

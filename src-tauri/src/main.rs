@@ -308,6 +308,12 @@ fn add_user_tag(
     with_core(&core, |c| c.add_user_tag(&tag, &target))
 }
 
+/// Every User Tag name, to suggest when adding one.
+#[tauri::command]
+fn user_tag_names(core: State<'_, SharedCore>) -> Result<Vec<String>, String> {
+    with_core(&core, |c| c.user_tag_names())
+}
+
 #[tauri::command]
 fn user_tags_on(
     core: State<'_, SharedCore>,
@@ -553,6 +559,7 @@ fn main() {
             selected_samples,
             library_filters,
             add_user_tag,
+            user_tag_names,
             user_tags_on,
             remove_user_tag,
             import_file,
