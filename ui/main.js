@@ -162,6 +162,19 @@ function selectRange(pos) {
   renderRows();
 }
 
+/** Ctrl+A: every shown row, loaded or not, keeping the anchor. */
+function selectAll() {
+  const length = listLength();
+  if (length === 0) return;
+  selection = new Map();
+  for (let v = 0; v < length; v++) {
+    const p = positionAt(v);
+    selection.set(positionKey(p), p);
+  }
+  anchor = rangeEnd = anchor ?? selected ?? positionAt(0);
+  renderRows();
+}
+
 function toggleInSelection(pos) {
   const key = positionKey(pos);
   if (selection.has(key)) {
@@ -592,6 +605,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (cardView && event.key !== " ") return; // the arrows move through the Library list, hidden here
+  if (event.key.toLowerCase() === "a" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    if (!confirmDialogEl.open) selectAll();
+    return;
+  }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (target === volumeEl) return; // arrows adjust the focused volume slider
     event.preventDefault();
@@ -1140,7 +1158,9 @@ const rowMenuCheckBtn = document.getElementById("row-menu-check");
 const rowMenuUncheckBtn = document.getElementById("row-menu-uncheck");
 const rowMenuTagEl = document.getElementById("row-menu-tag");
 const rowMenuSuggestionsEl = document.getElementById("row-menu-suggestions");
-// What the open menu acts on: `{ title, target, ids }`, `ids` unset for the checked Samples.
+// What the open menu acts on: `{ title, target, count, ids }`; `ids` for a
+// few Samples, or `selection` for a Selection (perhaps every shown row), neither
+// for the checked Samples.
 let rowMenuFor = null;
 // Adding a User Tag: the box suggests existing User Tags as you type.
 let rowMenuTagNames = [];
@@ -1150,15 +1170,16 @@ let rowMenuSuggestionAt = -1; // the suggestion picked with the arrow keys, or -
 /** What a right-click on the row at `pos` acts on. */
 async function rowMenuSubject(pos, row) {
   if (selection.size > 1 && inSelection(pos)) {
-    const ids = await invoke("selected_samples", { selection: rowSelection([...selection.values()]) });
-    return { title: plural(ids.length, "selected Sample"), target: { kind: "samples", ids }, ids };
+    const picked = rowSelection([...selection.values()]);
+    const count = await invoke("count_selected", { selection: picked });
+    return { title: plural(count, "selected Sample"), target: { kind: "selection", selection: picked }, count, selection: picked };
   }
   if (!row.multisample && checked.has(row.id)) {
     return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
   }
-  if (!row.multisample) return { title: row.name, target: { kind: "samples", ids: [row.id] }, ids: [row.id] };
+  if (!row.multisample) return { title: row.name, target: { kind: "samples", ids: [row.id] }, count: 1, ids: [row.id] };
   const ids = await invoke("selected_samples", { selection: rowSelection([pos]) });
-  return { title: `${row.multisample.name}, ${plural(ids.length, "note")}`, target: { kind: "samples", ids }, ids };
+  return { title: `${row.multisample.name}, ${plural(ids.length, "note")}`, target: { kind: "samples", ids }, count: ids.length, ids };
 }
 
 samplesEl.addEventListener("contextmenu", async (event) => {
@@ -1186,7 +1207,7 @@ function showRowMenu(x, y, subject, tags, userTagNames) {
   const { target } = subject;
   rowMenuTitleEl.textContent = subject.title;
   rowMenuTitleEl.title = subject.title;
-  rowMenuCheckBtn.hidden = rowMenuUncheckBtn.hidden = subject.ids == null;
+  rowMenuCheckBtn.hidden = rowMenuUncheckBtn.hidden = subject.ids == null && subject.selection == null;
   rowMenuTagsEl.replaceChildren(
     ...(tags.length === 0
       ? [Object.assign(document.createElement("li"), { className: "none", textContent: "No User Tags" })]
@@ -1222,9 +1243,14 @@ function hideRowMenu() {
 
 async function checkFromMenu(on) {
   hideRowMenu();
-  const { ids } = rowMenuFor;
-  await setChecked(ids, on);
-  statusEl.textContent = `${on ? "Checked" : "Unchecked"} ${plural(ids.length, "Sample")}`;
+  const { ids, selection: picked, count } = rowMenuFor;
+  if (picked) {
+    await invoke(on ? "check_selected" : "uncheck_selected", { selection: picked });
+    await refreshChecks();
+  } else {
+    await setChecked(ids, on);
+  }
+  statusEl.textContent = `${on ? "Checked" : "Unchecked"} ${plural(count, "Sample")}`;
 }
 
 rowMenuCheckBtn.addEventListener("click", () => checkFromMenu(true).catch(showError));

@@ -124,6 +124,21 @@ fn selected_samples(
     with_core(&core, |c| c.selected_samples(&selection))
 }
 
+#[tauri::command]
+fn count_selected(core: State<'_, SharedCore>, selection: RowSelection) -> Result<usize, String> {
+    with_core(&core, |c| c.count_selected(&selection))
+}
+
+#[tauri::command]
+fn check_selected(core: State<'_, SharedCore>, selection: RowSelection) -> Result<usize, String> {
+    with_core(&core, |c| c.check_selected(&selection))
+}
+
+#[tauri::command]
+fn uncheck_selected(core: State<'_, SharedCore>, selection: RowSelection) -> Result<usize, String> {
+    with_core(&core, |c| c.uncheck_selected(&selection))
+}
+
 /// The Tags, Packs and Sound Types offered by the Library view's filters.
 #[tauri::command]
 fn library_filters(core: State<'_, SharedCore>) -> Result<LibraryFilters, String> {
@@ -557,6 +572,9 @@ fn main() {
             query_library,
             multisample_notes,
             selected_samples,
+            count_selected,
+            check_selected,
+            uncheck_selected,
             library_filters,
             add_user_tag,
             user_tag_names,

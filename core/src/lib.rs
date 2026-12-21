@@ -557,10 +557,15 @@ impl Core {
     /// The Samples a Selection reaches, by identity, each once, ordered by id.
     /// Fails if a named Sample is not in the Catalog.
     pub fn selected_samples(&self, selection: &RowSelection) -> Result<Vec<String>> {
-        for id in &selection.samples {
-            self.known_sample(id)?;
-        }
+        self.known_samples(&selection.samples)?;
         self.catalog.selected_samples(selection)
+    }
+
+    /// How many Samples a Selection reaches. Fails if a named Sample is not in
+    /// the Catalog.
+    pub fn count_selected(&self, selection: &RowSelection) -> Result<usize> {
+        self.known_samples(&selection.samples)?;
+        self.catalog.count_selected(selection)
     }
 
     /// The Tags, Packs and Sound Types to offer in the Library view's filters.
@@ -663,6 +668,13 @@ impl Core {
         self.catalog
             .sample(id)?
             .ok_or_else(|| Error::UnknownSample(id.to_string()))
+    }
+
+    pub(crate) fn known_samples(&self, ids: &[String]) -> Result<()> {
+        for id in ids {
+            self.known_sample(id)?;
+        }
+        Ok(())
     }
 
     /// The full path on the PC of a Library-relative path.

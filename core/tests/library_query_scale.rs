@@ -4,7 +4,7 @@
 
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, SoundType, TagTarget};
+use sample_library_core::{Core, LibraryQuery, RowSelection, SoundType, TagTarget};
 use std::time::{Duration, Instant};
 use support::{wav_bytes, WavFormat};
 
@@ -163,6 +163,53 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     println!("check all shown: {checked} in {took:?}");
     assert_eq!(checked, 15_000);
     assert!(took < BUDGET * 2, "check all shown took {took:?}");
+
+    // Ctrl+A on the whole Library, then a Ctrl-click takes one row out.
+    let everything = RowSelection {
+        rows: vec![0..1_000, 1_001..150_150],
+        ..RowSelection::default()
+    };
+    let timed = |label: &str, budget: Duration, run: &dyn Fn() -> usize| {
+        let started = Instant::now();
+        let n = run();
+        let took = started.elapsed();
+        println!("{label}: {n} in {took:?}");
+        assert!(took < budget, "{label} took {took:?}");
+        n
+    };
+    let all_but_one = 150_150 + PACKS * (NOTES.len() - 1) - 1;
+    let selected = TagTarget::Selection {
+        selection: everything.clone(),
+    };
+    assert_eq!(
+        timed("count all selected", BUDGET * 2, &|| core
+            .count_selected(&everything)
+            .unwrap()),
+        all_but_one
+    );
+    timed("check all selected", BUDGET * 4, &|| {
+        core.check_selected(&everything).unwrap()
+    });
+    timed("uncheck all selected", BUDGET * 4, &|| {
+        core.uncheck_selected(&everything).unwrap()
+    });
+    assert_eq!(
+        timed("tag all selected", BUDGET * 12, &|| core
+            .add_user_tag("everything", &selected)
+            .unwrap()),
+        all_but_one
+    );
+    timed("User Tags on all selected", BUDGET * 4, &|| {
+        core.user_tags_on(&selected).unwrap().len()
+    });
+    timed("untag all selected", BUDGET * 12, &|| {
+        core.remove_user_tag("everything", &selected).unwrap()
+    });
+    core.check_matching(&LibraryQuery {
+        sound_type: Some(SoundType::Hat),
+        ..LibraryQuery::default()
+    })
+    .unwrap();
 
     let started = Instant::now();
     core.user_tags_on(&TagTarget::Checked).unwrap();

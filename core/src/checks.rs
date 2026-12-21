@@ -3,7 +3,7 @@
 //! identity, so they survive restarts and Rescans.
 
 use crate::catalog::matching_sample_ids;
-use crate::{Core, Error, LibraryQuery, Result};
+use crate::{Core, Error, LibraryQuery, Result, RowSelection};
 use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 
@@ -58,6 +58,26 @@ impl Core {
         let (ids, values) = matching_sample_ids(query);
         Ok(self.catalog.conn.execute(
             &format!("INSERT OR IGNORE INTO checks (sample_id) {ids}"),
+            params_from_iter(values.iter()),
+        )?)
+    }
+
+    /// Check every Sample a Selection reaches; returns how many were not
+    /// checked yet. Fails, checking none, if a named Sample is not in the Catalog.
+    pub fn check_selected(&self, selection: &RowSelection) -> Result<usize> {
+        self.known_samples(&selection.samples)?;
+        let (selected, values) = self.catalog.selected_sample_ids(selection)?;
+        Ok(self.catalog.conn.execute(
+            &format!("INSERT OR IGNORE INTO checks (sample_id) SELECT id FROM ({selected})"),
+            params_from_iter(values.iter()),
+        )?)
+    }
+
+    /// Uncheck every Sample a Selection reaches; returns how many were checked.
+    pub fn uncheck_selected(&self, selection: &RowSelection) -> Result<usize> {
+        let (selected, values) = self.catalog.selected_sample_ids(selection)?;
+        Ok(self.catalog.conn.execute(
+            &format!("DELETE FROM checks WHERE sample_id IN ({selected})"),
             params_from_iter(values.iter()),
         )?)
     }

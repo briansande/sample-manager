@@ -4,8 +4,8 @@
 //! Auto Tags, so nothing automatic ever changes or removes a User Tag.
 
 use crate::checks::CHECKED;
-use crate::{Core, Error, Result};
-use rusqlite::{params, OptionalExtension};
+use crate::{Core, Error, Result, RowSelection};
+use rusqlite::{params, params_from_iter, types::Value, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -23,6 +23,8 @@ pub enum TagTarget {
     Folder { path: PathBuf },
     /// Every Sample of this Pack, by name (as in `SampleRow::pack`).
     Pack { name: String },
+    /// The Samples a Selection reaches.
+    Selection { selection: RowSelection },
 }
 
 /// A User Tag and how many Samples of some set have it.
@@ -40,6 +42,13 @@ impl Core {
     /// exists the new one takes its spelling, so `Techno` and `techno` stay one Tag.
     pub fn add_user_tag(&self, tag: &str, target: &TagTarget) -> Result<usize> {
         let tag = self.tag_name(tag)?;
+        if let Some((targeted, values)) = self.target_query(target)? {
+            return self.execute_with_tag(
+                &format!("INSERT OR IGNORE INTO tags (sample_id, name, source) SELECT id, ?, 'user' FROM ({targeted})"),
+                &tag,
+                values,
+            );
+        }
         self.for_each_sample(
             target,
             "INSERT OR IGNORE INTO tags (sample_id, name, source) VALUES (?1, ?2, 'user')",
@@ -51,6 +60,16 @@ impl Core {
     /// it. The name is matched trimmed and ignoring case. Auto Tags are never
     /// removed.
     pub fn remove_user_tag(&self, tag: &str, target: &TagTarget) -> Result<usize> {
+        if let Some((targeted, values)) = self.target_query(target)? {
+            return self.execute_with_tag(
+                &format!(
+                    "DELETE FROM tags WHERE name = ? COLLATE NOCASE AND source = 'user'
+                     AND sample_id IN (SELECT id FROM ({targeted}))"
+                ),
+                tag.trim(),
+                values,
+            );
+        }
         self.for_each_sample(
             target,
             "DELETE FROM tags WHERE sample_id = ?1 AND name = ?2 COLLATE NOCASE AND source = 'user'",
@@ -68,15 +87,15 @@ impl Core {
                 samples: r.get::<_, i64>(1)? as usize,
             })
         };
-        if *target == TagTarget::Checked {
-            // One grouped query: thousands of Samples may be checked.
+        if let Some((targeted, values)) = self.target_query(target)? {
+            // One grouped query: thousands of Samples may be checked or selected.
             let mut stmt = self.catalog.conn.prepare(&format!(
-                "SELECT MIN(t.name), COUNT(*) FROM ({CHECKED}) k
+                "SELECT MIN(t.name), COUNT(*) FROM ({targeted}) k
                  JOIN tags t ON t.sample_id = k.id AND t.source = 'user'
                  GROUP BY t.name COLLATE NOCASE ORDER BY t.name COLLATE NOCASE"
             ))?;
             let counts = stmt
-                .query_map([], count)?
+                .query_map(params_from_iter(values.iter()), count)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             return Ok(counts);
         }
@@ -128,6 +147,27 @@ impl Core {
         Ok(changed)
     }
 
+    /// The checked Samples or a Selection, which may be the whole Library, as
+    /// a SELECT of their ids and its parameters; None for other targets. Fails
+    /// if a Sample the Selection names is not in the Catalog.
+    fn target_query(&self, target: &TagTarget) -> Result<Option<(String, Vec<Value>)>> {
+        match target {
+            TagTarget::Checked => Ok(Some((CHECKED.to_string(), Vec::new()))),
+            TagTarget::Selection { selection } => {
+                self.known_samples(&selection.samples)?;
+                Ok(Some(self.catalog.selected_sample_ids(selection)?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Run `sql`, whose first parameter is `tag` and the rest `values`;
+    /// returns how many rows it changed.
+    fn execute_with_tag(&self, sql: &str, tag: &str, values: Vec<Value>) -> Result<usize> {
+        let params = std::iter::once(Value::Text(tag.to_string())).chain(values);
+        Ok(self.catalog.conn.execute(sql, params_from_iter(params))?)
+    }
+
     /// `tag` trimmed, spelled as an existing Tag of the same name ignoring case.
     pub(crate) fn tag_name(&self, tag: &str) -> Result<String> {
         let tag = tag.trim();
@@ -159,6 +199,7 @@ impl Core {
                 Ok(ids.clone())
             }
             TagTarget::Checked => self.checked_samples(),
+            TagTarget::Selection { selection } => self.selected_samples(selection),
             TagTarget::Folder { path } => {
                 let folder = self.library_folder(path)?;
                 // Paths inside `folder` sort from "folder/" up to (not

@@ -8,8 +8,7 @@ use crate::{
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, Result,
     RowSelection, Tag, TagSource,
 };
-use rusqlite::{params, params_from_iter, types::Value, Connection};
-use std::collections::BTreeSet;
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
 /// Every Sample identity with a User Tag or a Sound Type override, in the
 /// Library or not.
@@ -181,24 +180,73 @@ impl Catalog {
     }
 
     pub fn selected_samples(&self, selection: &RowSelection) -> Result<Vec<String>> {
-        let (filter, values) = filter(&selection.query);
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT s.id FROM samples s WHERE {filter} AND s.list_key IN (
-                 SELECT s.list_key FROM samples s WHERE {filter}
-                 GROUP BY s.list_key ORDER BY s.list_key LIMIT ? OFFSET ?)"
+        let (selected, values) = self.selected_sample_ids(selection)?;
+        let mut stmt = self.conn.prepare(&format!("{selected} ORDER BY 1"))?;
+        let ids = stmt
+            .query_map(params_from_iter(values.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+
+    pub fn count_selected(&self, selection: &RowSelection) -> Result<usize> {
+        let (selected, values) = self.selected_sample_ids(selection)?;
+        let count: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM ({selected})"),
+            params_from_iter(values.iter()),
+            |r| r.get(0),
+        )?;
+        Ok(count as usize)
+    }
+
+    /// A SELECT of the identity of every Sample a Selection reaches, each once,
+    /// and its parameters. Its named Samples are not looked up.
+    ///
+    /// Each range of rows becomes the span of list keys from its first row's
+    /// to the row's after it, so selecting every row stays an index scan.
+    pub(crate) fn selected_sample_ids(
+        &self,
+        selection: &RowSelection,
+    ) -> Result<(String, Vec<Value>)> {
+        let (filter, mut values) = filter(&selection.query);
+        let mut key_stmt = self.conn.prepare(&format!(
+            "SELECT s.list_key FROM samples s WHERE {filter}
+             GROUP BY s.list_key ORDER BY s.list_key LIMIT 1 OFFSET ?"
         ))?;
-        let mut ids = BTreeSet::new();
-        for range in &selection.rows {
-            let mut range_values = values.clone();
-            range_values.extend(values.iter().cloned());
-            range_values.push(Value::Integer(range.len() as i64));
-            range_values.push(Value::Integer(range.start as i64));
-            for id in stmt.query_map(params_from_iter(range_values.iter()), |r| r.get(0))? {
-                ids.insert(id?);
+        let mut key_at = |row: usize| -> Result<Option<String>> {
+            let params = values.iter().cloned().chain([Value::Integer(row as i64)]);
+            Ok(key_stmt
+                .query_row(params_from_iter(params), |r| r.get(0))
+                .optional()?)
+        };
+        let mut spans = Vec::new();
+        let mut bounds = Vec::new();
+        for range in selection.rows.iter().filter(|r| !r.is_empty()) {
+            let Some(first) = key_at(range.start)? else {
+                continue;
+            };
+            bounds.push(Value::Text(first));
+            match key_at(range.end)? {
+                Some(after) => {
+                    spans.push("(s.list_key >= ? AND s.list_key < ?)");
+                    bounds.push(Value::Text(after));
+                }
+                None => spans.push("s.list_key >= ?"),
             }
         }
-        ids.extend(selection.samples.iter().cloned());
-        Ok(ids.into_iter().collect())
+        let spans = if spans.is_empty() {
+            "0".to_string()
+        } else {
+            spans.join(" OR ")
+        };
+        values.extend(bounds);
+        values.push(Value::Text(
+            serde_json::to_string(&selection.samples).unwrap(),
+        ));
+        let sql = format!(
+            "SELECT s.id FROM samples s WHERE ({filter} AND ({spans}))
+             OR s.id IN (SELECT value FROM json_each(?))"
+        );
+        Ok((sql, values))
     }
 
     /// One Sample as the Library view lists it.

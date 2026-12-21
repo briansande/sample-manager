@@ -5,7 +5,7 @@
 
 mod support;
 
-use sample_library_core::{Core, Error, LibraryQuery, RowSelection};
+use sample_library_core::{Core, Error, LibraryQuery, RowSelection, TagTarget, UserTagCount};
 use support::{LibraryFixture, WavFormat};
 use tempfile::TempDir;
 
@@ -113,4 +113,113 @@ fn a_sample_not_in_the_catalog_fails() {
     });
 
     assert!(matches!(result, Err(Error::UnknownSample(id)) if id == path("Gone.wav")));
+}
+
+/// Ctrl+A, then Ctrl-click on Bell: every shown row but the second.
+fn all_but_bell() -> RowSelection {
+    RowSelection {
+        rows: vec![0..1, 2..4],
+        ..RowSelection::default()
+    }
+}
+
+#[test]
+fn checking_a_selection_checks_every_sample_it_reaches() {
+    let (_data, core) = scanned(&library());
+
+    let newly = core.check_selected(&all_but_bell()).unwrap();
+
+    let all_but_bell = vec![
+        path("Arp.wav"),
+        path("Pluck C2.wav"),
+        path("Pluck D3.wav"),
+        path("Pluck G3.wav"),
+        path("Zap.wav"),
+    ];
+    assert_eq!(newly, 5);
+    assert_eq!(core.checked_samples().unwrap(), all_but_bell);
+}
+
+#[test]
+fn unchecking_a_selection_leaves_the_rest_checked() {
+    let (_data, core) = scanned(&library());
+    core.check_selected(&RowSelection {
+        rows: vec![0..4],
+        ..RowSelection::default()
+    })
+    .unwrap();
+
+    let unchecked = core.uncheck_selected(&all_but_bell()).unwrap();
+
+    assert_eq!(unchecked, 5);
+    assert_eq!(core.checked_samples().unwrap(), vec![path("Bell.wav")]);
+}
+
+#[test]
+fn a_selection_counts_the_samples_it_reaches() {
+    let (_data, core) = scanned(&library());
+
+    assert_eq!(core.count_selected(&all_but_bell()).unwrap(), 5);
+}
+
+#[test]
+fn user_tags_go_on_and_come_off_every_sample_a_selection_reaches() {
+    let (_data, core) = scanned(&library());
+    let selection = TagTarget::Selection {
+        selection: all_but_bell(),
+    };
+    core.add_user_tag(
+        "dark",
+        &TagTarget::Samples {
+            ids: vec![path("Bell.wav"), path("Zap.wav")],
+        },
+    )
+    .unwrap();
+
+    let added = core.add_user_tag("Dark", &selection).unwrap();
+    let tags = core.user_tags_on(&selection).unwrap();
+    let removed = core.remove_user_tag("dark", &selection).unwrap();
+
+    assert_eq!(added, 4);
+    assert_eq!(
+        tags,
+        vec![UserTagCount {
+            name: "dark".into(),
+            samples: 5
+        }]
+    );
+    assert_eq!(removed, 5);
+    assert_eq!(
+        core.user_tags_on(&TagTarget::Samples {
+            ids: vec![path("Bell.wav")]
+        })
+        .unwrap()
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn every_row_of_a_crate_view_is_the_crate_s_samples() {
+    let (_data, core) = scanned(&library());
+    let kit = core.create_crate("Kit").unwrap();
+    core.add_to_crate(kit.id, &[path("Zap.wav"), path("Bell.wav")])
+        .unwrap();
+
+    let checked = core
+        .check_selected(&RowSelection {
+            query: LibraryQuery {
+                crate_id: Some(kit.id),
+                ..LibraryQuery::default()
+            },
+            rows: vec![0..2],
+            ..RowSelection::default()
+        })
+        .unwrap();
+
+    assert_eq!(checked, 2);
+    assert_eq!(
+        core.checked_samples().unwrap(),
+        vec![path("Bell.wav"), path("Zap.wav")]
+    );
 }
