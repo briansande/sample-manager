@@ -10,8 +10,9 @@ const FILLER: &[&[&str]] = &[&["samples", "from", "mars"], &["from", "mars"]];
 /// within about 24 characters.
 const STEM_MAX: usize = 20;
 
-/// Most characters of the Pack prefix.
-const PREFIX_MAX: usize = 6;
+/// Most characters of the Pack prefix, unless a whole number in its first
+/// word needs more.
+const PREFIX_MAX: usize = 8;
 
 /// The Card file name for a Sample: a short Pack prefix, then the Sample's
 /// cleaned name, then `.wav`. `taken` says whether a file name (any case) is
@@ -44,7 +45,10 @@ fn stem(pack: &str, sample_name: &str) -> String {
     if name_words.is_empty() {
         name_words = words(sample_name);
     }
-    let parts: Vec<String> = prefix(&pack_words).into_iter().chain(name_words).collect();
+    let parts: Vec<String> = pack_prefix(&pack_words)
+        .into_iter()
+        .chain(name_words)
+        .collect();
     if parts.is_empty() {
         "Sample".to_string()
     } else {
@@ -52,17 +56,42 @@ fn stem(pack: &str, sample_name: &str) -> String {
     }
 }
 
-/// The Pack's short prefix: its first word ("808 From Mars" → `808`), joined
-/// with the next when that word is very short ("SP 909" → `SP909`).
-fn prefix(pack_words: &[String]) -> Option<String> {
-    let mut prefix = pack_words.first()?.clone();
-    if prefix.len() <= 2 {
-        if let Some(next) = pack_words.get(1) {
-            prefix.push_str(next);
+/// The Pack prefix, from the Pack-group's own words alone (ADR 0002): the
+/// first word, joined with the next when it is very short ("SP 909" →
+/// `SP909`), then the initial of each later word ("808 From Mars - Legacy" →
+/// `808L`). Only the first word is cut to fit, and never between two digits
+/// (`MPC3000`, not `MPC300`).
+fn pack_prefix(pack_words: &[String]) -> Option<String> {
+    let (first, mut rest) = pack_words.split_first()?;
+    let mut head = first.clone();
+    if head.len() <= 2 {
+        if let Some((next, after)) = rest.split_first() {
+            head.push_str(next);
+            rest = after;
         }
     }
-    prefix.truncate(PREFIX_MAX);
-    Some(prefix)
+    let initials: String = rest.iter().map(|w| initial(w)).collect();
+    let mut keep = PREFIX_MAX.saturating_sub(initials.len()).max(1);
+    let digit = |i: usize| head.as_bytes().get(i).is_some_and(u8::is_ascii_digit);
+    while keep < head.len() && digit(keep - 1) && digit(keep) {
+        keep += 1;
+    }
+    head.truncate(keep);
+    Some(head + &initials)
+}
+
+/// A later Pack word's part of the prefix: its first character, upper-cased,
+/// or its whole leading number (`2000`) if it starts with a digit.
+fn initial(word: &str) -> String {
+    let number: String = word.chars().take_while(char::is_ascii_digit).collect();
+    if number.is_empty() {
+        word.chars()
+            .take(1)
+            .collect::<String>()
+            .to_ascii_uppercase()
+    } else {
+        number
+    }
 }
 
 /// The words of a name: runs of ASCII letters, digits and `#` (as in `A#5`);
@@ -109,5 +138,174 @@ fn shorten(stem: &str, max: usize) -> String {
             format!("{} {tail}", cut(head, max - tail.len() - 1))
         }
         _ => cut(stem, max),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pack_prefix(pack: &str) -> Option<String> {
+        super::pack_prefix(&strip_filler(words(pack)))
+    }
+
+    #[test]
+    fn prefixes_tell_similar_real_packs_apart() {
+        for (pack, expected) in [
+            ("808 From Mars", "808"),
+            ("808 From Mars - Legacy", "808L"),
+            ("909 From Mars", "909"),
+            ("909 Loops From Mars", "909L"),
+            ("Lindrum From Mars", "Lindrum"),
+            ("Lindrum From Mars - Legacy", "LindrumL"),
+            ("Modular Creations From Mars", "ModularC"),
+            ("Modular Drum Loops From Mars", "ModulaDL"),
+            ("Modular Drums From Mars", "ModularD"),
+            ("Vinyl Drum Machines From Mars", "VinylDM"),
+            ("Vinyl Drums From Mars", "VinylD"),
+            ("Vinyl Synths From Mars", "VinylS"),
+            ("MPC3000 From Mars", "MPC3000"),
+            ("MPC2000 Snacks From Mars", "MPC2000S"),
+            ("Drumulator From Mars", "Drumulat"),
+            ("Databenders_Toolkit - Samples From Mars", "DatabenT"),
+            ("Essential WAV From Mars", "EssentiW"),
+            ("SP 909 From Mars", "SP909"),
+            ("Dr Sample From Mars", "DrSample"),
+            ("Acid From Mars", "Acid"),
+        ] {
+            assert_eq!(pack_prefix(pack).as_deref(), Some(expected), "{pack}");
+        }
+    }
+
+    /// Every Pack-group under the real Library Root (`Z:\media\samples`),
+    /// named as the Scanner names them.
+    const REAL_PACK_GROUPS: [&str; 76] = [
+        "101 From Mars",
+        "2600 From Mars",
+        "360 From Mars",
+        "505 From Mars",
+        "606 From Mars",
+        "626 From Mars",
+        "707 From Mars",
+        "727 From Mars",
+        "808 From Mars",
+        "808 From Mars - Legacy",
+        "909 From Mars",
+        "909 Loops From Mars",
+        "Acid From Mars",
+        "Arp Omni From Mars",
+        "CR78 From Mars",
+        "DMX From Mars",
+        "DX From Mars",
+        "DX100 From Mars",
+        "Databenders_Toolkit - Samples From Mars",
+        "Dr Bohm From Mars",
+        "Dr Sample From Mars",
+        "Drumtrax From Mars",
+        "Drumulator From Mars",
+        "Ekko From Mars",
+        "Essential WAV From Mars",
+        "Found Sounds From Mars",
+        "Grooves From Mars",
+        "Jupiter Drums From Mars",
+        "Kawaii Dreams From Mars",
+        "LM1 From Mars",
+        "Lin Loops From Mars",
+        "Lindrum From Mars",
+        "Lindrum From Mars - Legacy",
+        "Linn60 From Mars",
+        "MPC1 From Mars",
+        "MPC2000 Snacks From Mars",
+        "MPC3000 From Mars",
+        "MPC60 From Mars",
+        "MR10 From Mars",
+        "MS10 From Mars",
+        "Micro From Mars",
+        "Mini From Mars",
+        "Minipops Snacks From Mars",
+        "Mirage From Mars",
+        "Modern Oddities From Mars",
+        "Modular Creations From Mars",
+        "Modular Drum Loops From Mars",
+        "Modular Drums From Mars",
+        "OB From Mars",
+        "Private Reserve From Mars",
+        "Pulsar From Mars",
+        "Rhythm From Mars",
+        "S612 From Mars",
+        "S950 Snacks From Mars",
+        "SDS800 From Mars",
+        "SDSV From Mars",
+        "SH5 From Mars",
+        "SK1 From Mars",
+        "SP 909 From Mars",
+        "SP1200 From Mars",
+        "SYS100M From Mars",
+        "Sample Journal From Mars",
+        "Sid From Mars",
+        "Soviet Synths From Mars",
+        "Synare From Mars",
+        "TOM From Mars",
+        "Tape Fragments From Mars",
+        "Trumpet Fragments From Mars",
+        "VP330 From Mars",
+        "Vinyl Drum Machines From Mars",
+        "Vinyl Drums From Mars",
+        "Vinyl Synths From Mars",
+        "Viscount From Mars",
+        "Voyetra From Mars",
+        "Wasp From Mars",
+        "Wendel From Mars",
+    ];
+
+    #[test]
+    fn no_two_real_pack_groups_share_a_prefix() {
+        let mut seen = std::collections::HashMap::new();
+        for pack in REAL_PACK_GROUPS {
+            let prefix = pack_prefix(pack).unwrap();
+            if let Some(other) = seen.insert(prefix.to_lowercase(), pack) {
+                panic!("{pack:?} and {other:?} both get {prefix:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_prefix_is_cut_to_8_characters_but_never_through_a_number() {
+        for (pack, expected) in [
+            ("Synclavier Drums", "SynclavD"),
+            ("Drums 2000 Edition", "Dru2000E"),
+            ("Juno106 Super Pads", "Juno106SP"),
+            ("MPC3000XL Drum Loops", "MPC3000DL"),
+        ] {
+            assert_eq!(pack_prefix(pack).as_deref(), Some(expected), "{pack}");
+        }
+        for pack in REAL_PACK_GROUPS {
+            let prefix = pack_prefix(pack).unwrap();
+            assert!(prefix.len() <= 8, "{pack:?} gets {prefix:?}");
+        }
+    }
+
+    #[test]
+    fn card_names_stay_within_20_characters_before_wav() {
+        let taken = |n: &str| !n.ends_with("-12.wav");
+        for pack in REAL_PACK_GROUPS.into_iter().chain(["Juno106 Super Pads"]) {
+            for name in ["Shimmering Glass Evolving Pad 03", "Kick"] {
+                for card in [
+                    card_name(pack, name, |_| false),
+                    card_name(pack, name, taken),
+                ] {
+                    let stem = card.strip_suffix(".wav").unwrap();
+                    assert!(stem.len() <= 20, "{card:?} from {pack:?}");
+                }
+            }
+        }
+        assert_eq!(
+            card_name(
+                "MPC2000 Snacks From Mars",
+                "Shimmering Glass Pad 03",
+                |_| false
+            ),
+            "MPC2000S Shimmeri 03.wav"
+        );
     }
 }

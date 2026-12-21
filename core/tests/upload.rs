@@ -93,14 +93,15 @@ fn card_names_are_short_pack_prefixes_plus_cleaned_names() {
     const AMBIENCE: &str =
         "V/Databenders_Toolkit - Samples From Mars/WAV/FX/FX_AMBIENCE/FX-Ambience-42.wav";
     const LONG: &str = "V/Kawaii Dreams From Mars/WAV/Pads/Shimmering Glass Evolving Pad.wav";
-    let library = [CYMBAL, SP_KICK, AMBIENCE, LONG]
+    const MPC_KICK: &str = "V/MPC3000 From Mars/WAV/Kicks/Kick 05.wav";
+    let library = [CYMBAL, SP_KICK, AMBIENCE, LONG, MPC_KICK]
         .iter()
         .fold(LibraryFixture::empty(), |lib, rel| {
             lib.wav(rel, WavFormat::MONO_16)
         });
     let s = setup(library);
     s.core
-        .check_samples(&ids(&[CYMBAL, SP_KICK, AMBIENCE, LONG]))
+        .check_samples(&ids(&[CYMBAL, SP_KICK, AMBIENCE, LONG, MPC_KICK]))
         .unwrap();
 
     let summary = s.core.upload(&UploadSource::Checked).unwrap();
@@ -109,8 +110,9 @@ fn card_names_are_short_pack_prefixes_plus_cleaned_names() {
         card_paths(&summary),
         vec![
             "/LIB/CYMBAL/808 Cym A Tape De 03.wav",
-            "/LIB/FX/Databe FX Ambienc 42.wav",
-            "/LIB/PAD/Kawaii Shimmering Gl.wav",
+            "/LIB/FX/DatabenT FX Ambie 42.wav",
+            "/LIB/PAD/KawaiiD Shimmering G.wav",
+            "/LIB/KICK/MPC3000 Kick 05.wav",
             "/LIB/KICK/SP909 BD C 11.wav",
         ]
     );
@@ -128,15 +130,76 @@ fn names_already_in_the_folder_get_a_numeric_suffix() {
     std::fs::create_dir_all(hand_placed.parent().unwrap()).unwrap();
     std::fs::write(&hand_placed, b"put here on the M8").unwrap();
     s.core.check_samples(&ids(&[KICK])).unwrap();
-    s.core.upload(&UploadSource::Checked).unwrap();
-    s.core.clear_checks().unwrap();
-    s.core.check_samples(&ids(&[LEGACY_KICK])).unwrap();
 
     let summary = s.core.upload(&UploadSource::Checked).unwrap();
 
-    assert_eq!(card_paths(&summary), vec!["/LIB/KICK/808 Kick 01-3.wav"]);
+    assert_eq!(card_paths(&summary), vec!["/LIB/KICK/808 Kick 01-2.wav"]);
     assert_eq!(std::fs::read(&hand_placed).unwrap(), b"put here on the M8");
-    assert!(s.card.root().join("LIB/KICK/808 Kick 01-2.wav").is_file());
+}
+
+#[test]
+fn a_legacy_pack_gets_its_own_prefix() {
+    let s = setup(LibraryFixture::typical());
+    s.core.check_samples(&ids(&[KICK, LEGACY_KICK])).unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(
+        card_paths(&summary),
+        vec!["/LIB/KICK/808L Kick 01.wav", "/LIB/KICK/808 Kick 01.wav"]
+    );
+}
+
+#[test]
+fn files_named_by_an_older_prefix_rule_keep_their_names_and_stay_taken() {
+    const OLD_KICK: &str = "V/808 From Mars/WAV/Kick 01.wav";
+    const OLD_LEGACY_KICK: &str = "V/808 From Mars - Legacy/WAV/Kick 01.wav";
+    const TAPE_KICK: &str = "V/808 From Mars/WAV/Tape/Kick 01.wav";
+    const LEGACY_KICK_2: &str = "V/808 From Mars - Legacy/WAV/Kick 02.wav";
+    let library = LibraryFixture::empty()
+        .wav(OLD_KICK, WavFormat::MONO_16)
+        .wav(TAPE_KICK, WavFormat::MONO_16)
+        .wav(OLD_LEGACY_KICK, WavFormat::MONO_16)
+        .wav(LEGACY_KICK_2, WavFormat::MONO_16);
+    let s = setup(library);
+    let lib = s.card.root().join("LIB");
+    std::fs::create_dir_all(lib.join("KICK")).unwrap();
+    // Today's rule cannot make these names, so the Card and its Record file
+    // are written as an Upload under the old rule left them.
+    let old = [
+        ("808 Kick 01.wav", OLD_KICK),
+        ("808 Kick 01-2.wav", OLD_LEGACY_KICK),
+    ];
+    for (name, _) in old {
+        std::fs::write(lib.join("KICK").join(name), b"old upload").unwrap();
+    }
+    let record = serde_json::json!({
+        "files": old.map(|(name, id)| serde_json::json!({
+            "card_path": format!("/LIB/KICK/{name}"),
+            "sample_id": id,
+            "version_path": id,
+            "size": 10,
+            "uploaded_at": 0,
+        })),
+    });
+    std::fs::write(lib.join("sample-library.json"), record.to_string()).unwrap();
+    s.core
+        .check_samples(&ids(&[OLD_LEGACY_KICK, TAPE_KICK, LEGACY_KICK_2]))
+        .unwrap();
+
+    let summary = s.core.upload(&UploadSource::Checked).unwrap();
+
+    assert_eq!(
+        card_paths(&summary),
+        vec!["/LIB/KICK/808L Kick 02.wav", "/LIB/KICK/808 Kick 01-3.wav"]
+    );
+    assert_eq!(summary.skipped, ids(&[OLD_LEGACY_KICK]));
+    for (name, _) in old {
+        assert_eq!(
+            std::fs::read(lib.join("KICK").join(name)).unwrap(),
+            b"old upload"
+        );
+    }
 }
 
 #[test]

@@ -105,7 +105,7 @@ The short file name a Sample gets on the Card: its Pack prefix, then its own nam
 _Avoid_: Short name, M8 name
 
 **Pack prefix**:
-The few characters at the start of a Card name that say which Pack-group it came from, worked out from that Pack-group's own name alone; no two Pack-groups share one.
+The few characters at the start of a Card name that say which Pack-group it came from, worked out from that Pack-group's own name alone; no two Pack-groups in the real Library share one (ADR 0002).
 _Avoid_: Pack tag, abbreviation
 
 **Record file**:
