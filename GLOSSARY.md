@@ -63,11 +63,11 @@ A descriptive label attached to a Sample, saying what it is or what it suits (e.
 _Avoid_: Category, genre, label
 
 **Auto Tag**:
-A Tag produced by the app (or an agent acting for it) from the Sample's path, name or audio, which may be regenerated at any time.
+A Tag the app works out from the Sample's path and name, thrown away and worked out again on every Rescan. It cannot be removed, and it looks slightly different from a User Tag.
 _Avoid_: Generated tag, suggested tag
 
 **User Tag**:
-A Tag the user applied, which nothing automatic will ever change or remove.
+A Tag the user applied, or that an Import file added on the user's behalf. The user can remove it; nothing automatic ever changes or removes it.
 _Avoid_: Manual tag, custom tag
 
 **Crate**:
@@ -79,7 +79,7 @@ To mark a Sample in the Library as part of the selection to Upload or add to a C
 _Avoid_: Tick, mark, select
 
 **Import file**:
-A JSON file, written by an agent or script, that puts Auto Tags on Samples and adds Samples to Crates; its format is in `docs/import-format.md`. Entries that name no Sample are reported back, and it never touches User Tags.
+A JSON file, written by an agent or script, that puts User Tags on Samples and adds Samples to Crates; its format is in `docs/import-format.md`. Entries that name no Sample are reported back.
 _Avoid_: Tag file, batch file
 
 ### The M8 side
