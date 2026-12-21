@@ -100,6 +100,14 @@ _Avoid_: Drive letter, serial, drive ID
 The single folder on the Card that the app owns (`/LIB`, with one subfolder per Sound Type). Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
 _Avoid_: Sync folder, output folder
 
+**Card name**:
+The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. Decided once, at Upload.
+_Avoid_: Short name, M8 name
+
+**Pack prefix**:
+The few characters at the start of a Card name that say which Pack-group it came from, worked out from that Pack-group's own name alone; no two Pack-groups share one.
+_Avoid_: Pack tag, abbreviation
+
 **Record file**:
 The app's list, kept inside the Managed Folder, of every file an Upload put there and the Sample each one holds. It, not the Catalog, says what is on the Card and where.
 _Avoid_: Manifest, index, sync state
