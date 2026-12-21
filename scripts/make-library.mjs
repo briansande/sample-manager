@@ -60,14 +60,30 @@ export function makeLibrary(root) {
   }
 }
 
-/** What a used M8 Card holds outside the Managed Folder `/LIB`. */
+/** What a used M8 Card holds outside `/LIB`, plus a `/LIB` that has drifted
+ * from its record file: one recorded file gone (missing) and one put there by
+ * hand (unrecognised), so the Card view shows both flags. */
 const CARD_FILES = {
   "Songs/Techno Jam.m8s": Buffer.from("M8VERSION song"),
   "Instruments/Acid Bass.m8i": Buffer.from("M8VERSION instrument"),
   "Samples/Mine/kick.wav": wav(MONO_16),
+  "LIB/KICK/my kick.wav": wav(MONO_16),
+  "LIB/sample-library.json": Buffer.from(
+    JSON.stringify({
+      files: [
+        {
+          card_path: "/LIB/KICK/Old Kick.wav",
+          sample_id: "Vendor/Gone Pack/Kicks/Old Kick.wav",
+          version_path: "Vendor/Gone Pack/Kicks/Old Kick.wav",
+          size: 60,
+          uploaded_at: 1797724800,
+        },
+      ],
+    }),
+  ),
 };
 
-/** Write a fake M8 Card: songs, instruments and hand-placed samples, no `/LIB`. */
+/** Write a fake M8 Card: songs, instruments, hand-placed samples and a drifted `/LIB`. */
 export function makeCard(root) {
   for (const [rel, bytes] of Object.entries(CARD_FILES)) {
     const file = join(root, rel);

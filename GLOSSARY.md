@@ -73,7 +73,7 @@ What tells one Drive from another whatever drive letter Windows gives it, so the
 _Avoid_: Drive letter, serial, drive ID
 
 **Managed Folder**:
-The single folder on the Card that the app owns (`/LIB`, with one subfolder per Sound Type); everything in it was put there by an Upload, and nothing outside it is ever touched.
+The single folder on the Card that the app owns (`/LIB`, with one subfolder per Sound Type). Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
 _Avoid_: Sync folder, output folder
 
 **Record file**:
@@ -85,5 +85,16 @@ Copying chosen Samples (individually checked or a whole Crate) into the Managed 
 _Avoid_: Sync, send, push, export
 
 **Remove**:
-Erasing a Sample from the Managed Folder, done explicitly from the Card view. The only way anything leaves the Card.
+Erasing files from the Managed Folder, done explicitly from the Card view: Samples, or Unrecognised files. A Missing file is only dropped from the Record file. The only way anything leaves the Card.
+
+**Card view**:
+What is actually on the Card, read fresh each time: the Managed Folder grouped by its Sound Type folders, each file with its Library origin, then everything outside `/LIB`, shown read-only.
+_Avoid_: Card browser, device view
+
+**Missing**:
+A file the Record file lists that is not on the Card (e.g. deleted on the M8). Upload puts it back at its recorded path.
+
+**Unrecognised**:
+A file in the Managed Folder that the Record file does not list, so no Upload put it there (e.g. placed by hand).
+_Avoid_: Unknown, orphan, stray
 _Avoid_: Delete, unsync
