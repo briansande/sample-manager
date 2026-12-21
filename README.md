@@ -1,21 +1,85 @@
 # Sample Library
 
-A Windows desktop app (Tauri) for browsing a large WAV library and putting a small selection onto an M8's SD card. See `GLOSSARY.md` and `docs/adr/`.
+A Windows desktop app for browsing a large personal WAV collection, auditioning and tagging samples, and putting a small, flat selection of them onto a [Dirtywave M8](https://dirtywave.com/) tracker's SD card.
 
-## Layout
+Your sample folders are only ever read. The app never moves, renames or deletes anything in them. On the Card it writes only inside its own `/LIB` folder.
 
-- `core/`: the Rust core. All domain behaviour sits behind the `Core` command interface. Tests in `core/tests/` drive those commands against real temp dirs; `core/tests/support/` holds the fake Library Root builder and the `tree_hash` helper.
-- `src-tauri/`: the thin desktop shell. Each IPC command forwards to `Core`.
-- `ui/`: the static web UI. It calls IPC commands and holds no domain logic.
+![The Library view: every Sample in one list, with the selected Kick's waveform, Tags and Versions on the right](docs/images/library.png)
+
+## What it does
+
+- **One row per sound.** A Rescan walks your Library Root and lists every Sample once, even when a Pack ships it twice (say a 24-bit Pack and its "- 16bit" sibling). Those copies become **Versions** of one Sample. The best one is used unless you pick another.
+- **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
+- **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags.
+- **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows).
+- **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together.
+- **Upload to the M8.** Checked Samples or a whole Crate are copied into `/LIB/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working.
+- **See what is on the Card.** The Card view reads the Card fresh and shows where each file came from. It flags files that were deleted on the M8 (*missing*) or put there by hand (*unrecognised*).
+- **Import from a script or agent.** An Import file (JSON) can tag Samples and build Crates in bulk. See [docs/import-format.md](docs/import-format.md).
+
+## A typical session
+
+1. **Choose…** a Library Root and press **Rescan**. Later Rescans only read what changed.
+2. Browse, search and filter. Click a row to hear it.
+3. Tick the box on the rows you want, or build a Crate.
+4. Under **M8 Card**, press **Choose…** and pick the SD card's drive. The app recognises it by its volume, so it is found again whatever drive letter Windows gives it next time.
+5. Press **Upload checked to Card**, or **Upload this Crate to Card** from a Crate.
+
+### Working on many rows at once
+
+Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-click them to Check, Uncheck, add a User Tag or remove one. Highlighting never plays anything, and Escape clears it.
+
+![Right-click menu on three highlighted loop rows: add a User Tag, Check, Uncheck, Remove Tag](docs/images/menu.png)
+
+### Crates
+
+![A Crate called Techno Kit with four Samples, each marked "on Card"](docs/images/crate.png)
+
+### The Card view
+
+![The M8 Card view: files grouped by Sound Type folder, each with its Library origin, plus one unrecognised and one missing file](docs/images/card.png)
+
+Remove from here is the only way the app takes anything off the Card. It asks first.
+
+### Keyboard
+
+| Key | Does |
+| --- | --- |
+| Up / Down | Move through the list and play |
+| Space | Replay or stop |
+| Right / Left | Expand or collapse a Multisample |
+| Shift+Up / Shift+Down | Extend the highlight |
+| Ctrl+A | Highlight every shown row |
+| Escape | Close the menu, then clear the highlight |
+
+### Settings worth knowing
+
+- **Skipped folders**: folder names inside a Pack that a Rescan ignores because they only hold copies for other software (Maschine, MPC, Ableton…). You can edit the list.
+- **Mark folder as Pack…**: for a Pack that does not sit at the usual `vendor / pack` depth.
+- **Audio cache**: how much recently played audio to keep on this PC.
+
+The words used throughout (Pack, Version, Check, Crate, Card name…) are defined in [GLOSSARY.md](GLOSSARY.md).
 
 ## Develop
 
-Needs Rust (stable, MSVC), Node, and WebView2.
+Needs Rust (stable, MSVC), Node, and WebView2 (already on Windows 10/11).
 
 ```sh
 npm install
-git config core.hooksPath .githooks   # once per clone: checks run before every push
-cargo test -p sample_library_core   # core tests
-npm run tauri dev                   # run the app
-npm run tauri build                 # installer in target/release/bundle
+git config core.hooksPath .githooks   # once per clone: checks run before every commit
+cargo test -p sample_library_core     # core tests
+npm run tauri dev                     # run the app
+npm run tauri build                   # installer in target/release/bundle
 ```
+
+The pre-commit hook runs formatting, clippy and the tests. There is no CI.
+
+### Layout
+
+- `core/`: the Rust core. All domain behaviour sits behind the `Core` command interface. Tests in `core/tests/` drive those commands against real temp dirs. `core/tests/support/` holds the fake Library Root builder and the `tree_hash` helper.
+- `src-tauri/`: the thin desktop shell (Tauri 2). Each IPC command forwards to `Core`.
+- `ui/`: the static web UI. It calls IPC commands and holds no domain logic.
+- `scripts/`: `drive-app.mjs` launches the built app and runs JavaScript in its page; `make-library.mjs` writes a fake Library and a fake M8 Card for it. See [docs/agents/running-the-app.md](docs/agents/running-the-app.md).
+- `docs/adr/`: decisions worth remembering, such as why Card paths never change after Upload.
+
+The screenshots above come from a demo Library of synthesized sounds with invented Pack names.
