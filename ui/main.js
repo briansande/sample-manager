@@ -403,6 +403,69 @@ scroller.addEventListener("scroll", () => {
 });
 window.addEventListener("resize", () => renderRows());
 
+// --- Column widths -------------------------------------------------------------
+// A width is a CSS variable on the table, so dragging never touches the rows.
+// The defaults and limits are in styles.css.
+
+const listTable = document.querySelector(".library");
+// The widths the user set, in pixels by column; the others have their default.
+const columnWidths = {};
+
+/** Give a column a width, or its default if `width` is undefined. */
+function setColumnWidth(column, width) {
+  if (width === undefined) listTable.style.removeProperty(`--${column}-width`);
+  else listTable.style.setProperty(`--${column}-width`, `${width}px`);
+  if (column === "path") listTable.classList.toggle("path-sized", width !== undefined);
+}
+
+function keepColumnWidth(column, width) {
+  setColumnWidth(column, width);
+  columnWidths[column] = width;
+  invoke("set_column_widths", { widths: columnWidths }).catch(showError);
+}
+
+function addColumnEdge(th) {
+  const column = th.dataset.column;
+  const edge = document.createElement("div");
+  edge.className = "column-edge";
+  let drag = null;
+  edge.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    edge.setPointerCapture(event.pointerId);
+    drag = { x: event.clientX, width: th.getBoundingClientRect().width, moved: false };
+    // Narrowing a column must not pull the list sideways under the pointer.
+    listTable.style.setProperty("--held-width", `${scroller.scrollLeft + scroller.clientWidth}px`);
+  });
+  edge.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    if (!(event.buttons & 1)) return edge.releasePointerCapture(event.pointerId); // released unseen
+    if (event.clientX !== drag.x) drag.moved = true;
+    if (drag.moved) setColumnWidth(column, drag.width + event.clientX - drag.x);
+  });
+  // However a drag ends, it ends here.
+  edge.addEventListener("lostpointercapture", () => {
+    // The width shown, which styles.css kept within its limits.
+    if (drag?.moved) keepColumnWidth(column, Math.round(th.getBoundingClientRect().width));
+    drag = null;
+    listTable.style.removeProperty("--held-width");
+  });
+  edge.addEventListener("dblclick", () => keepColumnWidth(column, undefined));
+  edge.addEventListener("mousedown", (event) => event.preventDefault()); // don't select text
+  // Using an edge is not a click on the header.
+  for (const type of ["click", "dblclick"]) edge.addEventListener(type, (event) => event.stopPropagation());
+  th.append(edge);
+}
+
+const columnHeads = [...tableHead.querySelectorAll("th[data-column]")];
+columnHeads.forEach(addColumnEdge);
+
+function showColumnWidths(widths) {
+  for (const { dataset } of columnHeads) {
+    columnWidths[dataset.column] = widths[dataset.column];
+    setColumnWidth(dataset.column, widths[dataset.column]);
+  }
+}
+
 function filtering() {
   return filters.search !== "" || filters.tags.length > 0 || filters.pack != null || filters.sound_type != null;
 }
@@ -2285,7 +2348,9 @@ rescanBtn.addEventListener("click", rescan);
 invoke("back_up_if_due").catch((err) => (statusEl.textContent = `Automatic Backup failed: ${err}`));
 
 (async () => {
-  showSettings(await invoke("get_settings"));
+  const settings = await invoke("get_settings");
+  showSettings(settings);
+  showColumnWidths(settings.column_widths);
   await loadSoundTypes();
   await showFilters(await invoke("library_filters"));
   refreshList();

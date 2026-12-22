@@ -1,6 +1,7 @@
 mod support;
 
 use sample_library_core::Core;
+use std::collections::BTreeMap;
 use support::LibraryFixture;
 
 #[test]
@@ -67,6 +68,55 @@ fn audio_cache_limit_defaults_to_500_mb_and_persists_across_restarts() {
     assert_eq!(
         reopened.get_settings().unwrap().audio_cache_limit,
         64 * 1024 * 1024
+    );
+}
+
+fn widths(columns: &[(&str, u32)]) -> BTreeMap<String, u32> {
+    columns.iter().map(|(c, w)| (c.to_string(), *w)).collect()
+}
+
+#[test]
+fn column_widths_persist_across_restarts_and_rescans() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let library = LibraryFixture::typical();
+
+    {
+        let core = Core::open(data_dir.path()).unwrap();
+        assert_eq!(core.get_settings().unwrap().column_widths, widths(&[]));
+        core.set_library_root(library.root()).unwrap();
+        core.set_column_widths(&widths(&[("name", 300), ("path", 512)]))
+            .unwrap();
+        core.set_column_widths(&widths(&[("name", 420)])).unwrap();
+        core.rescan().unwrap();
+    }
+
+    let reopened = Core::open(data_dir.path()).unwrap();
+    assert_eq!(
+        reopened.get_settings().unwrap().column_widths,
+        widths(&[("name", 420)])
+    );
+}
+
+#[test]
+fn damaged_column_widths_are_dropped_and_the_sound_ones_kept() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let core = Core::open(data_dir.path()).unwrap();
+    let stored = |value: &str| {
+        rusqlite::Connection::open(data_dir.path().join("catalog.sqlite"))
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO settings VALUES ('column_widths', ?1)",
+                [value],
+            )
+            .unwrap();
+        core.get_settings().unwrap().column_widths
+    };
+
+    assert_eq!(stored(r#"{"name": 30"#), widths(&[]));
+    assert_eq!(stored("[300]"), widths(&[]));
+    assert_eq!(
+        stored(r#"{"name": "wide", "type": -5, "tags": null, "path": 512}"#),
+        widths(&[("path", 512)])
     );
 }
 

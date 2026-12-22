@@ -9,7 +9,7 @@ use sample_library_core::{
     ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPreview, UploadSource,
     UploadSummary, UserTagCount, Waveform,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -247,6 +247,14 @@ fn set_preview_volume(core: State<'_, SharedCore>, volume: f64) -> Result<(), St
 #[tauri::command]
 fn set_audio_cache_limit(core: State<'_, SharedCore>, bytes: u64) -> Result<(), String> {
     with_core(&core, |c| c.set_audio_cache_limit(bytes))
+}
+
+#[tauri::command]
+fn set_column_widths(
+    core: State<'_, SharedCore>,
+    widths: BTreeMap<String, u32>,
+) -> Result<(), String> {
+    with_core(&core, |c| c.set_column_widths(&widths))
 }
 
 /// `ids` are Sample identities, as listed by `list_samples`.
@@ -660,6 +668,7 @@ fn main() {
             preview_file,
             set_preview_volume,
             set_audio_cache_limit,
+            set_column_widths,
             check_samples,
             check_matching,
             uncheck_matching,

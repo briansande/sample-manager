@@ -30,6 +30,7 @@ pub use crates::{Crate, CrateSample};
 pub use import::{ImportSummary, Unmatched};
 use preview::PreviewCache;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 pub use upload::{
     FailedUpload, PlannedFile, SoundTypeCount, UploadJob, UploadPlan, UploadPreview,
@@ -124,6 +125,9 @@ pub struct Settings {
     /// Where Backups are written, created when first needed. `None` if the PC
     /// has no Documents folder for the default and the user has chosen none.
     pub backup_folder: Option<PathBuf>,
+    /// The Sample list's column widths in pixels, by column; a column left at
+    /// its default has none. They suit this PC's screen, so Backups leave them out.
+    pub column_widths: BTreeMap<String, u32>,
 }
 
 /// One Sample as listed in the Library view.
@@ -470,6 +474,7 @@ impl Core {
             skip_list: self.catalog.skip_list()?,
             card: self.catalog.card_choice()?,
             backup_folder: self.backup_folder()?,
+            column_widths: self.catalog.column_widths()?,
         })
     }
 
@@ -536,6 +541,11 @@ impl Core {
     pub fn set_audio_cache_limit(&self, bytes: u64) -> Result<()> {
         self.catalog.set_audio_cache_limit(bytes)?;
         self.preview.evict_audio(bytes)
+    }
+
+    /// Replace the Sample list's column widths.
+    pub fn set_column_widths(&self, widths: &BTreeMap<String, u32>) -> Result<()> {
+        self.catalog.set_column_widths(widths)
     }
 
     pub fn set_library_root(&self, root: &Path) -> Result<()> {

@@ -318,7 +318,10 @@ h2 { font-family: var(--font); }
 
 /* --- Main: bars above the list ---------------------------------------------------- */
 
-main { flex: 1; overflow: auto; min-width: 0; }
+/* The vertical scrollbar is always there because cqi units ignore one that comes and goes. */
+main { flex: 1; overflow: auto scroll; min-width: 0; container-type: inline-size; }
+/* Only the list scrolls sideways, not what is around it. */
+main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: sticky; left: 0; }
 .checks, .bulk-tag, .crate-view {
   display: flex;
   align-items: center;
@@ -341,12 +344,30 @@ main { flex: 1; overflow: auto; min-width: 0; }
 
 /* --- The Sample list ----------------------------------------------------------- */
 
-.library { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.library .col-check { width: 34px; }
-.library .col-name { width: 28%; }
-.library .col-type { width: 7.5em; }
-.library .col-pack { width: 16%; }
-.library .col-tags { width: 20%; }
+/* Each column is as wide as the user made it (--*-width, set by main.js) or its
+   default, within limits that also hold for a stored width. The defaults fill
+   the window, less a pixel so that rounding never makes the list scroll. */
+.library {
+  --max: 4000px;
+  --check: 34px;
+  --name: clamp(80px, var(--name-width, 28cqi), var(--max));
+  --type: clamp(70px, var(--type-width, 7.5em), var(--max));
+  --pack: clamp(60px, var(--pack-width, 16cqi), var(--max));
+  --tags: clamp(60px, var(--tags-width, 20cqi), var(--max));
+  --path: clamp(60px, var(--path-width, calc(36cqi - 34px - 7.5em - 1px)), var(--max));
+  width: max(100%, var(--held-width, 0px), var(--check) + var(--name) + var(--type) + var(--pack) + var(--tags) + var(--path));
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.library .col-check { width: var(--check); }
+.library .col-name { width: var(--name); }
+.library .col-type { width: var(--type); }
+.library .col-pack { width: var(--pack); }
+.library .col-tags { width: var(--tags); }
+/* What the columns leave of the window goes to Path, or stays empty once Path has a width. */
+.library .col-rest { width: 0; }
+.library.path-sized .col-path { width: var(--path); }
+.library.path-sized .col-rest { width: auto; }
 .library th {
   position: sticky;
   top: 0;
@@ -361,7 +382,21 @@ main { flex: 1; overflow: auto; min-width: 0; }
   text-transform: lowercase;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.column-edge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 100%;
+  border-right: 1px solid var(--border-strong);
+  cursor: col-resize;
+  touch-action: none;
+}
+.column-edge:hover { border-right: 2px solid var(--accent); }
 .library td {
   height: var(--row-height);
   padding: 0 var(--space-3);

@@ -4,6 +4,7 @@ use sample_library_core::{
     BackupDescription, CardChoice, Core, Crate, Error, LocalTime, SoundType, Tag, TagSource,
     TagTarget,
 };
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
@@ -512,6 +513,25 @@ fn unchanged_choices_make_no_automatic_backup() {
     core.back_up_now(&at("2026-07-03 08:00:00")).unwrap();
     let changed = core.back_up_if_due(&at("2026-07-03 09:00:00")).unwrap();
     assert!(changed.is_some());
+}
+
+#[test]
+fn column_widths_are_not_backed_up_and_a_restore_leaves_them_alone() {
+    let pc = Pc::new();
+    let core = pc.open();
+    core.create_crate("Kit").unwrap();
+    let backup = core
+        .back_up_if_due(&at("2026-07-01 09:00:00"))
+        .unwrap()
+        .unwrap();
+
+    let wide = BTreeMap::from([("name".to_string(), 420)]);
+    core.set_column_widths(&wide).unwrap();
+    let due = core.back_up_if_due(&at("2026-07-02 09:00:00")).unwrap();
+    assert_eq!(due, None);
+
+    core.restore(&backup, &at("2026-07-02 10:00:00")).unwrap();
+    assert_eq!(core.get_settings().unwrap().column_widths, wide);
 }
 
 #[test]

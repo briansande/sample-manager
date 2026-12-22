@@ -23,6 +23,7 @@ const SKIP_LIST: &str = "skip_list";
 const CARD_VOLUME_ID: &str = "card_volume_id";
 const CARD_LABEL: &str = "card_label";
 const BACKUP_FOLDER: &str = "backup_folder";
+const COLUMN_WIDTHS: &str = "column_widths";
 
 /// The settings a Backup holds; `None` where the user has not set one, so that
 /// a Restore puts it back to its default.
@@ -447,6 +448,23 @@ impl Catalog {
 
     pub fn set_backup_folder(&self, folder: &Path) -> Result<()> {
         Self::set_setting(&self.conn, BACKUP_FOLDER, &folder.to_string_lossy())
+    }
+
+    /// The Sample list's column widths, without any that are damaged.
+    pub fn column_widths(&self) -> Result<BTreeMap<String, u32>> {
+        let stored: BTreeMap<String, serde_json::Value> = self
+            .setting(COLUMN_WIDTHS)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        Ok(stored
+            .into_iter()
+            .filter_map(|(column, width)| Some((column, width.as_u64()?.try_into().ok()?)))
+            .collect())
+    }
+
+    pub fn set_column_widths(&self, widths: &BTreeMap<String, u32>) -> Result<()> {
+        let widths = serde_json::to_string(widths).expect("widths serialise");
+        Self::set_setting(&self.conn, COLUMN_WIDTHS, &widths)
     }
 
     pub fn library_root(&self) -> Result<Option<PathBuf>> {
