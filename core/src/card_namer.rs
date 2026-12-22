@@ -2,6 +2,8 @@
 //! for the Card, readable on the M8's screen. It is applied once, at Upload;
 //! a name on the Card is never recomputed (ADR 0001).
 
+use std::collections::{HashMap, HashSet};
+
 /// Filler that says nothing on the Card, stripped from Pack and Sample names
 /// (whole words, any case). Longer phrases first.
 const FILLER: &[&[&str]] = &[&["samples", "from", "mars"], &["from", "mars"]];
@@ -14,24 +16,50 @@ const STEM_MAX: usize = 20;
 /// word needs more.
 const PREFIX_MAX: usize = 8;
 
-/// The Card file name for a Sample: a short Pack prefix, then the Sample's
-/// cleaned name, then `.wav`. `taken` says whether a file name (any case) is
-/// already used in the target folder; a taken name gets a numeric suffix
-/// (`-2`, `-3`, …).
-pub(crate) fn card_name(pack: &str, sample_name: &str, taken: impl Fn(&str) -> bool) -> String {
-    let stem = stem(pack, sample_name);
-    let file = |stem: String| format!("{stem}.wav");
-    let first = file(shorten(&stem, STEM_MAX));
-    if !taken(&first) {
-        return first;
+/// The file names used in one Sound Type folder, and the claiming of new ones.
+#[derive(Default)]
+pub(crate) struct FolderNames {
+    /// Lower-cased, since the Card's file system ignores case.
+    taken: HashSet<String>,
+    /// For a shortened name and a number of digits, the lowest numeric suffix
+    /// not tried yet, so that thousands of alike names don't each try them all.
+    next_suffix: HashMap<(String, u32), usize>,
+}
+
+impl FolderNames {
+    pub fn take(&mut self, file_name: &str) {
+        self.taken.insert(file_name.to_lowercase());
     }
-    (2..)
-        .map(|n| {
-            let suffix = format!("-{n}");
-            file(shorten(&stem, STEM_MAX - suffix.len()) + &suffix)
-        })
-        .find(|name| !taken(name))
-        .expect("some suffix is free")
+
+    /// The Card file name for a Sample: a short Pack prefix, then the Sample's
+    /// cleaned name, then `.wav`. A name already used in the folder (any case)
+    /// gets a numeric suffix (`-2`, `-3`, …).
+    pub fn claim(&mut self, pack: &str, sample_name: &str) -> String {
+        let stem = stem(pack, sample_name);
+        let first = format!("{}.wav", shorten(&stem, STEM_MAX));
+        if self.taken.insert(first.to_lowercase()) {
+            return first;
+        }
+        (1..)
+            .find_map(|digits| self.claim_suffixed(&stem, digits))
+            .expect("some suffix is free")
+    }
+
+    fn claim_suffixed(&mut self, stem: &str, digits: u32) -> Option<String> {
+        let short = shorten(stem, STEM_MAX - 1 - digits as usize);
+        let next = self
+            .next_suffix
+            .entry((short.to_lowercase(), digits))
+            .or_insert(10usize.pow(digits - 1).max(2));
+        while *next < 10usize.pow(digits) {
+            let name = format!("{short}-{next}.wav");
+            *next += 1;
+            if self.taken.insert(name.to_lowercase()) {
+                return Some(name);
+            }
+        }
+        None
+    }
 }
 
 /// The full, unshortened name: prefix plus the Sample's words, leaving out
@@ -287,24 +315,19 @@ mod tests {
 
     #[test]
     fn card_names_stay_within_20_characters_before_wav() {
-        let taken = |n: &str| !n.ends_with("-12.wav");
         for pack in REAL_PACK_GROUPS.into_iter().chain(["Juno106 Super Pads"]) {
             for name in ["Shimmering Glass Evolving Pad 03", "Kick"] {
-                for card in [
-                    card_name(pack, name, |_| false),
-                    card_name(pack, name, taken),
-                ] {
+                let mut names = FolderNames::default();
+                let cards: Vec<String> = (0..12).map(|_| names.claim(pack, name)).collect();
+                for card in &cards {
                     let stem = card.strip_suffix(".wav").unwrap();
                     assert!(stem.len() <= 20, "{card:?} from {pack:?}");
                 }
+                assert!(cards[11].ends_with("-12.wav"), "{:?}", cards[11]);
             }
         }
         assert_eq!(
-            card_name(
-                "MPC2000 Snacks From Mars",
-                "Shimmering Glass Pad 03",
-                |_| false
-            ),
+            FolderNames::default().claim("MPC2000 Snacks From Mars", "Shimmering Glass Pad 03"),
             "MPC2000S Shimmeri 03.wav"
         );
     }

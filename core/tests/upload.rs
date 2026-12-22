@@ -1,6 +1,10 @@
 mod support;
 
-use sample_library_core::{Core, Error, SoundType, UploadProgress, UploadSource, UploadedFile};
+use sample_library_core::{
+    Core, Error, SoundType, SoundTypeCount, UploadPreview, UploadProgress, UploadSource,
+    UploadedFile,
+};
+use std::cell::Cell;
 use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, CLUSTER, GB};
 use tempfile::TempDir;
 
@@ -294,9 +298,9 @@ fn an_upload_that_does_not_fit_is_refused_and_writes_nothing() {
     let s = setup(LibraryFixture::typical());
     s.core.check_samples(&ids(&[KICK, HAT])).unwrap();
     let plan = s.core.plan_upload(&UploadSource::Checked).unwrap();
-    // Two files, the new LIB, KICK and HAT folders and the record file: one
-    // cluster each.
-    assert_eq!(plan.bytes_needed, 6 * CLUSTER);
+    // Two files, the new LIB, KICK and HAT folders, the Record file and the
+    // list of additions beside it: one cluster each.
+    assert_eq!(plan.bytes_needed, 7 * CLUSTER);
     s.drives
         .mount(M8, "M8", s.card.root(), plan.bytes_needed - 1);
     let card_before = tree_hash(s.card.root());
@@ -304,7 +308,7 @@ fn an_upload_that_does_not_fit_is_refused_and_writes_nothing() {
     let result = s.core.upload(&UploadSource::Checked);
 
     assert!(
-        matches!(result, Err(Error::CardFull { needed, free }) if needed == 6 * CLUSTER && free == 6 * CLUSTER - 1)
+        matches!(result, Err(Error::CardFull { needed, free }) if needed == 7 * CLUSTER && free == 7 * CLUSTER - 1)
     );
     assert_eq!(tree_hash(s.card.root()), card_before);
     assert!(!s.card.root().join("LIB").exists());
@@ -380,4 +384,201 @@ fn uploading_needs_the_card_plugged_in() {
     let result = s.core.upload(&UploadSource::Checked);
 
     assert!(matches!(result, Err(Error::CardNotPlugged(label)) if label == "M8"));
+}
+
+fn pack(pack_group: &str) -> UploadSource {
+    UploadSource::Pack {
+        pack_group: pack_group.to_string(),
+        leave_out: Vec::new(),
+    }
+}
+
+#[test]
+fn uploading_a_pack_copies_every_sample_of_that_pack_group_and_no_other() {
+    // Two Packs named alike, one of them with a Multisample.
+    let library = LibraryFixture::empty()
+        .with_multisample_sets()
+        .wav("Other/Synth From Mars/Toms/Tom 01.wav", WavFormat::MONO_16);
+    let s = setup(library);
+    s.core
+        .check_samples(&ids(&["Other/Synth From Mars/Toms/Tom 01.wav"]))
+        .unwrap();
+    let techno = s.core.create_crate("Techno").unwrap();
+    let checks_before = s.core.checked_samples().unwrap();
+
+    let summary = s.core.upload(&pack("Vendor/Synth From Mars")).unwrap();
+
+    assert_eq!(summary.added.len(), 11);
+    assert!(summary
+        .added
+        .iter()
+        .all(|f| f.sample_id.starts_with("Vendor/Synth From Mars/")
+            && f.card_path.starts_with("/LIB/SYNTH/")));
+    assert!(!s.card.root().join("LIB/TOM").exists());
+    assert_eq!(s.core.checked_samples().unwrap(), checks_before);
+    assert_eq!(s.core.list_crates().unwrap(), vec![techno]);
+
+    let other = s.core.upload(&pack("Other/Synth From Mars")).unwrap();
+    assert_eq!(card_paths(&other), vec!["/LIB/TOM/Synth Tom 01.wav"]);
+}
+
+#[test]
+fn a_pack_the_library_does_not_have_is_refused() {
+    let s = setup(LibraryFixture::typical());
+    let result = s.core.upload(&pack("Vendor/Gone"));
+    assert!(matches!(result, Err(Error::UnknownPack(p)) if p == "Vendor/Gone"));
+}
+
+fn count(sound_type: SoundType, to_copy: usize) -> SoundTypeCount {
+    SoundTypeCount {
+        sound_type,
+        to_copy,
+    }
+}
+
+#[test]
+fn the_preview_of_a_pack_matches_what_is_then_copied() {
+    let s = setup(LibraryFixture::typical());
+    s.core.set_sound_type(KICK_2, Some(SoundType::Tom)).unwrap();
+    s.core.check_samples(&ids(&[HAT])).unwrap();
+    s.core.upload(&UploadSource::Checked).unwrap();
+
+    let preview = s
+        .core
+        .preview_upload(&pack("Vendor/808 From Mars"))
+        .unwrap();
+
+    assert_eq!(
+        preview,
+        UploadPreview {
+            to_copy: 2,
+            skipped: 1,
+            // Two files, the KICK and TOM folders, the Record file and the
+            // list of additions beside it.
+            bytes_needed: 6 * CLUSTER,
+            free_bytes: GB,
+            fits: true,
+            sound_types: vec![
+                count(SoundType::Kick, 1),
+                count(SoundType::Hat, 0),
+                count(SoundType::Tom, 1),
+            ],
+        }
+    );
+    let summary = s.core.upload(&pack("Vendor/808 From Mars")).unwrap();
+    assert_eq!(
+        summary.added,
+        vec![
+            added(KICK, "/LIB/KICK/808 Kick 01.wav"),
+            added(KICK_2, "/LIB/TOM/808 Kick 02.wav"),
+        ]
+    );
+    assert_eq!(summary.skipped, ids(&[HAT]));
+}
+
+#[test]
+fn sound_types_left_out_are_not_counted_or_copied() {
+    let s = setup(LibraryFixture::typical());
+    let kicks_only = UploadSource::Pack {
+        pack_group: "Vendor/808 From Mars".to_string(),
+        leave_out: vec![SoundType::Hat],
+    };
+
+    let preview = s.core.preview_upload(&kicks_only).unwrap();
+
+    assert_eq!((preview.to_copy, preview.skipped), (2, 0));
+    // Two files, LIB and KICK, the Record file and its additions.
+    assert_eq!(preview.bytes_needed, 6 * CLUSTER);
+    assert_eq!(
+        preview.sound_types,
+        vec![count(SoundType::Kick, 2), count(SoundType::Hat, 1)]
+    );
+    let summary = s.core.upload(&kicks_only).unwrap();
+    assert_eq!(
+        summary.added,
+        vec![
+            added(KICK, "/LIB/KICK/808 Kick 01.wav"),
+            added(KICK_2, "/LIB/KICK/808 Kick 02.wav"),
+        ]
+    );
+    assert!(!s.card.root().join("LIB/HAT").exists());
+}
+
+#[test]
+fn the_preview_says_when_a_pack_does_not_fit() {
+    let s = setup(LibraryFixture::typical());
+    s.drives.mount(M8, "M8", s.card.root(), CLUSTER);
+
+    let preview = s
+        .core
+        .preview_upload(&pack("Vendor/808 From Mars"))
+        .unwrap();
+
+    assert_eq!((preview.fits, preview.free_bytes), (false, CLUSTER));
+    assert!(!s.card.root().join("LIB").exists());
+}
+
+#[test]
+fn a_cancelled_upload_keeps_what_it_copied_and_a_second_finishes_the_job() {
+    let s = setup(LibraryFixture::typical());
+    let done = Cell::new(0);
+
+    let summary = s
+        .core
+        .start_upload(&pack("Vendor/808 From Mars"))
+        .unwrap()
+        .run_until(|p| done.set(p.files_done), || done.get() == 1)
+        .unwrap();
+
+    assert!(summary.cancelled);
+    assert_eq!(summary.added, vec![added(HAT, "/LIB/HAT/808 CH 01.wav")]);
+    assert!(summary.failed.is_empty());
+    assert_eq!(recorded_ids(&s), ids(&[HAT]));
+    assert_eq!(lib_files(&s), ["HAT/808 CH 01.wav", "sample-library.json"]);
+
+    let second = s.core.upload(&pack("Vendor/808 From Mars")).unwrap();
+    assert!(!second.cancelled);
+    assert_eq!(
+        card_paths(&second),
+        vec!["/LIB/KICK/808 Kick 01.wav", "/LIB/KICK/808 Kick 02.wav"]
+    );
+    assert_eq!(second.skipped, ids(&[HAT]));
+    assert_eq!(recorded_ids(&s), ids(&[HAT, KICK, KICK_2]));
+}
+
+const KICK_2: &str = "Vendor/808 From Mars/WAV/Kicks/Kick 02.wav";
+
+/// Identities in `sample-library.json` itself.
+fn recorded_ids(s: &Setup) -> Vec<String> {
+    let bytes = std::fs::read(s.card.root().join("LIB/sample-library.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    record["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["sample_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Every file in the Managed Folder, in order.
+fn lib_files(s: &Setup) -> Vec<String> {
+    let lib = s.card.root().join("LIB");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&lib).unwrap() {
+        let path = entry.unwrap().path();
+        let inside = if path.is_dir() {
+            std::fs::read_dir(&path)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect()
+        } else {
+            vec![path]
+        };
+        files.extend(inside.iter().map(|p| {
+            let rel = p.strip_prefix(&lib).unwrap().to_string_lossy();
+            rel.replace('\\', "/")
+        }));
+    }
+    files.sort();
+    files
 }

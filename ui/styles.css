@@ -410,9 +410,8 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .pack-card {
   display: flex;
   flex-direction: column;
-  aspect-ratio: 1;
+  aspect-ratio: 1; /* taller if a long name needs it */
   min-width: 0;
-  overflow: hidden;
   padding: var(--space-3);
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
@@ -423,8 +422,10 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .pack-card.selected { background: var(--selected-bg); border-color: var(--accent); }
 .pack-card h3 { margin: 0; font-size: var(--font-size-heading); overflow-wrap: anywhere; }
 .pack-card .folder { margin-top: var(--space-1); overflow-wrap: anywhere; }
-.pack-card .foot { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-2); margin-top: auto; }
+.pack-card .foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-2); }
 .pack-card .counts { color: var(--text-muted); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
+.pack-card .on-card { color: var(--accent-soft-text); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
+.pack-card .foot button { padding: 0 var(--space-2); }
 .pack-card input[type="checkbox"] { width: 20px; height: 20px; }
 
 /* --- Card view ------------------------------------------------------------------- */
@@ -527,6 +528,27 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .confirm-dialog li { margin-bottom: var(--space-1); }
 .confirm-dialog ul:empty { display: none; }
 .confirm-buttons { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+/* Confirmation before a Pack is Uploaded */
+.upload-dialog { width: 34rem; border-color: var(--accent); }
+.upload-dialog .confirm-title { color: var(--accent); overflow-wrap: anywhere; }
+.upload-dialog fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+}
+.upload-dialog legend { padding: 0 var(--space-1); color: var(--text-muted); font-size: var(--font-size-small); }
+.upload-dialog label { display: flex; align-items: center; gap: var(--space-2); }
+.upload-dialog label.none { color: var(--text-faint); }
+.upload-dialog label .count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.upload-dialog dl { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-4); margin: 0 0 var(--space-3); }
+.upload-dialog dt { color: var(--text-muted); }
+.upload-dialog dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.upload-dialog p { margin: 0 0 var(--space-3); }
+.upload-dialog p:empty { display: none; }
 button.warning { background: var(--warning-soft); border-color: var(--warning); color: var(--warning); }
 
 /* --- Row menu (right-click on the Library list) --------------------------------- */

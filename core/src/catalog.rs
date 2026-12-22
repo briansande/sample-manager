@@ -218,7 +218,8 @@ impl Catalog {
     pub fn sample(&self, id: &str) -> Result<Option<SampleRow>> {
         Ok(self
             .conn
-            .query_row(&format!("{SAMPLE_ROW} WHERE s.id = ?1"), [id], sample_row)
+            .prepare_cached(&format!("{SAMPLE_ROW} WHERE s.id = ?1"))?
+            .query_row([id], sample_row)
             .optional()?)
     }
 
@@ -249,11 +250,10 @@ impl Catalog {
 
     /// The size in bytes of the Version at a Library-relative path, as last scanned.
     pub fn version_size(&self, path: &str) -> Result<u64> {
-        Ok(self.conn.query_row(
-            "SELECT file_size FROM versions WHERE path = ?1",
-            [path],
-            |r| r.get(0),
-        )?)
+        Ok(self
+            .conn
+            .prepare_cached("SELECT file_size FROM versions WHERE path = ?1")?
+            .query_row([path], |r| r.get(0))?)
     }
 
     pub fn choose_version(&self, sample_id: &str, path: &str) -> Result<()> {
@@ -293,9 +293,8 @@ impl Catalog {
     fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
-            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
-                r.get(0)
-            })
+            .prepare_cached("SELECT value FROM settings WHERE key = ?1")?
+            .query_row([key], |r| r.get(0))
             .optional()?)
     }
 

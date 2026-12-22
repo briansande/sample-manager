@@ -306,12 +306,12 @@ impl Catalog {
     /// The Sound Type the Auto Tagger inferred for a Sample, and the user's
     /// override if they made one.
     pub fn sound_type_choice(&self, id: &str) -> Result<(SoundType, Option<SoundType>)> {
-        let (inferred, chosen): (Option<String>, Option<String>) = self.conn.query_row(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT (SELECT sound_type FROM sound_types WHERE sample_id = ?1),
                     (SELECT sound_type FROM sound_type_overrides WHERE sample_id = ?1)",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let (inferred, chosen): (Option<String>, Option<String>) =
+            stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let parse = |name: Option<String>| name.as_deref().and_then(SoundType::from_name);
         Ok((parse(inferred).unwrap_or(SoundType::Other), parse(chosen)))
     }
@@ -366,6 +366,32 @@ impl Catalog {
             pack.shared_name_folder = Some(folder.to_string());
         }
         Ok(packs)
+    }
+
+    /// Identities of every Sample of a Pack-group, in order.
+    pub fn pack_group_samples(&self, pack_group: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM samples WHERE pack_group = ?1 ORDER BY id")?;
+        let ids = stmt
+            .query_map([pack_group], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+
+    /// How many of these Samples each Pack-group has, by its path. Those not in
+    /// the Library are not counted.
+    pub fn count_by_pack_group(&self, sample_ids: &[String]) -> Result<HashMap<String, usize>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT pack_group, COUNT(*) FROM samples
+             WHERE id IN (SELECT value FROM json_each(?1)) AND pack_group <> ''
+             GROUP BY pack_group",
+        )?;
+        let ids = serde_json::to_string(sample_ids).expect("strings serialise");
+        let counts = stmt
+            .query_map([ids], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(counts)
     }
 
     /// The Tags, Packs and Sound Types the Library's Samples have, for the

@@ -68,17 +68,24 @@ impl Core {
     /// Card must be chosen and plugged in. Reads only.
     pub fn card_contents(&self) -> Result<CardContents> {
         let card = self.plugged_in_card()?;
-        let record = CardRecord::read(&card.root)?;
         let mut on_disk = managed_files(&card.root)?;
+        let record = CardRecord::read(&card.root)?;
         let mut files: Vec<CardFile> = record
             .files
             .iter()
             .map(|file| {
-                let found = on_disk.remove(&file.card_path.to_lowercase());
+                let found = match on_disk.remove(&file.card_path.to_lowercase()) {
+                    Some((_, size)) => Some(size),
+                    // A running Upload may have put it there since the listing.
+                    None => std::fs::metadata(on_card(&card.root, &file.card_path))
+                        .ok()
+                        .filter(|m| m.is_file())
+                        .map(|m| m.len()),
+                };
                 CardFile {
                     name: file_name(&file.card_path).to_string(),
                     card_path: file.card_path.clone(),
-                    size: found.as_ref().map_or(file.size, |(_, size)| *size),
+                    size: found.unwrap_or(file.size),
                     state: match found {
                         Some(_) => CardFileState::Present,
                         None => CardFileState::Missing,
@@ -121,6 +128,13 @@ impl Core {
         })
     }
 
+    /// How many Samples of each Pack-group are on the Card now, by
+    /// [`PackGroup::path`](crate::PackGroup::path), leaving out Pack-groups with
+    /// none. Empty while the Card is unplugged.
+    pub fn packs_on_card(&self) -> Result<HashMap<String, usize>> {
+        self.catalog.count_by_pack_group(&self.samples_on_card()?)
+    }
+
     /// Identities of the Samples on the Card now (recorded and present), in
     /// order, for the Library view's marker. None while the Card is unplugged.
     pub fn samples_on_card(&self) -> Result<Vec<String>> {
@@ -156,8 +170,8 @@ impl Core {
     /// Refused, changing nothing, if any is not in the Managed Folder.
     pub fn remove_from_card(&self, card_paths: &[String]) -> Result<()> {
         let card = self.plugged_in_card()?;
-        let mut record = CardRecord::read(&card.root)?;
         let on_disk = managed_files(&card.root)?;
+        let record = CardRecord::read(&card.root)?;
         let recorded: HashSet<String> = record
             .files
             .iter()
@@ -169,6 +183,9 @@ impl Core {
         }) {
             return Err(Error::NotInManagedFolder(stranger.clone()));
         }
+        // Before anything is erased, so that what an interrupted Upload left
+        // beside the Record file cannot bring a removed file back into it.
+        let record = CardRecord::settle(&card.root)?;
         let mut gone = Vec::new();
         for path in card_paths {
             if let Some((found, _)) = on_disk.get(&path.to_lowercase()) {
@@ -184,7 +201,7 @@ impl Core {
     }
 }
 
-/// Every file in the Managed Folder but the record file, keyed by its Card
+/// Every file in the Managed Folder but the app's own, keyed by its Card
 /// path lower-cased (the Card's file system ignores case): its Card path and size.
 pub(crate) fn managed_files(card_root: &Path) -> Result<HashMap<String, (String, u64)>> {
     let mut found = HashMap::new();

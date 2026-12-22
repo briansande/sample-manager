@@ -12,9 +12,9 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
 - **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags.
 - **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows).
-- **Packs at a glance.** The Pack view shows every Pack as a card. Check a whole Pack with one click, or double-click to open it.
+- **Packs at a glance.** The Pack view shows every Pack as a card. Check a whole Pack with one click, Upload it straight to the Card, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together.
-- **Upload to the M8.** Checked Samples or a whole Crate are copied into `/LIB/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working.
+- **Upload to the M8.** Checked Samples, a whole Crate or a whole Pack are copied into `/LIB/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. A running Upload can be cancelled; Uploading again copies the rest.
 - **See what is on the Card.** The Card view reads the Card fresh and shows where each file came from. It flags files that were deleted on the M8 (*missing*) or put there by hand (*unrecognised*).
 - **Import from a script or agent.** An Import file (JSON) can tag Samples and build Crates in bulk. See [docs/import-format.md](docs/import-format.md).
 
@@ -24,7 +24,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 2. Browse, search and filter. Click a row to hear it.
 3. Tick the box on the rows you want, or build a Crate.
 4. Under **M8 Card**, press **Choose…** and pick the SD card's drive. The app recognises it by its volume, so it is found again whatever drive letter Windows gives it next time.
-5. Press **Upload checked to Card**, or **Upload this Crate to Card** from a Crate.
+5. Press **Upload checked to Card**, or **Upload this Crate to Card** from a Crate. For a whole Pack, press **Upload…** on its card in the Pack view: it shows how many Samples of each Sound Type it would copy and the space they need, and you can untick the Sound Types you don't want.
 
 ### Working on many rows at once
 

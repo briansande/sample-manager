@@ -624,19 +624,19 @@ samplesEl.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   const target = event.target;
   const typing = target.matches?.("input:not([type=range]):not([type=checkbox]), textarea, select");
-  if (typing) return;
+  if (typing || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") {
-    if (rowMenuEl.hidden && !confirmDialogEl.open) clearSelection(); // else Escape closes those first
+    if (rowMenuEl.hidden) clearSelection(); // else Escape closes that first
     return;
   }
   if (packView) {
-    if (event.key === "Enter" && !target.matches?.("button, summary") && !confirmDialogEl.open) openHighlightedPack();
+    if (event.key === "Enter" && !target.matches?.("button, summary")) openHighlightedPack();
     return;
   }
   if (cardView && event.key !== " ") return; // the arrows move through the Library list, hidden here
   if (event.key.toLowerCase() === "a" && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
-    if (!confirmDialogEl.open) selectAll();
+    selectAll();
     return;
   }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -673,7 +673,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault(); // don't scroll, and don't press a focused button
     replayOrStop();
   } else if (event.key.toLowerCase() === "c" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    if (!event.repeat && !confirmDialogEl.open) toggleCurrentCheck();
+    if (!event.repeat) toggleCurrentCheck();
   }
 });
 
@@ -1596,6 +1596,7 @@ let packView = false;
 let openedPack = null;
 let packGroups = [];
 let highlightedPack = null; // by path
+let packsOnCard = {}; // how many Samples of each Pack-group, by path
 // Kept while a Pack is open, so going back finds the cards as they were.
 let packSearch = "";
 let packScroll = 0;
@@ -1615,6 +1616,7 @@ async function showPacks() {
   searchEl.value = packSearch;
   drawPacks();
   if (packGroups.length === 0) noPacksEl.hidden = true; // not known until the core answers
+  refreshPacksOnCard().catch(showError);
   scroller.scrollTop = packScroll;
   const found = await invoke("pack_groups");
   if (packView) {
@@ -1680,9 +1682,12 @@ function packCard(pack) {
   const folder = document.createElement("span");
   folder.className = "folder hint";
   folder.textContent = packFolder(pack);
+  const onCardEl = document.createElement("span");
+  onCardEl.className = "on-card";
+  showPackOnCard(onCardEl, pack);
   const foot = document.createElement("div");
   foot.className = "foot";
-  const counts = document.createElement("span");
+  const counts = document.createElement("div");
   counts.className = "counts";
   counts.textContent = `${plural(pack.sample_count, "Sample")} · ${plural(pack.row_count, "row")}`;
   const box = document.createElement("input");
@@ -1690,14 +1695,43 @@ function packCard(pack) {
   box.setAttribute("aria-label", `Check every Sample of ${pack.name}`);
   showPackCheck(box, pack);
   box.addEventListener("change", () => checkPack(pack.path, box.checked).catch(showError));
-  foot.append(counts, box);
-  li.append(name, folder, foot);
+  const uploadBtn = document.createElement("button");
+  uploadBtn.type = "button";
+  uploadBtn.textContent = "Upload…";
+  uploadBtn.title = `Upload every Sample of ${pack.name} to the Card`;
+  uploadBtn.disabled = uploading;
+  uploadBtn.addEventListener("click", () => uploadPack(pack).catch(showError));
+  foot.append(uploadBtn, box);
+  li.append(name, folder, counts, onCardEl, foot);
   return li;
 }
 
 function showPackCheck(box, pack) {
   box.checked = pack.checked_count === pack.sample_count;
   box.indeterminate = pack.checked_count > 0 && !box.checked;
+}
+
+function showPackOnCard(el, pack) {
+  const n = packsOnCard[pack.path] ?? 0;
+  if (n === 0) el.textContent = "";
+  else if (n === pack.sample_count) el.textContent = "all on Card";
+  else el.textContent = `${n.toLocaleString()} of ${pack.sample_count.toLocaleString()} on Card`;
+}
+
+/** Read what is on the Card again and show it on the cards, leaving them in place. */
+async function refreshPacksOnCard() {
+  try {
+    packsOnCard = await invoke("packs_on_card");
+  } catch (err) {
+    packsOnCard = {};
+    throw err;
+  } finally {
+    const byPath = new Map(packGroups.map((p) => [p.path, p]));
+    for (const card of packCardsEl.children) {
+      const pack = byPath.get(card.dataset.path);
+      if (pack) showPackOnCard(card.querySelector(".on-card"), pack);
+    }
+  }
 }
 
 async function checkPack(path, on) {
@@ -1728,7 +1762,7 @@ function highlightPack(event) {
 packCardsEl.addEventListener("click", highlightPack);
 packCardsEl.addEventListener("focusin", highlightPack);
 packCardsEl.addEventListener("dblclick", (event) => {
-  if (event.target.closest(".pack-card") && !event.target.matches("input")) openHighlightedPack();
+  if (event.target.closest(".pack-card") && !event.target.matches("input, button")) openHighlightedPack();
 });
 showPacksBtn.addEventListener("click", () => {
   showPacksBtn.blur(); // so Enter opens the highlighted Pack
@@ -1748,6 +1782,8 @@ const useDriveBtn = document.getElementById("use-drive");
 const uploadStatusEl = document.getElementById("upload-status");
 const uploadCheckedBtn = document.getElementById("upload-checked");
 const uploadCrateBtn = document.getElementById("upload-crate");
+const uploadPackBtn = document.getElementById("upload-pack");
+const cancelUploadBtn = document.getElementById("cancel-upload");
 let uploading = false;
 
 function driveName(drive) {
@@ -1788,38 +1824,138 @@ async function useDrive() {
   drivePickerEl.hidden = useDriveBtn.hidden = true;
   showSettings(await invoke("get_settings"));
   await refreshCard();
+  await refreshOnCard();
 }
+
+const FAILURES_SHOWN = 5;
 
 function describeUpload(summary) {
-  const parts = [`${summary.added.length} added`, `${summary.skipped.length} skipped (already on the Card)`, `${summary.failed.length} failed`];
-  const failures = summary.failed.map((f) => `${f.sample_id}: ${f.reason}`);
-  return [`Upload done: ${parts.join(", ")}.`, ...failures].join(" ");
+  const count = (list) => list.length.toLocaleString();
+  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already on the Card), ${count(summary.failed)} failed`;
+  const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `${f.sample_id}: ${f.reason}`);
+  const more = summary.failed.length - failures.length;
+  if (more > 0) failures.push(`and ${more.toLocaleString()} more.`);
+  return [`Upload ${summary.cancelled ? "cancelled" : "done"}: ${parts}.`, ...failures].join(" ");
 }
 
-/** Upload `source` (`{ kind: "checked" }` or `{ kind: "crate", crate_id }`) to the Card. */
+function setUploading(on) {
+  uploading = on;
+  for (const btn of [uploadCheckedBtn, uploadCrateBtn, uploadPackBtn, ...packCardsEl.querySelectorAll("button")]) {
+    btn.disabled = on;
+  }
+  cancelUploadBtn.hidden = !on;
+  cancelUploadBtn.disabled = false;
+}
+
+/** Upload `source` (an `UploadSource` of the core, such as `{ kind: "checked" }`) to the Card. */
 async function upload(source) {
-  uploading = uploadCheckedBtn.disabled = uploadCrateBtn.disabled = true;
+  setUploading(true);
   uploadStatusEl.textContent = "Uploading…";
   try {
     uploadStatusEl.textContent = describeUpload(await invoke("upload", { source }));
   } catch (err) {
     uploadStatusEl.textContent = `Upload refused: ${err}`;
   } finally {
-    uploading = uploadCrateBtn.disabled = false;
+    setUploading(false);
     await refreshChecks();
     await refreshCard();
     await refreshOnCard();
+    if (cardView) await showCardContents();
   }
 }
 
+// --- Confirming a Pack's Upload ---------------------------------------------------
+
+const uploadDialogEl = document.getElementById("upload-dialog");
+const uploadOkBtn = document.getElementById("upload-ok");
+const uploadTypesEl = document.getElementById("upload-sound-types");
+const uploadReasonEl = document.getElementById("upload-reason");
+// The Pack the dialog is about, as an `UploadSource`.
+let packSource = null;
+let previewAsked = 0;
+
+async function uploadPack(pack) {
+  packSource = { kind: "pack", pack_group: pack.path, leave_out: [] };
+  document.getElementById("upload-title").textContent = `Upload ${pack.name} to the Card`;
+  document.getElementById("upload-folder").textContent = packFolder(pack);
+  uploadTypesEl.hidden = document.getElementById("upload-totals").hidden = true;
+  uploadTypesEl.querySelectorAll("label").forEach((label) => label.remove());
+  uploadDialogEl.returnValue = "";
+  uploadDialogEl.showModal();
+  const closed = new Promise((resolve) => uploadDialogEl.addEventListener("close", resolve, { once: true }));
+  previewPackUpload().then(() => {
+    if (!uploadOkBtn.disabled) uploadOkBtn.focus();
+  });
+  await closed;
+  previewAsked++; // drops an answer still on its way
+  if (uploadDialogEl.returnValue === "ok") await upload(packSource);
+}
+
+/** Show what the Upload would do now; it can be started only once that is known. */
+async function previewPackUpload() {
+  const asked = ++previewAsked;
+  uploadOkBtn.disabled = true;
+  if (uploadTypesEl.hidden) uploadReasonEl.textContent = "Reading the Card…";
+  let preview;
+  try {
+    preview = await invoke("preview_upload", { source: packSource });
+  } catch (err) {
+    if (asked === previewAsked) uploadReasonEl.textContent = `Can't Upload: ${err}`;
+    return;
+  }
+  if (asked !== previewAsked) return;
+  if (uploadTypesEl.hidden) uploadTypesEl.append(...preview.sound_types.map(uploadTypeLabel));
+  uploadTypesEl.hidden = document.getElementById("upload-totals").hidden = false;
+  document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "Sample");
+  document.getElementById("upload-skipped").textContent = plural(preview.skipped, "Sample");
+  document.getElementById("upload-needed").textContent = formatSize(preview.bytes_needed);
+  document.getElementById("upload-free").textContent = formatSize(preview.free_bytes);
+  uploadReasonEl.textContent = whyNoUpload(preview);
+  uploadOkBtn.disabled = uploadReasonEl.textContent !== "";
+}
+
+function whyNoUpload(preview) {
+  if (!preview.fits) return `Not enough room: it needs ${formatSize(preview.bytes_needed - preview.free_bytes)} more.`;
+  if (preview.to_copy > 0) return "";
+  if (preview.sound_types.some((t) => t.to_copy > 0)) return "Nothing to copy: tick a Sound Type.";
+  return "Nothing to copy: every Sample of this Pack is already on the Card.";
+}
+
+function uploadTypeLabel({ sound_type, to_copy }) {
+  const label = document.createElement("label");
+  label.classList.toggle("none", to_copy === 0);
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = true;
+  box.disabled = to_copy === 0;
+  box.addEventListener("change", () => {
+    const others = packSource.leave_out.filter((t) => t !== sound_type);
+    packSource.leave_out = box.checked ? others : [...others, sound_type];
+    previewPackUpload();
+  });
+  const count = document.createElement("span");
+  count.className = "count";
+  count.textContent = to_copy.toLocaleString();
+  label.append(box, sound_type, count);
+  return label;
+}
+
+document.getElementById("upload-cancel").addEventListener("click", () => uploadDialogEl.close());
+
 window.__TAURI__.event.listen("upload-progress", ({ payload: p }) => {
-  if (uploading)
+  if (uploading && !cancelUploadBtn.disabled)
     uploadStatusEl.textContent = `Uploading ${p.files_done} of ${p.files_total} (${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)})`;
 });
 
 chooseCardBtn.addEventListener("click", () => pickDrive().catch(showError));
 useDriveBtn.addEventListener("click", () => useDrive().catch(showError));
 uploadCheckedBtn.addEventListener("click", () => upload({ kind: "checked" }).catch(showError));
+uploadPackBtn.addEventListener("click", () => uploadPack(openedPack).catch(showError));
+cancelUploadBtn.addEventListener("click", () => {
+  cancelUploadBtn.disabled = true;
+  uploadStatusEl.textContent = "Cancelling…";
+  invoke("cancel_upload").catch(showError);
+});
 uploadCrateBtn.addEventListener("click", () => upload({ kind: "crate", crate_id: currentCrate }).catch(showError));
 window.addEventListener("focus", () =>
   Promise.all([refreshCard(), refreshOnCard(), cardView ? showCardContents() : null]).catch(showError),
@@ -1850,6 +1986,7 @@ let cardChecked = new Set();
 let cardSelected = null;
 
 async function refreshOnCard() {
+  if (packView) await refreshPacksOnCard();
   onCard = new Set(await invoke("samples_on_card"));
   renderRows();
 }

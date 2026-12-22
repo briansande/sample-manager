@@ -32,6 +32,7 @@
       <button id="choose-card" type="button">Choose…</button>
       <select id="drive-picker" aria-label="Drive to use as the M8 Card" hidden></select>
       <button id="use-drive" type="button" class="primary" hidden>Use this drive</button>
+      <button id="cancel-upload" type="button" hidden>Cancel Upload</button>
       <span id="upload-status" role="status" aria-live="polite"></span>
     </section>
     <section id="pack-folders-section" class="pack-folders" aria-label="Folders marked as Packs" hidden>
@@ -99,6 +100,7 @@
         <button id="back-to-packs" type="button">← Packs</button>
         <h2 id="opened-pack-name"></h2>
         <span id="opened-pack-folder" class="hint"></span>
+        <button id="upload-pack" type="button" class="primary">Upload this Pack to Card</button>
       </section>
       <section id="pack-view" class="pack-view" aria-label="Packs" hidden>
         <ul id="pack-cards" class="pack-cards"></ul>
@@ -195,6 +197,26 @@
       <div class="confirm-buttons">
         <button value="cancel" type="submit" autofocus>Cancel</button>
         <button id="confirm-ok" value="ok" type="submit" class="warning"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="upload-dialog" class="confirm-dialog upload-dialog" aria-labelledby="upload-title">
+    <form method="dialog">
+      <p id="upload-title" class="confirm-title"></p>
+      <p id="upload-folder" class="hint"></p>
+      <fieldset id="upload-sound-types">
+        <legend>Sound Types to copy</legend>
+      </fieldset>
+      <dl id="upload-totals">
+        <dt>To copy</dt><dd id="upload-to-copy"></dd>
+        <dt>Already on the Card, skipped</dt><dd id="upload-skipped"></dd>
+        <dt>Space needed</dt><dd id="upload-needed"></dd>
+        <dt>Free on the Card</dt><dd id="upload-free"></dd>
+      </dl>
+      <p id="upload-reason" class="warning" role="status"></p>
+      <div class="confirm-buttons">
+        <button id="upload-cancel" type="button">Cancel</button>
+        <button id="upload-ok" value="ok" type="submit" class="primary">Upload</button>
       </div>
     </form>
   </dialog>

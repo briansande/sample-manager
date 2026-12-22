@@ -1,7 +1,8 @@
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, PackGroup, TagTarget};
-use support::{LibraryFixture, WavFormat};
+use sample_library_core::{Core, LibraryQuery, PackGroup, TagTarget, UploadSource};
+use std::collections::HashMap;
+use support::{CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
 
 fn scanned(library: &LibraryFixture) -> (TempDir, Core) {
@@ -211,4 +212,52 @@ fn a_check_on_a_sample_gone_from_the_library_is_not_counted_on_its_pack() {
         summaries(&core.pack_groups().unwrap())[0],
         ("Vendor/808 From Mars", "808 From Mars", 2, 2, 2)
     );
+}
+
+#[test]
+fn each_pack_counts_its_samples_on_the_card() {
+    let library = LibraryFixture::empty()
+        .wav("Vendor/Drums/Kick 01.wav", WavFormat::MONO_16)
+        .wav("Vendor/Drums/Kick 02.wav", WavFormat::MONO_16)
+        .wav("Vendor/Drums/Kick 03.wav", WavFormat::MONO_16)
+        .wav("Other/drums/Snare 01.wav", WavFormat::MONO_16)
+        .wav("Other/Bass/Sub 01.wav", WavFormat::MONO_16);
+    let card = CardFixture::used();
+    let drives = FakeDrives::default();
+    let data = tempfile::tempdir().unwrap();
+    let core = Core::open_with_drives(data.path(), Box::new(drives.clone())).unwrap();
+    core.set_library_root(library.root()).unwrap();
+    core.rescan().unwrap();
+    assert_eq!(core.packs_on_card().unwrap(), HashMap::new());
+    drives.mount("M8", "M8", card.root(), GB);
+    core.choose_card("M8").unwrap();
+    let counts = |counts: &[(&str, usize)]| -> HashMap<String, usize> {
+        counts.iter().map(|(p, n)| (p.to_string(), *n)).collect()
+    };
+    for path in ["Vendor/Drums", "Other/drums"] {
+        let pack = UploadSource::Pack {
+            pack_group: path.to_string(),
+            leave_out: Vec::new(),
+        };
+        core.upload(&pack).unwrap();
+    }
+
+    assert_eq!(
+        core.packs_on_card().unwrap(),
+        counts(&[("Vendor/Drums", 3), ("Other/drums", 1)])
+    );
+
+    // One Removed, one deleted on the M8, one gone from the Library.
+    core.remove_from_card(&["/LIB/KICK/Drums Kick 01.wav".to_string()])
+        .unwrap();
+    std::fs::remove_file(card.root().join("LIB/KICK/Drums Kick 02.wav")).unwrap();
+    std::fs::remove_file(library.root().join("Other/drums/Snare 01.wav")).unwrap();
+    core.rescan().unwrap();
+    assert_eq!(
+        core.packs_on_card().unwrap(),
+        counts(&[("Vendor/Drums", 1)])
+    );
+
+    drives.unmount("M8");
+    assert_eq!(core.packs_on_card().unwrap(), HashMap::new());
 }

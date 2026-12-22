@@ -6,8 +6,9 @@ use sample_library_core::{
     CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, PackChangeImpact,
     PackGroup, RowSelection, SampleDetail, SampleRow, ScanSummary, Settings, SoundType,
-    SystemDrives, TagTarget, UploadPlan, UploadSource, UploadSummary, UserTagCount, Waveform,
+    SystemDrives, TagTarget, UploadPreview, UploadSource, UploadSummary, UserTagCount, Waveform,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -402,18 +403,21 @@ fn card(core: State<'_, SharedCore>) -> Result<Option<Drive>, String> {
 
 /// What an Upload would do, without writing anything.
 #[tauri::command]
-async fn plan_upload(
+async fn preview_upload(
     core: State<'_, SharedCore>,
     source: UploadSource,
-) -> Result<UploadPlan, String> {
+) -> Result<UploadPreview, String> {
     let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.plan_upload(&source)))
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.preview_upload(&source)))
         .await
         .map_err(|e| e.to_string())?
 }
 
 /// Whether an Upload is running; only one runs at a time.
 static UPLOADING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the running Upload has been asked to stop.
+static CANCEL_UPLOAD: AtomicBool = AtomicBool::new(false);
 
 /// Clears [`UPLOADING`] when the Upload ends, however it ends.
 struct UploadingGuard;
@@ -436,17 +440,27 @@ async fn upload(
         return Err("an Upload is already running".into());
     }
     let guard = UploadingGuard;
+    CANCEL_UPLOAD.store(false, Ordering::SeqCst);
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let job = with_core(&core, |c| c.start_upload(&source))?;
-        job.run(|progress| {
-            let _ = app.emit("upload-progress", progress);
-        })
+        job.run_until(
+            |progress| {
+                let _ = app.emit("upload-progress", progress);
+            },
+            || CANCEL_UPLOAD.load(Ordering::SeqCst),
+        )
         .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Stop the running Upload after the file it is copying.
+#[tauri::command]
+fn cancel_upload() {
+    CANCEL_UPLOAD.store(true, Ordering::SeqCst);
 }
 
 /// What is on the Card now, read fresh and reconciled with its record file.
@@ -463,6 +477,15 @@ async fn card_contents(core: State<'_, SharedCore>) -> Result<CardContents, Stri
 async fn samples_on_card(core: State<'_, SharedCore>) -> Result<Vec<String>, String> {
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.samples_on_card()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// How many Samples of each Pack-group are on the Card now, for the Pack view.
+#[tauri::command]
+async fn packs_on_card(core: State<'_, SharedCore>) -> Result<HashMap<String, usize>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.packs_on_card()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -599,10 +622,12 @@ fn main() {
             list_drives,
             choose_card,
             card,
-            plan_upload,
+            preview_upload,
             upload,
+            cancel_upload,
             card_contents,
             samples_on_card,
+            packs_on_card,
             card_preview_file,
             remove_from_card
         ])

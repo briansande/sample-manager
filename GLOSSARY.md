@@ -35,7 +35,7 @@ A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" 
 _Avoid_: Pack family, product
 
 **Pack view**:
-Every Pack-group in the Library as a card, to Check whole or open. An opened Pack is the Library list narrowed to that Pack-group.
+Every Pack-group in the Library as a card, to Check or Upload whole, or open. An opened Pack is the Library list narrowed to that Pack-group.
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
 
 **Sound Type**:
@@ -117,11 +117,11 @@ The few characters at the start of a Card name that say which Pack-group it came
 _Avoid_: Pack tag, abbreviation
 
 **Record file**:
-The app's list, kept inside the Managed Folder, of every file an Upload put there and the Sample each one holds. It, not the Catalog, says what is on the Card and where.
+The app's list, kept inside the Managed Folder, of every file an Upload put there and the Sample each one holds. It, not the Catalog, says what is on the Card and where. While an Upload runs, each file it copies is first listed in a small file of additions beside the Record file, which are moved into it when the Upload ends; additions left by an interrupted Upload count as part of the Record file.
 _Avoid_: Manifest, index, sync state
 
 **Upload**:
-Copying chosen Samples (individually checked or a whole Crate) into the Managed Folder. Upload only ever adds.
+Copying chosen Samples (individually checked, a whole Crate, or a whole Pack-group with any of its Sound Types left out) into the Managed Folder. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
 _Avoid_: Sync, send, push, export
 
 **Remove**:
