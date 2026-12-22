@@ -1,5 +1,6 @@
 //! The Auto Tagger: derives a Sample's Auto Tags and its Sound Type from its
-//! path and name alone, so it can be re-run at any time.
+//! path and name, and whether it is a note of a Multisample, so it can be
+//! re-run at any time.
 
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +103,7 @@ const WHOLE_PATH_RULES: &[Rule] = &[Rule {
         "beats",
         "bpm",
         "fills",
+        "top modular drums",
     ],
 }];
 
@@ -133,14 +135,26 @@ const RULES: &[Rule] = &[
     Rule {
         sound_type: SoundType::Hat,
         keywords: &[
-            "hat", "hats", "hihat", "hihats", "hh", "ch", "oh", "chh", "ohh", "phh",
+            "hat",
+            "hats",
+            "hihat",
+            "hihats",
+            "hh",
+            "ch",
+            "oh",
+            "chh",
+            "ohh",
+            "phh",
+            "hhch",
+            "hhoh",
+            "charleston",
         ],
     },
     Rule {
         sound_type: SoundType::Cymbal,
         keywords: &[
             "cymbal", "cymbals", "crash", "crashes", "ride", "rides", "cym", "cy", "china",
-            "splash",
+            "splash", "cup 626",
         ],
     },
     Rule {
@@ -159,6 +173,7 @@ const RULES: &[Rule] = &[
             "cabasa",
             "cowbell",
             "cowbells",
+            "cowb",
             "cb",
             "rim",
             "rims",
@@ -167,6 +182,7 @@ const RULES: &[Rule] = &[
             "rs",
             "cross stick",
             "sidestick",
+            "side stick",
             "conga",
             "congas",
             "bongo",
@@ -175,6 +191,7 @@ const RULES: &[Rule] = &[
             "claves",
             "tamb",
             "tambourine",
+            "tambo",
             "block",
             "woodblock",
             "triangle",
@@ -182,6 +199,13 @@ const RULES: &[Rule] = &[
             "maracas",
             "timbale",
             "timbales",
+            "timbal",
+            "timpani",
+            "djembe",
+            "quijada",
+            "star chime",
+            "whistle long",
+            "whistle short",
             "guiro",
             "cuica",
         ],
@@ -233,6 +257,10 @@ const RULES: &[Rule] = &[
             "vibraphone",
             "marimba",
             "celesta",
+            "celeste",
+            "harpsi",
+            "pianet",
+            "harmonium",
         ],
     },
     Rule {
@@ -261,16 +289,29 @@ const RULES: &[Rule] = &[
         sound_type: SoundType::Fx,
         keywords: &[
             "fx", "sfx", "effect", "effects", "noise", "noises", "riser", "risers", "sweep",
-            "sweeps", "impact", "impacts", "laser", "zap", "glitch", "foley", "whoosh",
+            "sweeps", "impact", "impacts", "laser", "lasers", "zap", "glitch", "foley", "whoosh",
         ],
     },
 ];
 
+/// Rules tried only when nothing in the path matches [`RULES`]: the name of a
+/// synthesizer, which any other word outranks (a "MicroMoog FX" folder is FX).
+const LAST_RULES: &[Rule] = &[Rule {
+    sound_type: SoundType::Synth,
+    keywords: &["micro moog", "omni"],
+}];
+
 /// The Auto Tags and Sound Type of the Sample with identity `id` (its
 /// Pack-group path plus its relative path in the Pack, `/`-separated) in the
-/// Pack named `pack` (empty if it is in none).
-pub fn auto_tag(id: &str, pack: &str) -> AutoTagging {
-    let sound_type = sound_type(in_pack_parts(id, pack));
+/// Pack named `pack` (empty if it is in none). A Multisample's note that no rule
+/// matches is a SYNTH: a pitched set under an invented patch name.
+pub fn auto_tag(id: &str, pack: &str, is_multisample_note: bool) -> AutoTagging {
+    let fallback = if is_multisample_note {
+        SoundType::Synth
+    } else {
+        SoundType::Other
+    };
+    let sound_type = matched_sound_type(in_pack_parts(id, pack)).unwrap_or(fallback);
     let mut tags = Vec::new();
     if !pack.is_empty() {
         tags.push(pack.to_string());
@@ -298,20 +339,20 @@ fn in_pack_parts<'a>(id: &'a str, pack: &str) -> Vec<&'a str> {
     inside
 }
 
-fn sound_type(parts: Vec<&str>) -> SoundType {
+fn matched_sound_type(parts: Vec<&str>) -> Option<SoundType> {
     let words: Vec<Vec<String>> = parts.iter().map(|p| words(p)).collect();
     let all_words: Vec<&Vec<String>> = words.iter().collect();
     for rule in WHOLE_PATH_RULES {
         if all_words.iter().any(|w| matches(rule, w)) {
-            return rule.sound_type;
+            return Some(rule.sound_type);
         }
     }
-    for part in &words {
-        if let Some(rule) = RULES.iter().find(|rule| matches(rule, part)) {
-            return rule.sound_type;
-        }
-    }
-    SoundType::Other
+    [RULES, LAST_RULES].into_iter().find_map(|rules| {
+        words
+            .iter()
+            .find_map(|part| rules.iter().find(|rule| matches(rule, part)))
+            .map(|rule| rule.sound_type)
+    })
 }
 
 fn matches(rule: &Rule, words: &[String]) -> bool {

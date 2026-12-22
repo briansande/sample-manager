@@ -76,6 +76,27 @@ fn an_override_may_name_the_inferred_sound_type_and_still_holds() {
 }
 
 #[test]
+fn an_override_beats_the_synth_fallback_of_a_multisample_note() {
+    let library = ["C3", "D3", "E3"]
+        .iter()
+        .fold(LibraryFixture::empty(), |lib, note| {
+            lib.wav(
+                &format!("V/Voyetra/WAV/Square/Square_{note}.wav"),
+                WavFormat::MONO_16,
+            )
+        });
+    let note = "V/Voyetra/WAV/Square/Square_D3.wav";
+    let (_data, core) = scanned(&library);
+    core.set_sound_type(note, Some(SoundType::Bass)).unwrap();
+
+    core.rescan().unwrap();
+
+    let detail = core.get_sample_detail(note).unwrap();
+    assert_eq!(detail.sound_type, SoundType::Bass);
+    assert_eq!(detail.inferred_sound_type, SoundType::Synth);
+}
+
+#[test]
 fn overriding_an_unknown_sample_is_refused() {
     let library = library();
     let (_data, core) = scanned(&library);

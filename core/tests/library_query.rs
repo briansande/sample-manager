@@ -58,19 +58,18 @@ fn every_sample_has_a_pack_auto_tag() {
     assert!(auto_tags(lead).contains(&"SID From Mars"));
 }
 
-/// The Sound Type the Library lists for each of `paths`, after scanning a
+/// The Sound Type of each of `paths`, after scanning a
 /// Library holding exactly those files.
 fn sound_types_of(paths: &[&str]) -> Vec<(String, SoundType)> {
     let library = paths.iter().fold(LibraryFixture::empty(), |lib, path| {
         lib.wav(path, WavFormat::MONO_16)
     });
     let (_data, core) = scanned(&library);
-    let rows = query(&core, all());
     let mut found: Vec<(String, SoundType)> = paths
         .iter()
         .map(|path| {
-            let row = rows.iter().find(|r| r.id == *path).expect("listed");
-            (path.to_string(), row.sound_type)
+            let detail = core.get_sample_detail(path).unwrap();
+            (path.to_string(), detail.sound_type)
         })
         .collect();
     found.sort();
@@ -125,6 +124,135 @@ fn tonal_sounds_loops_fx_and_vocals_get_their_sound_type() {
         ("V/P/WAV/Grooves/Kit 1/Kick 01.wav", Loop),
         ("V/P/WAV/05. FX/Laser 01.wav", Fx),
         ("V/P/WAV/Vox/Hey.wav", Vox),
+    ]);
+}
+
+#[test]
+fn drum_names_from_real_packs_get_their_sound_type() {
+    use SoundType::*;
+    expect_sound_types(&[
+        ("V/606/WAV/02. Kits/02. HardNormal Kit/HHCH-606_36.wav", Hat),
+        ("V/606/WAV/02. Kits/02. HardNormal Kit/HHOH-606_36.wav", Hat),
+        ("V/Ekko/WAV/Hits/Clean/Charleston Ekko V1.wav", Hat),
+        ("V/626/WAV/Hits/20. Cup/Cup 626 Clean 01.wav", Cymbal),
+        ("V/Found/WAV/Metal/Cup Large Metal.wav", Other),
+        ("V/Lindrum/WAV/Hits/SideStick_Lindrum_01.wav", Perc),
+        (
+            "V/Linn60/WAV/02. Kits/05. Kicks Snares Hats/Side Stick Clean Linn60 A 19.wav",
+            Perc,
+        ),
+        ("V/Rhythm/WAV/Hits/Tambo_SP-RHYTHM_01.wav", Perc),
+        (
+            "V/S612/WAV/Kits/05. Glitch Kit/Cowb S612 Glitch B 03.wav",
+            Perc,
+        ),
+        ("V/Ekko/WAV/Hits/Clean/Timbal 1 Ekko V1.wav", Perc),
+        ("V/SP1200/WAV/Hits/Timpani_Factory_SP1200_01.wav", Perc),
+        (
+            "V/Reserve/WAV/02. Kits/06. Voodoo Kit/Djembe Hand Reserve 01.wav",
+            Perc,
+        ),
+        (
+            "V/727/WAV/03. Kits/08. Rides & Chimes/Quijada 727 07.wav",
+            Perc,
+        ),
+        (
+            "V/727/WAV/01. Clean/01. Hits/Star Chime 727 Clean.wav",
+            Perc,
+        ),
+        (
+            "V/727/WAV/01. Clean/01. Hits/Whistle Long 727 Clean.wav",
+            Perc,
+        ),
+        (
+            "V/727/WAV/01. Clean/01. Hits/Whistle Short 727 Clean.wav",
+            Perc,
+        ),
+    ]);
+}
+
+#[test]
+fn keys_loops_and_fx_names_from_real_packs_get_their_sound_type() {
+    use SoundType::*;
+    expect_sound_types(&[
+        (
+            "V/DX100/WAV/Pristine Celeste/100_PristineCeleste_DX100_E6.wav",
+            Keys,
+        ),
+        ("V/DX100/WAV/Harpsi FM/100_HarpsiFM_DX100_E6.wav", Keys),
+        ("V/DX100/WAV/Digi Pianet/100_DigiPianet_DX100_E6.wav", Keys),
+        ("V/Mini/WAV/Harmonium/Mini_Harmonium_A#0.wav", Keys),
+        ("V/Mod/WAV/06. Tops/Abyss Top Modular Drums 120.wav", Loop),
+        (
+            "V/Mod/WAV/06. Tops/Bubble SD Top Modular Drums 90.wav",
+            Loop,
+        ),
+        (
+            "V/Synare/WAV/04. Kits/08. Lasers/Quickie Synare Dry 14.wav",
+            Fx,
+        ),
+    ]);
+}
+
+#[test]
+fn a_synthesizers_name_makes_a_synth_only_when_nothing_else_matches() {
+    use SoundType::*;
+    expect_sound_types(&[
+        ("V/Micro/WAV/MicroMoog 25/SFM-MicroMoog25-100.wav", Synth),
+        ("V/Micro/WAV/MicroMoog FX1/SFM-MicroMoogFX1-36.wav", Fx),
+        ("V/Micro/WAV/MicroMoog FX4/SFM-MicroMoog-104.wav", Fx),
+        ("V/Arp Omni/WAV/Long/Omni Long-10A.wav", Synth),
+        ("V/Arp Omni/WAV/Strings/Omni Long-10A.wav", Pad),
+    ]);
+}
+
+#[test]
+fn an_unmatched_note_of_a_multisample_is_a_synth() {
+    let library = LibraryFixture::empty()
+        .wav(
+            "V/SH5/WAV/Resonant Flute/88ResonantFlute_SH5_E5.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "V/SH5/WAV/Resonant Flute/89ResonantFlute_SH5_F5.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "V/SH5/WAV/Resonant Flute/90ResonantFlute_SH5_F#5.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "V/SH5/WAV/Resonant Flute/Resonant Flute Demo.wav",
+            WavFormat::MONO_16,
+        );
+    let (_data, core) = scanned(&library);
+
+    let tagging = |file: &str| {
+        let id = format!("V/SH5/WAV/Resonant Flute/{file}");
+        let detail = core.get_sample_detail(&id).unwrap();
+        let tags: Vec<String> = detail.tags.into_iter().map(|t| t.name).collect();
+        (detail.sound_type, tags)
+    };
+    let synth = (SoundType::Synth, vec!["SH5".into(), "synth".into()]);
+    assert_eq!(tagging("88ResonantFlute_SH5_E5.wav"), synth);
+    assert_eq!(tagging("89ResonantFlute_SH5_F5.wav"), synth);
+    assert_eq!(tagging("90ResonantFlute_SH5_F#5.wav"), synth);
+    assert_eq!(
+        tagging("Resonant Flute Demo.wav"),
+        (SoundType::Other, vec!["SH5".into()])
+    );
+}
+
+#[test]
+fn a_keyword_beats_the_multisample_fallback() {
+    use SoundType::*;
+    expect_sound_types(&[
+        ("V/P/WAV/Strings/Warm C3.wav", Pad),
+        ("V/P/WAV/Strings/Warm D3.wav", Pad),
+        ("V/P/WAV/Strings/Warm E3.wav", Pad),
+        ("V/P/WAV/Grand/Piano C3.wav", Keys),
+        ("V/P/WAV/Grand/Piano D3.wav", Keys),
+        ("V/P/WAV/Grand/Piano E3.wav", Keys),
     ]);
 }
 

@@ -21,14 +21,16 @@ pub(crate) fn migrate_imported_tags(conn: &Connection) -> rusqlite::Result<()> {
         let tx = conn.unchecked_transaction()?;
         {
             let mut stmt = tx.prepare(
-                "SELECT i.sample_id, i.name, s.pack FROM imported_tags i
+                "SELECT i.sample_id, i.name, s.pack,
+                    s.id IN (SELECT sample_id FROM multisample_notes)
+                 FROM imported_tags i
                  JOIN samples s ON s.id = i.sample_id",
             )?;
             let imported = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
-            for (id, name, pack) in imported {
-                if !auto_tag(&id, &pack).tags.contains(&name) {
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<rusqlite::Result<Vec<(String, String, String, bool)>>>()?;
+            for (id, name, pack, is_note) in imported {
+                if !auto_tag(&id, &pack, is_note).tags.contains(&name) {
                     tx.execute(
                         "DELETE FROM tags WHERE sample_id = ?1 AND name = ?2 AND source = 'auto'",
                         params![id, name],

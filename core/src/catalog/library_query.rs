@@ -68,7 +68,8 @@ const HAS_SOUND_TYPE: &str = "s.id IN (
 
 impl Catalog {
     /// Replace every Auto Tag and inferred Sound Type with what the Auto Tagger
-    /// derives for `samples`. User Tags and Sound Type overrides are kept.
+    /// derives for `samples`. User Tags and Sound Type overrides are kept. Run
+    /// after `regroup_multisamples`: a Multisample's notes are tagged as such.
     pub fn replace_auto_tags(&self, samples: &[ScannedSample]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch("DELETE FROM tags WHERE source = 'auto'; DELETE FROM sound_types;")?;
@@ -78,8 +79,9 @@ impl Catalog {
             )?;
             let mut insert_type =
                 tx.prepare("INSERT INTO sound_types (sample_id, sound_type) VALUES (?1, ?2)")?;
+            let mut is_note = tx.prepare("SELECT 1 FROM multisample_notes WHERE sample_id = ?1")?;
             for sample in samples {
-                let tagging = auto_tag(&sample.id, &sample.pack);
+                let tagging = auto_tag(&sample.id, &sample.pack, is_note.exists([&sample.id])?);
                 insert_type.execute(params![sample.id, tagging.sound_type.as_str()])?;
                 for tag in &tagging.tags {
                     insert_tag.execute(params![sample.id, tag])?;
