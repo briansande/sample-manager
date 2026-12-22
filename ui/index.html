@@ -62,6 +62,7 @@
   <div class="body">
     <nav class="crates" aria-label="Crates">
       <button id="show-library" type="button" class="crate-link current">Library</button>
+      <button id="show-packs" type="button" class="crate-link">Packs</button>
       <button id="show-card" type="button" class="crate-link">M8 Card</button>
       <h2>Crates</h2>
       <ul id="crate-list"></ul>
@@ -94,6 +95,15 @@
         <button id="bulk-tag-add" type="submit">Add</button>
         <button id="bulk-tag-remove" type="button">Remove</button>
       </form>
+      <section id="opened-pack" class="crate-view" aria-label="Opened Pack" hidden>
+        <button id="back-to-packs" type="button">← Packs</button>
+        <h2 id="opened-pack-name"></h2>
+        <span id="opened-pack-folder" class="hint"></span>
+      </section>
+      <section id="pack-view" class="pack-view" aria-label="Packs" hidden>
+        <ul id="pack-cards" class="pack-cards"></ul>
+        <p id="no-packs" class="empty" hidden></p>
+      </section>
       <section id="crate-view" class="crate-view" aria-label="Crate" hidden>
         <h2 id="crate-name"></h2>
         <form id="rename-crate" class="rename-crate">

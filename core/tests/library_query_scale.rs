@@ -27,6 +27,9 @@ const NOTES: [&str; 12] = [
     "C2", "C#2", "D2", "D#2", "E2", "F2", "F#2", "G2", "G#2", "A2", "A#2", "B2",
 ];
 
+/// Samples in one more Pack, as big as the real Library's biggest.
+const LARGE_PACK: usize = 10_000;
+
 /// The slowest a page query may take.
 const BUDGET: Duration = Duration::from_millis(250);
 
@@ -53,6 +56,11 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
             std::fs::write(keys.join(format!("Keys {note}.wav")), &bytes).unwrap();
         }
     }
+    let shots = library.path().join("Vendor/Large Pack/WAV/Shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    for n in 0..LARGE_PACK {
+        std::fs::write(shots.join(format!("One {n:05}.wav")), &bytes).unwrap();
+    }
     let data = tempfile::tempdir().unwrap();
     let core = Core::open(data.path()).unwrap();
     core.set_library_root(library.path()).unwrap();
@@ -64,7 +72,10 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         started.elapsed()
     );
     let hits = PACKS * FOLDERS.len() * PER_FOLDER;
-    assert_eq!(summary.samples_found, hits + PACKS * NOTES.len());
+    assert_eq!(
+        summary.samples_found,
+        hits + PACKS * NOTES.len() + LARGE_PACK
+    );
 
     let page = |label: &str, query: LibraryQuery| {
         let started = Instant::now();
@@ -81,11 +92,11 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     };
 
     // Each Multisample is one row.
-    assert_eq!(page("everything", LibraryQuery::default()).total, 150_150);
+    assert_eq!(page("everything", LibraryQuery::default()).total, 160_150);
     page(
         "last page",
         LibraryQuery {
-            offset: 150_000,
+            offset: 160_000,
             ..LibraryQuery::default()
         },
     );
@@ -164,11 +175,6 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     assert_eq!(checked, 15_000);
     assert!(took < BUDGET * 2, "check all shown took {took:?}");
 
-    // Ctrl+A on the whole Library, then a Ctrl-click takes one row out.
-    let everything = RowSelection {
-        rows: vec![0..1_000, 1_001..150_150],
-        ..RowSelection::default()
-    };
     let timed = |label: &str, budget: Duration, run: &dyn Fn() -> usize| {
         let started = Instant::now();
         let n = run();
@@ -177,7 +183,27 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         assert!(took < budget, "{label} took {took:?}");
         n
     };
-    let all_but_one = 150_150 + PACKS * (NOTES.len() - 1) - 1;
+
+    let packs = timed("Pack-groups", BUDGET, &|| core.pack_groups().unwrap().len());
+    assert_eq!(packs, PACKS + 1);
+    let large = LibraryQuery {
+        pack_group: Some("Vendor/Large Pack".into()),
+        ..LibraryQuery::default()
+    };
+    timed("check a large Pack", BUDGET * 2, &|| {
+        core.check_matching(&large).unwrap()
+    });
+    let unchecked = timed("uncheck a large Pack", BUDGET * 2, &|| {
+        core.uncheck_matching(&large).unwrap()
+    });
+    assert_eq!(unchecked, LARGE_PACK);
+
+    // Ctrl+A on the whole Library, then a Ctrl-click takes one row out.
+    let everything = RowSelection {
+        rows: vec![0..1_000, 1_001..160_150],
+        ..RowSelection::default()
+    };
+    let all_but_one = 160_150 + PACKS * (NOTES.len() - 1) - 1;
     let selected = TagTarget::Selection {
         selection: everything.clone(),
     };

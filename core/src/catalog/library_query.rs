@@ -3,12 +3,14 @@
 
 use super::Catalog;
 use crate::auto_tagger::{auto_tag, SoundType};
+use crate::checks::CHECKED_IDS;
 use crate::scanner::ScannedSample;
 use crate::{
-    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, Result,
+    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, PackGroup, Result,
     RowSelection, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
+use std::collections::HashMap;
 
 /// Every Sample identity with a User Tag or a Sound Type override, in the
 /// Library or not.
@@ -38,7 +40,9 @@ pub(super) fn create_tables(conn: &Connection) -> Result<()> {
             sample_id  TEXT PRIMARY KEY,
             sound_type TEXT NOT NULL
         ) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS samples_by_pack ON samples (pack);",
+        CREATE INDEX IF NOT EXISTS samples_by_pack ON samples (pack);
+        CREATE INDEX IF NOT EXISTS samples_by_pack_group
+            ON samples (pack_group, list_key, id);",
     )?;
     Ok(())
 }
@@ -326,6 +330,42 @@ impl Catalog {
         Ok(())
     }
 
+    /// Every Pack-group with Samples, by name (any case), then path.
+    pub fn pack_groups(&self) -> Result<Vec<PackGroup>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT s.pack_group, s.pack, COUNT(*), COUNT(DISTINCT s.list_key),
+                COUNT(k.sample_id)
+             FROM samples s LEFT JOIN ({CHECKED_IDS}) k ON k.sample_id = s.id
+             WHERE s.pack_group <> ''
+             GROUP BY s.pack_group
+             ORDER BY s.pack COLLATE NOCASE, s.pack_group"
+        ))?;
+        let mut packs = stmt
+            .query_map([], |r| {
+                Ok(PackGroup {
+                    path: r.get(0)?,
+                    name: r.get(1)?,
+                    shared_name_folder: None,
+                    sample_count: r.get(2)?,
+                    row_count: r.get(3)?,
+                    checked_count: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut named: HashMap<String, usize> = HashMap::new();
+        for pack in &packs {
+            *named.entry(pack.name.to_lowercase()).or_default() += 1;
+        }
+        for pack in packs
+            .iter_mut()
+            .filter(|p| named[&p.name.to_lowercase()] > 1)
+        {
+            let folder = pack.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            pack.shared_name_folder = Some(folder.to_string());
+        }
+        Ok(packs)
+    }
+
     /// The Tags, Packs and Sound Types the Library's Samples have, for the
     /// filter controls.
     pub fn library_filters(&self) -> Result<LibraryFilters> {
@@ -393,6 +433,10 @@ fn filter(query: &LibraryQuery) -> (String, Vec<Value>) {
     if let Some(pack) = &query.pack {
         conditions.push("s.pack = ?".into());
         values.push(Value::Text(pack.clone()));
+    }
+    if let Some(pack_group) = &query.pack_group {
+        conditions.push("s.pack_group = ?".into());
+        values.push(Value::Text(pack_group.clone()));
     }
     if let Some(sound_type) = query.sound_type {
         conditions.push(HAS_SOUND_TYPE.into());

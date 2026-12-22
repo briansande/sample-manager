@@ -12,6 +12,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
 - **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags.
 - **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows).
+- **Packs at a glance.** The Pack view shows every Pack as a card. Check a whole Pack with one click, or double-click to open it.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together.
 - **Upload to the M8.** Checked Samples or a whole Crate are copied into `/LIB/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working.
 - **See what is on the Card.** The Card view reads the Card fresh and shows where each file came from. It flags files that were deleted on the M8 (*missing*) or put there by hand (*unrecognised*).
@@ -49,6 +50,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | Space | Replay or stop |
 | Right / Left | Expand or collapse a Multisample |
 | Shift+Up / Shift+Down | Extend the highlight |
+| Enter | Open the highlighted Pack (in the Pack view) |
 | Ctrl+A | Highlight every shown row |
 | Escape | Close the menu, then clear the highlight |
 

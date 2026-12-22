@@ -62,6 +62,16 @@ impl Core {
         )?)
     }
 
+    /// Uncheck every Sample matching `query`, as [`Core::check_matching`] checks
+    /// them; returns how many were checked.
+    pub fn uncheck_matching(&self, query: &LibraryQuery) -> Result<usize> {
+        let (ids, values) = matching_sample_ids(query);
+        Ok(self.catalog.conn.execute(
+            &format!("DELETE FROM checks WHERE sample_id IN ({ids})"),
+            params_from_iter(values.iter()),
+        )?)
+    }
+
     /// Check every Sample a Selection reaches; returns how many were not
     /// checked yet. Fails, checking none, if a named Sample is not in the Catalog.
     pub fn check_selected(&self, selection: &RowSelection) -> Result<usize> {

@@ -62,8 +62,8 @@ const PAGE_SIZE = 200;
 const OVERSCAN = 20;
 
 // What the list shows, as sent to `query_library`. `crate_id` is set in the
-// Crate view.
-const filters = { search: "", tags: [], pack: null, sound_type: null, crate_id: null };
+// Crate view, `pack_group` in an opened Pack.
+const filters = { search: "", tags: [], pack: null, pack_group: null, sound_type: null, crate_id: null };
 // How many rows match, and the pages fetched so far (page index -> rows, or a
 // promise while it loads). `generation` changes with every new query so late
 // answers to an old one are dropped.
@@ -252,8 +252,7 @@ async function reloadRows() {
   if (selected) await ensureRow(selected);
 }
 
-/** Run the Library query again from the top, e.g. after a filter changed. */
-async function refreshList() {
+function resetList() {
   generation += 1;
   pages = new Map();
   expansions = [];
@@ -261,6 +260,11 @@ async function refreshList() {
   selectOnly(null);
   stop();
   showDetail(null);
+}
+
+/** Run the Library query again from the top, e.g. after a filter changed. */
+async function refreshList() {
+  resetList();
   scroller.scrollTop = 0;
   await loadPage(0);
   renderRows();
@@ -268,6 +272,7 @@ async function refreshList() {
 
 /** Put the rows in view (plus a margin) into the document, with spacers for the rest. */
 function renderRows() {
+  if (packView) return; // the list is hidden behind the Pack view's cards
   const length = listLength();
   const top = scroller.scrollTop;
   const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
@@ -483,9 +488,29 @@ function showTagFilters() {
   );
 }
 
+/** Put `chosen` (search, tags, pack and sound_type) in the filters and their controls. */
+function setFilters(chosen) {
+  clearTimeout(searchTimer);
+  searchEl.value = filters.search = chosen.search;
+  soundTypeEl.value = chosen.sound_type ?? "";
+  packEl.value = chosen.pack ?? "";
+  filters.sound_type = soundTypeEl.value || null;
+  filters.pack = packEl.value || null;
+  // A choice a Rescan dropped leaves its control blank: go back to "All".
+  soundTypeEl.value = filters.sound_type ?? "";
+  packEl.value = filters.pack ?? "";
+  filters.tags = chosen.tags.filter((t) => knownTags.includes(t));
+  showTagFilters();
+}
+
 let searchTimer;
 searchEl.addEventListener("input", () => {
   clearTimeout(searchTimer);
+  if (packView) {
+    drawPacks();
+    scroller.scrollTop = 0;
+    return;
+  }
   searchTimer = setTimeout(() => {
     filters.search = searchEl.value.trim();
     refreshList();
@@ -602,6 +627,10 @@ document.addEventListener("keydown", (event) => {
   if (typing) return;
   if (event.key === "Escape") {
     if (rowMenuEl.hidden && !confirmDialogEl.open) clearSelection(); // else Escape closes those first
+    return;
+  }
+  if (packView) {
+    if (event.key === "Enter" && !target.matches?.("button, summary") && !confirmDialogEl.open) openHighlightedPack();
     return;
   }
   if (cardView && event.key !== " ") return; // the arrows move through the Library list, hidden here
@@ -1130,6 +1159,7 @@ async function refreshChecks() {
   uploadCheckedBtn.disabled = summary.count === 0 || uploading;
   addToCrateBtn.disabled = summary.count === 0 || crates.length === 0;
   removeFromCrateBtn.disabled = summary.count === 0;
+  if (packView) await refreshPackChecks();
 }
 
 clearChecksBtn.addEventListener("click", () =>
@@ -1362,7 +1392,8 @@ async function afterRescan() {
 /** Reload the Crate list in the side panel and the "Add checked to" picker. */
 async function refreshCrates() {
   crates = await invoke("list_crates");
-  showLibraryBtn.classList.toggle("current", currentCrate == null && !cardView);
+  showLibraryBtn.classList.toggle("current", currentCrate == null && !cardView && !packView && !openedPack);
+  showPacksBtn.classList.toggle("current", packView || openedPack != null);
   showCardBtn.classList.toggle("current", cardView);
   crateListEl.replaceChildren(
     ...crates.map((c) => {
@@ -1399,7 +1430,8 @@ async function refreshCrates() {
 
 /** The Library view: every Sample matching the search and filters. */
 async function showLibrary() {
-  setCardView(false);
+  leavePacks();
+  setView("list");
   currentCrate = null;
   filters.crate_id = null;
   crateViewEl.hidden = true;
@@ -1415,7 +1447,8 @@ async function showLibrary() {
 async function showCrate(id) {
   const members = await invoke("crate_samples", { crateId: id });
   const crate = crates.find((c) => c.id === id);
-  setCardView(false);
+  leavePacks();
+  setView("list");
   currentCrate = id;
   crateViewEl.hidden = false;
   document.getElementById("crate-name").textContent = crate?.name ?? "";
@@ -1514,6 +1547,162 @@ removeFromCrateBtn.addEventListener("click", async () => {
 });
 
 showLibraryBtn.addEventListener("click", () => showLibrary().then(refreshChecks).catch(showError));
+
+// --- Pack view -------------------------------------------------------------------
+// Every Pack-group as a card. Opening one shows its Samples in the Library list,
+// narrowed by `filters.pack_group`. The cards and an opened Pack have a search
+// and filters of their own; the Library's are put back on leaving.
+
+const showPacksBtn = document.getElementById("show-packs");
+const packViewEl = document.getElementById("pack-view");
+const packCardsEl = document.getElementById("pack-cards");
+const noPacksEl = document.getElementById("no-packs");
+const openedPackEl = document.getElementById("opened-pack");
+const NO_FILTERS = { search: "", tags: [], pack: null, sound_type: null };
+let packView = false;
+// The Pack-group whose Samples the list shows, or null.
+let openedPack = null;
+let packGroups = [];
+let highlightedPack = null; // by path
+// Kept while a Pack is open, so going back finds the cards as they were.
+let packSearch = "";
+let packScroll = 0;
+// The Library's filters while the cards or an opened Pack are shown, else null.
+let savedLibraryFilters = null;
+
+async function showPacks() {
+  if (packView) return;
+  savedLibraryFilters ??= { ...filters, search: searchEl.value.trim() };
+  openedPack = null;
+  currentCrate = null;
+  filters.pack_group = null;
+  filters.crate_id = null;
+  setView("packs");
+  resetList();
+  setFilters(NO_FILTERS);
+  searchEl.value = packSearch;
+  drawPacks();
+  if (packGroups.length === 0) noPacksEl.hidden = true; // not known until the core answers
+  scroller.scrollTop = packScroll;
+  const found = await invoke("pack_groups");
+  if (packView) {
+    packGroups = found;
+    drawPacks();
+  }
+  await refreshCrates();
+}
+
+async function openPack(pack) {
+  openedPack = pack;
+  filters.pack_group = pack.path;
+  setView("list");
+  setFilters(NO_FILTERS);
+  document.getElementById("opened-pack-name").textContent = pack.name;
+  document.getElementById("opened-pack-folder").textContent = packFolder(pack);
+  await refreshList();
+  await refreshCrates();
+}
+
+function openHighlightedPack() {
+  const pack = shownPacks().find((p) => p.path === highlightedPack);
+  if (pack) openPack(pack).catch(showError);
+}
+
+/** Put the Library's own filters back, if the Pack view had replaced them. */
+function leavePacks() {
+  if (!savedLibraryFilters) return;
+  openedPack = null;
+  filters.pack_group = null;
+  setFilters(savedLibraryFilters);
+  savedLibraryFilters = null;
+}
+
+function shownPacks() {
+  const words = packSearch.toLowerCase().split(/\s+/);
+  return packGroups.filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
+}
+
+/** What tells a Pack from another of the same name, or "". */
+function packFolder(pack) {
+  return pack.shared_name_folder === "" ? "Library Root" : (pack.shared_name_folder ?? "");
+}
+
+function drawPacks() {
+  packSearch = searchEl.value.trim();
+  const shown = shownPacks();
+  packCardsEl.replaceChildren(...shown.map(packCard));
+  noPacksEl.hidden = shown.length > 0;
+  noPacksEl.textContent =
+    packGroups.length > 0 ? "No Packs match the search." : "No Packs yet. Choose a Library Root, then press Rescan.";
+  countEl.textContent = plural(shown.length, "Pack");
+}
+
+function packCard(pack) {
+  const li = document.createElement("li");
+  li.className = "pack-card";
+  li.tabIndex = 0;
+  li.dataset.path = pack.path;
+  li.classList.toggle("selected", pack.path === highlightedPack);
+  const name = document.createElement("h3");
+  name.textContent = pack.name;
+  const folder = document.createElement("span");
+  folder.className = "folder hint";
+  folder.textContent = packFolder(pack);
+  const foot = document.createElement("div");
+  foot.className = "foot";
+  const counts = document.createElement("span");
+  counts.className = "counts";
+  counts.textContent = `${plural(pack.sample_count, "Sample")} · ${plural(pack.row_count, "row")}`;
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.setAttribute("aria-label", `Check every Sample of ${pack.name}`);
+  showPackCheck(box, pack);
+  box.addEventListener("change", () => checkPack(pack.path, box.checked).catch(showError));
+  foot.append(counts, box);
+  li.append(name, folder, foot);
+  return li;
+}
+
+function showPackCheck(box, pack) {
+  box.checked = pack.checked_count === pack.sample_count;
+  box.indeterminate = pack.checked_count > 0 && !box.checked;
+}
+
+async function checkPack(path, on) {
+  try {
+    await invoke(on ? "check_matching" : "uncheck_matching", { query: { pack_group: path } });
+  } finally {
+    await refreshChecks();
+  }
+}
+
+/** Read the checked counts again, leaving the cards in place so focus stays put. */
+async function refreshPackChecks() {
+  packGroups = await invoke("pack_groups");
+  const byPath = new Map(packGroups.map((p) => [p.path, p]));
+  for (const card of packCardsEl.children) {
+    const pack = byPath.get(card.dataset.path);
+    if (pack) showPackCheck(card.querySelector("input"), pack);
+  }
+}
+
+function highlightPack(event) {
+  const card = event.target.closest(".pack-card");
+  if (!card) return;
+  highlightedPack = card.dataset.path;
+  for (const el of packCardsEl.children) el.classList.toggle("selected", el === card);
+}
+
+packCardsEl.addEventListener("click", highlightPack);
+packCardsEl.addEventListener("focusin", highlightPack);
+packCardsEl.addEventListener("dblclick", (event) => {
+  if (event.target.closest(".pack-card") && !event.target.matches("input")) openHighlightedPack();
+});
+showPacksBtn.addEventListener("click", () => {
+  showPacksBtn.blur(); // so Enter opens the highlighted Pack
+  showPacks().catch(showError);
+});
+document.getElementById("back-to-packs").addEventListener("click", () => showPacks().catch(showError));
 
 // --- M8 Card and Upload ----------------------------------------------------------
 // The Card is chosen once and found again by its volume identity, whatever
@@ -1633,21 +1822,30 @@ async function refreshOnCard() {
   renderRows();
 }
 
-function setCardView(on) {
-  cardView = on;
-  cardViewEl.hidden = !on;
-  for (const el of document.querySelectorAll("main > .checks, main > .bulk-tag, main > .library")) el.hidden = on;
-  if (on) {
-    crateViewEl.hidden = true;
-    emptyEl.hidden = true;
-  } else {
-    emptyEl.hidden = total > 0;
-  }
+/** Show the Sample `"list"`, the Pack view's cards (`"packs"`) or the `"card"` view. */
+function setView(view) {
+  if (packView) packScroll = scroller.scrollTop;
+  cardView = view === "card";
+  packView = view === "packs";
+  const list = view === "list";
+  cardViewEl.hidden = !cardView;
+  packViewEl.hidden = !packView;
+  document.querySelector("main > .checks").hidden = cardView;
+  checkShownBtn.hidden = packView;
+  for (const el of document.querySelectorAll("main > .bulk-tag, main > .library")) el.hidden = !list;
+  if (!list) crateViewEl.hidden = true;
+  emptyEl.hidden = !list || total > 0;
+  openedPackEl.hidden = openedPack == null;
+  packEl.hidden = packView || openedPack != null;
+  for (const el of [soundTypeEl, tagInputEl, document.getElementById("tag-filters")]) el.hidden = packView;
+  searchEl.placeholder = packView ? "Search Packs by name" : "Search name and path";
+  searchEl.setAttribute("aria-label", searchEl.placeholder);
 }
 
 async function showCardView() {
   stop();
-  setCardView(true);
+  leavePacks();
+  setView("card");
   currentCrate = null;
   filters.crate_id = null;
   cardChecked = new Set();

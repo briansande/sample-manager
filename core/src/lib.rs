@@ -230,6 +230,8 @@ pub struct LibraryQuery {
     pub tags: Vec<String>,
     /// Only Samples of this Pack.
     pub pack: Option<String>,
+    /// Only Samples of the Pack-group at this path (see [`PackGroup::path`]).
+    pub pack_group: Option<String>,
     /// Only Samples of this Sound Type.
     pub sound_type: Option<SoundType>,
     /// Only Samples in this Crate (the Crate view).
@@ -313,6 +315,22 @@ pub struct Tag {
 pub enum TagSource {
     Auto,
     User,
+}
+
+/// A Pack-group as a card of the Pack view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PackGroup {
+    /// Library-relative path, which tells it from others of the same name.
+    pub path: String,
+    pub name: String,
+    /// The folder holding it, given only when another Pack-group has the same
+    /// name (any case); empty for the Library Root.
+    pub shared_name_folder: Option<String>,
+    pub sample_count: usize,
+    /// How many rows its Samples take in the Library list, where a Multisample
+    /// is one row.
+    pub row_count: usize,
+    pub checked_count: usize,
 }
 
 /// The choices offered by the Library view's filters.
@@ -566,6 +584,12 @@ impl Core {
     pub fn count_selected(&self, selection: &RowSelection) -> Result<usize> {
         self.known_samples(&selection.samples)?;
         self.catalog.count_selected(selection)
+    }
+
+    /// Every Pack-group with Samples, alphabetically by name. Samples loose in
+    /// the Library Root belong to none.
+    pub fn pack_groups(&self) -> Result<Vec<PackGroup>> {
+        self.catalog.pack_groups()
     }
 
     /// The Tags, Packs and Sound Types to offer in the Library view's filters.

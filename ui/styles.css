@@ -65,6 +65,7 @@
   --row-height: 24px; /* read by main.js for the scrolling list */
   --sidebar-width: 190px;
   --detail-width: 310px;
+  --pack-card-size: 170px;
 }
 
 /* --- Page -------------------------------------------------------------------- */
@@ -178,6 +179,8 @@ input[type="checkbox"]:checked::after {
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
+input[type="checkbox"]:indeterminate { border-color: var(--accent); }
+input[type="checkbox"]:indeterminate::after { content: ""; width: 8px; height: 2px; background: var(--accent); }
 input[type="radio"]:checked { border: 4px solid var(--accent); background: var(--accent-text); }
 
 input[type="range"] { appearance: none; width: 100px; height: var(--control-height); margin: 0; background: none; }
@@ -393,6 +396,36 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .tag { margin-right: var(--space-1); }
 .tag.auto { background: var(--tag-auto-bg); color: var(--tag-auto-text); }
 .tag.user { background: var(--accent-soft); color: var(--accent-soft-text); font-weight: 600; }
+
+/* --- Pack view ------------------------------------------------------------------- */
+
+.pack-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--pack-card-size), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-4);
+  list-style: none;
+}
+.pack-card {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: var(--space-3);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  cursor: default;
+  user-select: none;
+}
+.pack-card:hover { background: var(--control-hover); }
+.pack-card.selected { background: var(--selected-bg); border-color: var(--accent); }
+.pack-card h3 { margin: 0; font-size: var(--font-size-heading); overflow-wrap: anywhere; }
+.pack-card .folder { margin-top: var(--space-1); overflow-wrap: anywhere; }
+.pack-card .foot { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-2); margin-top: auto; }
+.pack-card .counts { color: var(--text-muted); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
+.pack-card input[type="checkbox"] { width: 20px; height: 20px; }
 
 /* --- Card view ------------------------------------------------------------------- */
 

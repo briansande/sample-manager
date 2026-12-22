@@ -5,8 +5,8 @@
 use sample_library_core::{
     CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, PackChangeImpact,
-    RowSelection, SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SystemDrives,
-    TagTarget, UploadPlan, UploadSource, UploadSummary, UserTagCount, Waveform,
+    PackGroup, RowSelection, SampleDetail, SampleRow, ScanSummary, Settings, SoundType,
+    SystemDrives, TagTarget, UploadPlan, UploadSource, UploadSummary, UserTagCount, Waveform,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -139,6 +139,12 @@ fn uncheck_selected(core: State<'_, SharedCore>, selection: RowSelection) -> Res
     with_core(&core, |c| c.uncheck_selected(&selection))
 }
 
+/// The Pack view's cards.
+#[tauri::command]
+fn pack_groups(core: State<'_, SharedCore>) -> Result<Vec<PackGroup>, String> {
+    with_core(&core, |c| c.pack_groups())
+}
+
 /// The Tags, Packs and Sound Types offered by the Library view's filters.
 #[tauri::command]
 fn library_filters(core: State<'_, SharedCore>) -> Result<LibraryFilters, String> {
@@ -242,6 +248,11 @@ fn check_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), St
 #[tauri::command]
 fn check_matching(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<usize, String> {
     with_core(&core, |c| c.check_matching(&query))
+}
+
+#[tauri::command]
+fn uncheck_matching(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<usize, String> {
+    with_core(&core, |c| c.uncheck_matching(&query))
 }
 
 #[tauri::command]
@@ -555,6 +566,7 @@ fn main() {
             set_audio_cache_limit,
             check_samples,
             check_matching,
+            uncheck_matching,
             uncheck_samples,
             clear_checks,
             checked_samples,
@@ -576,6 +588,7 @@ fn main() {
             check_selected,
             uncheck_selected,
             library_filters,
+            pack_groups,
             add_user_tag,
             user_tag_names,
             user_tags_on,

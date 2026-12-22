@@ -52,7 +52,7 @@ pub struct Catalog {
 
 /// Schema version of the scan results. Scan results can always be rebuilt by a
 /// Rescan, so an older layout is simply dropped; user choices are kept.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
@@ -74,6 +74,7 @@ impl Catalog {
                 id            TEXT PRIMARY KEY,
                 name          TEXT NOT NULL,
                 pack          TEXT NOT NULL,
+                pack_group    TEXT NOT NULL,
                 default_path  TEXT NOT NULL,
                 version_count INTEGER NOT NULL,
                 -- Where the Sample sits in the Library list: its own id, or
@@ -138,8 +139,8 @@ impl Catalog {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             let mut insert_sample = tx.prepare(
-                "INSERT INTO samples (id, name, pack, default_path, version_count, list_key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?1)",
+                "INSERT INTO samples (id, name, pack, pack_group, default_path, version_count, list_key)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?1)",
             )?;
             let mut insert_version = tx.prepare(
                 "INSERT INTO versions (path, sample_id, pack, file_size, rank)
@@ -150,6 +151,7 @@ impl Catalog {
                     sample.id,
                     sample.name,
                     sample.pack,
+                    sample.pack_group,
                     sample.versions[0].path,
                     sample.versions.len()
                 ])?;

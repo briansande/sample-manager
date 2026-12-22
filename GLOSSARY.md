@@ -34,6 +34,10 @@ _Avoid_: Library, kit, bank
 A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" and "Essential WAV From Mars - 16bit"), shown in the app as one Pack under the name without the suffix.
 _Avoid_: Pack family, product
 
+**Pack view**:
+Every Pack-group in the Library as a card, to Check whole or open. An opened Pack is the Library list narrowed to that Pack-group.
+_Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
+
 **Sound Type**:
 The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CYMBAL, TOM, PERC, BASS, SYNTH, PAD, KEYS, LOOP, FX, VOX, OTHER. It decides which folder the Sample lands in on the Card.
 _Avoid_: Category, instrument, class

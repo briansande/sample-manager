@@ -15,6 +15,9 @@ pub struct ScannedSample {
     pub name: String,
     /// Name of the Pack-group: the Pack's folder name without a format suffix.
     pub pack: String,
+    /// Library-relative path of the Pack-group, empty for a file loose in the
+    /// Library Root.
+    pub pack_group: String,
     /// Every Version, best first: the first is the default chosen Version.
     pub versions: Vec<ScannedVersion>,
 }
@@ -166,12 +169,13 @@ fn group_versions(reader: &mut HeaderReader, files: Vec<FoundFile>) -> Vec<Scann
     groups
         .into_iter()
         .map(|(id, files)| {
-            let pack = last_part(&pack_group_path(&files[0].pack_path)).to_string();
+            let pack_group = pack_group_path(&files[0].pack_path);
             let name = files[0].name.clone();
             ScannedSample {
                 id,
                 name,
-                pack,
+                pack: last_part(&pack_group).to_string(),
+                pack_group,
                 versions: rank_versions(reader, files),
             }
         })
