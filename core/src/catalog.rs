@@ -25,7 +25,7 @@ const CARD_LABEL: &str = "card_label";
 const BACKUP_FOLDER: &str = "backup_folder";
 
 /// The settings a Backup holds; `None` where the user has not set one, so that
-/// a restore puts it back to its default.
+/// a Restore puts it back to its default.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChosenSettings {
@@ -298,7 +298,6 @@ impl Catalog {
         Ok(rows)
     }
 
-    /// Make `chosen` the only Chosen Versions.
     pub fn replace_chosen_versions(
         conn: &Connection,
         chosen: &BTreeMap<String, String>,
@@ -312,7 +311,6 @@ impl Catalog {
         Ok(())
     }
 
-    /// Make `folders` the only folders marked as Packs.
     pub fn replace_pack_folders(conn: &Connection, folders: &[String]) -> Result<()> {
         conn.execute("DELETE FROM pack_folders", [])?;
         let mut insert = conn.prepare("INSERT OR IGNORE INTO pack_folders (path) VALUES (?1)")?;
@@ -443,7 +441,6 @@ impl Catalog {
         Ok(())
     }
 
-    /// The folder the user chose for Backups, if any.
     pub fn backup_folder(&self) -> Result<Option<PathBuf>> {
         Ok(self.setting(BACKUP_FOLDER)?.map(PathBuf::from))
     }

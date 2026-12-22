@@ -60,7 +60,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 
 - **Skipped folders**: folder names inside a Pack that a Rescan ignores because they only hold copies for other software (Maschine, MPC, Ableton…). You can edit the list.
 - **Mark folder as Pack…**: for a Pack that does not sit at the usual `vendor / pack` depth.
-- **Backups**: where backups are written, **Back up now** and **Restore…**. A restore replaces all your current choices, after backing them up and asking first. The newest 10 automatic backups are kept; the others are never deleted.
+- **Backups**: where Backups are written, **Back up now** and **Restore…**. A Restore replaces all your current choices, after backing them up and asking first. The newest 10 automatic Backups are kept; the others are never deleted.
 - **Audio cache**: how much recently played audio to keep on this PC.
 
 The words used throughout (Pack, Version, Check, Crate, Card name…) are defined in [GLOSSARY.md](GLOSSARY.md).

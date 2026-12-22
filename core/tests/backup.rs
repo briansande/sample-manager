@@ -410,7 +410,7 @@ fn a_damaged_unrelated_or_newer_file_is_refused_and_changes_nothing() {
         let shown = String::from_utf8_lossy(&bytes);
         let restored = core.restore(&file, &now);
         assert!(matches!(restored, Err(Error::BadBackup(..))), "{shown}");
-        let described = core.describe_backup(&file);
+        let described = Core::describe_backup(&file);
         assert!(matches!(described, Err(Error::BadBackup(..))), "{shown}");
     }
 
@@ -419,7 +419,7 @@ fn a_damaged_unrelated_or_newer_file_is_refused_and_changes_nothing() {
     fs::write(&file, newer).unwrap();
     let restored = core.restore(&file, &now);
     assert!(matches!(restored, Err(Error::NewerBackup(_))));
-    let described = core.describe_backup(&file);
+    let described = Core::describe_backup(&file);
     assert!(matches!(described, Err(Error::NewerBackup(_))));
 
     assert_eq!(user_tags(&core, KICK), ["Techno", "later"]);
@@ -442,7 +442,7 @@ fn a_backup_is_described_by_its_date_and_what_it_holds() {
     let backup = core.back_up_now(&at("2026-07-01 09:30:05")).unwrap();
 
     assert_eq!(
-        core.describe_backup(&backup).unwrap(),
+        Core::describe_backup(&backup).unwrap(),
         BackupDescription {
             created: at("2026-07-01 09:30:05"),
             tagged_samples: 2,
@@ -472,7 +472,7 @@ fn a_backup_never_overwrites_another() {
             "Backup 2026-07-01 09-30-05.json"
         ]
     );
-    assert_eq!(core.describe_backup(&second).unwrap().crates, 1);
+    assert_eq!(Core::describe_backup(&second).unwrap().crates, 1);
 }
 
 #[test]
@@ -508,7 +508,7 @@ fn unchanged_choices_make_no_automatic_backup() {
     assert_eq!(unchanged, None);
 
     core.set_preview_volume(0.3).unwrap();
-    // Only automatic backups count, so this one doesn't stand in for today's.
+    // Only automatic Backups count, so this one doesn't stand in for today's.
     core.back_up_now(&at("2026-07-03 08:00:00")).unwrap();
     let changed = core.back_up_if_due(&at("2026-07-03 09:00:00")).unwrap();
     assert!(changed.is_some());
@@ -538,7 +538,7 @@ fn an_eleventh_automatic_backup_deletes_only_the_oldest_automatic_one() {
     core.create_crate("Kit").unwrap();
     let manual = core.back_up_now(&at("2026-05-01 09:00:00")).unwrap();
     core.restore(&manual, &at("2026-05-02 09:00:00")).unwrap();
-    // Unrelated files, two of them named or made like an automatic backup.
+    // Unrelated files, two of them named or made like an automatic Backup.
     let unrelated = "Backup 2026-05-03 09-00-00 (automatic).json";
     fs::write(pc.backups().join(unrelated), "mine").unwrap();
     fs::write(pc.backups().join("notes.txt"), "mine").unwrap();
@@ -688,4 +688,62 @@ fn a_backup_dated_ahead_by_a_wrong_clock_does_not_lift_the_daily_limit() {
     core.create_crate("Same day").unwrap();
     let second = core.back_up_if_due(&at("2026-07-01 10:00:00")).unwrap();
     assert_eq!(second, None);
+}
+
+#[test]
+fn a_future_dated_automatic_backup_does_not_make_unchanged_choices_look_changed() {
+    let pc = Pc::new();
+    let core = pc.open();
+    core.create_crate("Ahead").unwrap();
+    core.back_up_if_due(&at("2027-01-01 09:00:00")).unwrap();
+    core.create_crate("Corrected").unwrap();
+
+    for day in 1..=5 {
+        let now = at(&format!("2026-07-0{day} 09:00:00"));
+        core.back_up_if_due(&now).unwrap();
+    }
+
+    assert_eq!(
+        pc.backup_names(),
+        [
+            "Backup 2026-07-01 09-00-00 (automatic).json",
+            "Backup 2027-01-01 09-00-00 (automatic).json",
+        ]
+    );
+}
+
+#[test]
+fn future_dated_automatic_backups_never_push_out_the_ones_made_since() {
+    let pc = Pc::new();
+    let core = pc.open();
+    let automatic = |date: &str| {
+        core.create_crate(date).unwrap();
+        let now = at(&format!("{date} 09:00:00"));
+        core.back_up_if_due(&now).unwrap().unwrap()
+    };
+    for day in 10..20 {
+        automatic(&format!("2027-01-{day}"));
+    }
+
+    let first = automatic("2026-07-01");
+    assert!(first.exists());
+    let second = automatic("2026-07-02");
+    assert!(first.exists());
+    assert!(second.exists());
+    assert_eq!(pc.backup_names().len(), 10);
+}
+
+#[test]
+fn a_backup_folder_that_cannot_be_read_is_reported_as_that() {
+    let pc = Pc::new();
+    let core = pc.open();
+    core.create_crate("Kit").unwrap();
+    fs::create_dir_all(pc.dir.path().join("Documents")).unwrap();
+    fs::write(pc.backups(), "not a folder").unwrap();
+
+    let failed = core.back_up_if_due(&at("2026-07-01 09:00:00"));
+    assert!(failed
+        .unwrap_err()
+        .to_string()
+        .contains("could not be read"));
 }

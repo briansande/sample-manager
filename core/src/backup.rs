@@ -71,7 +71,7 @@ impl TryFrom<String> for LocalTime {
     }
 }
 
-/// Everything a restore replaces.
+/// Everything a Restore replaces.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choices {
@@ -88,15 +88,25 @@ impl Choices {
     /// Whether nothing was chosen for any Sample, Crate or Pack: a new
     /// Catalog, or a lost one, whatever its settings.
     fn is_empty(&self) -> bool {
-        self.pack_folders.is_empty()
-            && self.user_tags.is_empty()
-            && self.crates.is_empty()
-            && self.checks.is_empty()
-            && self.chosen_versions.is_empty()
-            && self.sound_types.is_empty()
+        // Destructured so that a new kind of choice cannot be forgotten here.
+        let Choices {
+            settings: _,
+            pack_folders,
+            user_tags,
+            crates,
+            checks,
+            chosen_versions,
+            sound_types,
+        } = self;
+        pack_folders.is_empty()
+            && user_tags.is_empty()
+            && crates.is_empty()
+            && checks.is_empty()
+            && chosen_versions.is_empty()
+            && sound_types.is_empty()
     }
 
-    /// Why a restore could not save these, if so.
+    /// Why a Restore could not save these, if so.
     fn fault(&self) -> Option<String> {
         for (i, c) in self.crates.iter().enumerate() {
             if crate_name(&c.name).is_err() {
@@ -204,14 +214,14 @@ pub struct BackupDescription {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestoreSummary {
-    /// The Backup made of the choices the restore replaced.
+    /// The Backup made of the choices the Restore replaced.
     pub previous: PathBuf,
     /// Whether the Library Root, Pack marks or skip list changed, which only
     /// apply from the next Rescan.
     pub rescan_needed: bool,
 }
 
-/// A Backup ready to be written, taken out of the core so that a slow backup
+/// A Backup ready to be written, taken out of the core so that a slow Backup
 /// folder does not hold up other commands.
 pub struct BackupJob {
     folder: Option<PathBuf>,
@@ -221,14 +231,13 @@ pub struct BackupJob {
 }
 
 impl BackupJob {
-    /// Write the Backup; returns the new file's path.
     pub fn run(self) -> Result<PathBuf> {
         let folder = self.usable_folder()?;
         self.write(folder)
             .map_err(|e| Error::BackupNotWritten(folder.clone(), e))
     }
 
-    /// The backup folder, checked each time: the Library Root or the Card may
+    /// The Backup folder, checked each time: the Library Root or the Card may
     /// have changed since the folder was chosen.
     fn usable_folder(&self) -> Result<&PathBuf> {
         let folder = self.folder.as_ref().ok_or(Error::NoBackupFolder)?;
@@ -266,13 +275,14 @@ impl BackupJob {
     }
 }
 
-/// The automatic Backup made when the app opens, if one is due.
 pub struct AutomaticBackupJob(BackupJob);
 
 impl AutomaticBackupJob {
     /// Write the Backup and delete the oldest automatic ones beyond the ten
     /// newest. Returns `None`, writing nothing, if there is one from today
     /// already, the choices are those of the newest one, or there are none.
+    /// One dated later than this one was made while the clock was wrong: it
+    /// says nothing about what changed since, and is the first to be deleted.
     pub fn run_if_due(self) -> Result<Option<PathBuf>> {
         let BackupFile {
             choices, created, ..
@@ -281,31 +291,36 @@ impl AutomaticBackupJob {
             return Ok(None);
         }
         let folder = self.0.usable_folder()?.clone();
-        let unreadable = |e| Error::BackupNotWritten(folder.clone(), e);
-        let earlier: Vec<BackupFile> = automatic_backups(&folder)
-            .map_err(unreadable)?
-            .map(|(_, file)| file)
-            .collect();
-        let unchanged = earlier.first().is_some_and(|b| b.choices == *choices);
-        if unchanged || earlier.iter().any(|b| b.created.day() == created.day()) {
+        let now = created.clone();
+        let earlier = automatic_backups(&folder, &now)
+            .map_err(|e| Error::BackupFolderUnreadable(folder.clone(), e))?;
+        let unchanged = earlier
+            .first()
+            .is_some_and(|b| b.time <= now && b.file.choices == *choices);
+        if unchanged || earlier.iter().any(|b| b.time.day() == now.day()) {
             return Ok(None);
         }
         let path = self.0.run()?;
-        if let Ok(backups) = automatic_backups(&folder) {
-            for (old, _) in backups.skip(AUTOMATIC_BACKUPS_KEPT) {
+        if let Ok(backups) = automatic_backups(&folder, &now) {
+            for old in backups.iter().skip(AUTOMATIC_BACKUPS_KEPT) {
                 // One that can't be deleted now is tried again next time.
-                let _ = fs::remove_file(old);
+                let _ = fs::remove_file(&old.path);
             }
         }
         Ok(Some(path))
     }
 }
 
-/// The automatic Backups in `folder`, newest first. A file must have both the
-/// name and the contents of one, so that no other file is ever deleted.
-fn automatic_backups(
-    folder: &Path,
-) -> std::io::Result<impl Iterator<Item = (PathBuf, BackupFile)>> {
+struct AutomaticBackup {
+    time: LocalTime,
+    path: PathBuf,
+    file: BackupFile,
+}
+
+/// The automatic Backups in `folder`, newest first, with those dated after
+/// `now` at the end. A file must have both the name and the contents of one,
+/// so that no other file is ever deleted.
+fn automatic_backups(folder: &Path, now: &LocalTime) -> std::io::Result<Vec<AutomaticBackup>> {
     let mut found = Vec::new();
     match fs::read_dir(folder) {
         Ok(entries) => {
@@ -321,13 +336,16 @@ fn automatic_backups(
         Err(e) => return Err(e),
     }
     found.sort_by(|a, b| b.cmp(a));
-    Ok(found.into_iter().filter_map(|(_, path)| {
-        let file = BackupFile::read(&path).ok()?;
-        (file.kind == Kind::Automatic).then_some((path, file))
-    }))
+    found.sort_by_key(|((time, _), _)| time > now);
+    Ok(found
+        .into_iter()
+        .filter_map(|((time, _), path)| {
+            let file = BackupFile::read(&path).ok()?;
+            (file.kind == Kind::Automatic).then_some(AutomaticBackup { time, path, file })
+        })
+        .collect())
 }
 
-/// Refuse a backup folder where the app must not write Backups.
 fn check_backup_folder(
     folder: &Path,
     library_root: Option<&Path>,
@@ -388,12 +406,11 @@ impl Core {
         self.start_automatic_backup(now)?.run_if_due()
     }
 
-    /// [`Core::start_backup`] for [`Core::back_up_if_due`].
     pub fn start_automatic_backup(&self, now: &LocalTime) -> Result<AutomaticBackupJob> {
         Ok(AutomaticBackupJob(self.backup_job(Kind::Automatic, now)?))
     }
 
-    /// Write the user's choices to a new file in the backup folder; returns its
+    /// Write the user's choices to a new file in the Backup folder; returns its
     /// path. `now` names and dates it.
     pub fn back_up_now(&self, now: &LocalTime) -> Result<PathBuf> {
         self.start_backup(now)?.run()
@@ -421,8 +438,9 @@ impl Core {
     }
 
     /// What the Backup at `path` holds. Fails as [`Core::restore`] would if the
-    /// file is no Backup, is damaged or was made by a newer version.
-    pub fn describe_backup(&self, path: &Path) -> Result<BackupDescription> {
+    /// file is no Backup, is damaged or was made by a newer version. Needs no
+    /// core, so a slow file does not hold up other commands.
+    pub fn describe_backup(path: &Path) -> Result<BackupDescription> {
         let BackupFile {
             created, choices, ..
         } = BackupFile::read(path)?;
@@ -439,7 +457,7 @@ impl Core {
     }
 
     /// Replace all the user's choices with those in the Backup at `path`, after
-    /// backing up the current ones. Changes nothing if either fails. The backup
+    /// backing up the current ones. Changes nothing if either fails. The Backup
     /// folder stays as it is: it belongs to this PC.
     pub fn restore(&self, path: &Path, now: &LocalTime) -> Result<RestoreSummary> {
         let file = BackupFile::read(path)?;
@@ -450,7 +468,7 @@ impl Core {
         let before = self.get_settings()?;
         self.replace_choices(&file.choices)?;
         let after = self.get_settings()?;
-        // The restore is done; the next preview evicts anyway if this fails.
+        // The Restore is done; the next preview evicts anyway if this fails.
         let _ = self.preview.evict_audio(after.audio_cache_limit);
         Ok(RestoreSummary {
             previous,
@@ -474,14 +492,23 @@ impl Core {
     }
 
     fn replace_choices(&self, choices: &Choices) -> Result<()> {
+        let Choices {
+            settings,
+            pack_folders,
+            user_tags,
+            crates,
+            checks,
+            chosen_versions,
+            sound_types,
+        } = choices;
         let tx = self.catalog.conn.unchecked_transaction()?;
-        self.catalog.replace_settings(&tx, &choices.settings)?;
-        Catalog::replace_pack_folders(&tx, &choices.pack_folders)?;
-        replace_user_tags(&tx, &choices.user_tags)?;
-        replace_crates(&tx, &choices.crates)?;
-        replace_checks(&tx, &choices.checks)?;
-        Catalog::replace_chosen_versions(&tx, &choices.chosen_versions)?;
-        replace_sound_type_overrides(&tx, &choices.sound_types)?;
+        self.catalog.replace_settings(&tx, settings)?;
+        Catalog::replace_pack_folders(&tx, pack_folders)?;
+        replace_user_tags(&tx, user_tags)?;
+        replace_crates(&tx, crates)?;
+        replace_checks(&tx, checks)?;
+        Catalog::replace_chosen_versions(&tx, chosen_versions)?;
+        replace_sound_type_overrides(&tx, sound_types)?;
         tx.commit()?;
         Ok(())
     }

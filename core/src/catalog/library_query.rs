@@ -60,7 +60,7 @@ pub(crate) fn all_user_tags(conn: &Connection) -> rusqlite::Result<BTreeMap<Stri
     Ok(tags)
 }
 
-/// Make `tags` the only User Tags. Auto Tags stay.
+/// Auto Tags stay.
 pub(crate) fn replace_user_tags(
     conn: &Connection,
     tags: &BTreeMap<String, Vec<String>>,
@@ -89,7 +89,6 @@ pub(crate) fn all_sound_type_overrides(
         .collect()
 }
 
-/// Make `overrides` the only Sound Type overrides.
 pub(crate) fn replace_sound_type_overrides(
     conn: &Connection,
     overrides: &BTreeMap<String, SoundType>,

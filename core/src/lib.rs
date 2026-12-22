@@ -81,15 +81,17 @@ pub enum Error {
     NotInManagedFolder(String),
     #[error("the Import file cannot be read: {0}; nothing was imported")]
     BadImport(String),
-    #[error("no backup folder is set; choose one first")]
+    #[error("no Backup folder is set; choose one first")]
     NoBackupFolder,
-    #[error("no backup could be written to {}: {}", .0.display(), .1)]
+    #[error("no Backup could be written to {}: {}", .0.display(), .1)]
     BackupNotWritten(PathBuf, std::io::Error),
-    #[error("{} is not a Sample Library backup, or is damaged ({}); nothing was restored", .0.display(), .1)]
+    #[error("the Backup folder {} could not be read: {}", .0.display(), .1)]
+    BackupFolderUnreadable(PathBuf, std::io::Error),
+    #[error("{} is not a Sample Library Backup, or is damaged ({}); nothing was restored", .0.display(), .1)]
     BadBackup(PathBuf, String),
-    #[error("the backup folder {} is inside the Library Root, where nothing may be written; choose another", .0.display())]
+    #[error("the Backup folder {} is inside the Library Root, where nothing may be written; choose another", .0.display())]
     BackupFolderInLibrary(PathBuf),
-    #[error("the backup folder {} is on the M8 Card; choose another", .0.display())]
+    #[error("the Backup folder {} is on the M8 Card; choose another", .0.display())]
     BackupFolderOnCard(PathBuf),
     #[error("{} was made by a newer version of Sample Library; nothing was restored", .0.display())]
     NewerBackup(PathBuf),

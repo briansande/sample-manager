@@ -10,9 +10,9 @@ Use this to check a change in the real running app, beyond what the core tests s
 
 ## Reference
 
-- **Data**: by default the app gets a throwaway Catalog (via `SAMPLE_LIBRARY_DATA_DIR`), so the user's settings and scan results are untouched. Pass `--real-data` only to check the user's own setup: opening the app that way may also write an automatic Backup to their real backup folder.
+- **Data**: by default the app gets a throwaway Catalog (via `SAMPLE_LIBRARY_DATA_DIR`), so the user's settings and scan results are untouched. Pass `--real-data` only to check the user's own setup: opening the app that way may also write an automatic Backup to their real Backup folder.
 - **Reopening on the same data**: `--data <folder>` keeps the throwaway Catalog in a folder of your own, so a later run opens on what an earlier one left.
-- **Backups**: with a throwaway Catalog the default backup folder is `Documents/Sample Library Backups` inside the data folder, never the user's Documents. The page asks for the automatic Backup as it loads, before any expression runs. Restore without the file dialog by calling `restoreFrom(path)`, then click `#confirm-ok`; change the folder with `setBackupFolder(path)`.
+- **Backups**: with a throwaway Catalog the default Backup folder is `Documents/Sample Library Backups` inside the data folder, never the user's Documents. The page asks for the automatic Backup as it loads, before any expression runs. Restore without the file dialog by calling `restoreFrom(path)`, then click `#confirm-ok`; change the folder with `setBackupFolder(path)`.
 - **Commands**: call the core the way the UI does: `invoke("<command>", {...})`. Commands are listed in `src-tauri/src/main.rs`.
 - **Page names**: expressions run in the page, so `ui/main.js`'s top-level names (`invoke`, `refreshChecks`, `uploading`, `statusEl`…) are in scope. They are `const`/`let`: read and call them, never assign to them.
 - **A Library to look at**: `--fake-library` sets the root to a fresh fake Library (from `scripts/make-library.mjs`: Packs with a "- 16bit" sibling, a "- Legacy" Pack, skipped DAW folders, a Multisample) and waits for its Rescan before the first expression. `--library <folder>` does the same with a folder of your own; `node scripts/make-library.mjs <folder>` writes the fake Library somewhere to keep.

@@ -1127,11 +1127,11 @@ const restoreBtn = document.getElementById("restore");
 async function setBackupFolder(path) {
   await invoke("set_backup_folder", { path });
   showSettings(await invoke("get_settings"));
-  statusEl.textContent = "Backup folder changed. Earlier backups stay in the old one.";
+  statusEl.textContent = "Backup folder changed. Earlier Backups stay in the old one.";
 }
 
 async function chooseBackupFolder() {
-  const path = await open({ directory: true, title: "Choose the backup folder" });
+  const path = await open({ directory: true, title: "Choose the Backup folder" });
   if (typeof path === "string") await setBackupFolder(path);
 }
 
@@ -1146,18 +1146,18 @@ async function backUpNow() {
 
 async function chooseBackup() {
   const path = await open({
-    title: "Choose a backup to restore",
+    title: "Choose a Backup to restore",
     defaultPath: backupFolder ?? undefined,
     filters: [{ name: "Backup", extensions: ["json"] }],
   });
   if (typeof path === "string") await restoreFrom(path);
 }
 
-/** Restore the backup at `path` once the user has confirmed it. */
+/** Restore the Backup at `path` once the user has confirmed it. */
 async function restoreFrom(path) {
   const backup = await invoke("describe_backup", { path });
   const holds = [
-    plural(backup.tagged_samples, "Tagged Sample"),
+    `${plural(backup.tagged_samples, "Sample")} with User Tags`,
     plural(backup.crates, "Crate"),
     plural(backup.checks, "Check"),
     plural(backup.chosen_versions, "Chosen Version"),
@@ -1165,11 +1165,11 @@ async function restoreFrom(path) {
     plural(backup.pack_folders, "folder") + " marked as Packs",
   ];
   const confirmed = await confirmChange(
-    `Restore the backup from ${backup.created}?`,
+    `Restore the Backup from ${backup.created}?`,
     [
       `It holds ${holds.join(", ")}, and your settings.`,
       `Its Library Root is ${backup.library_root ?? "not set"}.`,
-      "It replaces all your current choices and settings. Any that are not in the backup will be gone from the app.",
+      "It replaces all your current choices and settings. Any that are not in the Backup will be gone from the app.",
       "Your current choices are backed up first, so you can restore those too.",
     ],
     "Restore",
@@ -1178,9 +1178,17 @@ async function restoreFrom(path) {
   restoreBtn.disabled = true;
   try {
     const summary = await invoke("restore", { path });
-    await afterRestore();
     const rescan = summary.rescan_needed ? " Rescan to apply its Library Root, Pack marks and skipped folders." : "";
-    statusEl.textContent = `Restored the backup from ${backup.created}.${rescan} Your previous choices were backed up first.`;
+    const done = `Restored the Backup from ${backup.created}.${rescan} Your previous choices were backed up first.`;
+    statusEl.textContent = "";
+    try {
+      await afterRestore();
+    } catch (err) {
+      showError(err);
+    }
+    // The list reports its own failures on the status line, so look there for either kind.
+    const problem = statusEl.textContent;
+    statusEl.textContent = problem ? `${done} But the page could not show all of it: ${problem}` : done;
   } finally {
     restoreBtn.disabled = false;
   }
@@ -2274,7 +2282,7 @@ markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.
 chooseBtn.addEventListener("click", () => chooseRoot().catch((err) => (statusEl.textContent = String(err))));
 rescanBtn.addEventListener("click", rescan);
 
-invoke("back_up_if_due").catch((err) => (statusEl.textContent = `Automatic backup failed: ${err}`));
+invoke("back_up_if_due").catch((err) => (statusEl.textContent = `Automatic Backup failed: ${err}`));
 
 (async () => {
   showSettings(await invoke("get_settings"));

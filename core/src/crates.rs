@@ -95,7 +95,6 @@ pub(crate) fn all_crates(conn: &Connection) -> rusqlite::Result<Vec<CrateContent
         .collect()
 }
 
-/// Make `crates` the only Crates.
 pub(crate) fn replace_crates(conn: &Connection, crates: &[CrateContents]) -> Result<()> {
     conn.execute_batch("DELETE FROM crate_samples; DELETE FROM crates;")?;
     for c in crates {

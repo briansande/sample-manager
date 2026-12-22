@@ -45,11 +45,22 @@ fn library_root_change_hides_choices(
     with_core(&core, |c| c.library_root_change_hides_choices(&path))
 }
 
-/// Whether a Rescan is running; only one runs at a time.
+/// Whether a Rescan or a Restore is running. They exclude each other: a Rescan
+/// works from the Library Root, Pack marks and skip list it started with, which
+/// a Restore replaces.
 static SCANNING: AtomicBool = AtomicBool::new(false);
 
-/// Clears [`SCANNING`] when the Rescan ends, however it ends.
+/// Clears [`SCANNING`] when the Rescan or Restore ends, however it ends.
 struct ScanningGuard;
+
+impl ScanningGuard {
+    fn claim(refusal: &str) -> Result<Self, String> {
+        if SCANNING.swap(true, Ordering::SeqCst) {
+            return Err(refusal.into());
+        }
+        Ok(ScanningGuard)
+    }
+}
 
 impl Drop for ScanningGuard {
     fn drop(&mut self) {
@@ -62,10 +73,7 @@ impl Drop for ScanningGuard {
 /// Progress is sent to the page as `scan-progress` events.
 #[tauri::command]
 async fn rescan(app: AppHandle, core: State<'_, SharedCore>) -> Result<ScanSummary, String> {
-    if SCANNING.swap(true, Ordering::SeqCst) {
-        return Err("a Rescan is already running".into());
-    }
-    let guard = ScanningGuard;
+    let guard = ScanningGuard::claim("a Rescan or Restore is already running")?;
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
@@ -376,7 +384,7 @@ async fn set_backup_folder(core: State<'_, SharedCore>, path: PathBuf) -> Result
         .map_err(|e| e.to_string())?
 }
 
-/// Writes without holding the core, so a slow backup folder holds up nothing.
+/// Writes without holding the core, so a slow Backup folder holds up nothing.
 #[tauri::command]
 async fn back_up_now(core: State<'_, SharedCore>) -> Result<PathBuf, String> {
     let core = core.inner().clone();
@@ -400,22 +408,23 @@ async fn back_up_if_due(core: State<'_, SharedCore>) -> Result<Option<PathBuf>, 
     .map_err(|e| e.to_string())?
 }
 
-/// What a Backup holds, to confirm before restoring it.
 #[tauri::command]
-async fn describe_backup(
-    core: State<'_, SharedCore>,
-    path: PathBuf,
-) -> Result<BackupDescription, String> {
-    let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.describe_backup(&path)))
-        .await
-        .map_err(|e| e.to_string())?
+async fn describe_backup(path: PathBuf) -> Result<BackupDescription, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Core::describe_backup(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
+/// Refused during a Rescan, and refuses one while it runs; see [`SCANNING`].
 #[tauri::command]
 async fn restore(core: State<'_, SharedCore>, path: PathBuf) -> Result<RestoreSummary, String> {
+    let guard =
+        ScanningGuard::claim("a Rescan or Restore is already running; Restore when it is done")?;
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
         with_core(&core, |c| c.restore(&path, &LocalTime::now()?))
     })
     .await
