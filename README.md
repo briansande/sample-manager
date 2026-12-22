@@ -48,6 +48,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | --- | --- |
 | Up / Down | Move through the list and play |
 | Space | Replay or stop |
+| C | Check or Uncheck the playing row (a Multisample's row stands for its notes) |
 | Right / Left | Expand or collapse a Multisample |
 | Shift+Up / Shift+Down | Extend the highlight |
 | Enter | Open the highlighted Pack (in the Pack view) |

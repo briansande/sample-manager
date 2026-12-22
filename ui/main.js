@@ -672,6 +672,8 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === " ") {
     event.preventDefault(); // don't scroll, and don't press a focused button
     replayOrStop();
+  } else if (event.key.toLowerCase() === "c" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (!event.repeat && !confirmDialogEl.open) toggleCurrentCheck();
   }
 });
 
@@ -1144,6 +1146,36 @@ async function setChecked(ids, on) {
   await refreshChecks();
 }
 
+/** The Samples the row at `pos` stands for: its own, or a Multisample's notes that the filters show. */
+async function rowSampleIds(pos, row) {
+  return row.multisample ? invoke("selected_samples", { selection: rowSelection([pos]) }) : [row.id];
+}
+
+/** The playing row's Samples, or none if the list changed while the row was loading. */
+async function currentSampleIds() {
+  const pos = selected;
+  if (pos == null) return [];
+  const asked = generation;
+  const row = await ensureRow(pos);
+  return row && asked === generation ? rowSampleIds(pos, row) : [];
+}
+
+// One toggle at a time, so a quick second press sees what the first one did.
+let toggling = Promise.resolve();
+
+/** C: Check the playing row, or Uncheck it if all its Samples are checked. */
+function toggleCurrentCheck() {
+  const pressedOn = currentSampleIds();
+  toggling = Promise.all([pressedOn, toggling])
+    .then(async ([ids]) => {
+      if (ids.length === 0) return;
+      const on = !ids.every((id) => checked.has(id));
+      await setChecked(ids, on);
+      statusEl.textContent = `${on ? "Checked" : "Unchecked"} ${plural(ids.length, "Sample")}`;
+    })
+    .catch(showError);
+}
+
 /** Reload the checks from the core and redraw the boxes and the summary. */
 async function refreshChecks() {
   checked = new Set(await invoke("checked_samples"));
@@ -1207,9 +1239,9 @@ async function rowMenuSubject(pos, row) {
   if (!row.multisample && checked.has(row.id)) {
     return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
   }
-  if (!row.multisample) return { title: row.name, target: { kind: "samples", ids: [row.id] }, count: 1, ids: [row.id] };
-  const ids = await invoke("selected_samples", { selection: rowSelection([pos]) });
-  return { title: `${row.multisample.name}, ${plural(ids.length, "note")}`, target: { kind: "samples", ids }, count: ids.length, ids };
+  const ids = await rowSampleIds(pos, row);
+  const title = row.multisample ? `${row.multisample.name}, ${plural(ids.length, "note")}` : row.name;
+  return { title, target: { kind: "samples", ids }, count: ids.length, ids };
 }
 
 samplesEl.addEventListener("contextmenu", async (event) => {
