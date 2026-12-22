@@ -50,6 +50,19 @@
       <textarea id="skip-list" rows="9" spellcheck="false" aria-label="Skipped folder names"></textarea>
       <div><button id="save-skip-list" type="button">Save</button></div>
     </details>
+    <details class="backups">
+      <summary>Backups</summary>
+      <p class="hint">A backup holds your User Tags, Crates, Checks, Chosen Versions, Sound Type choices, Pack marks and settings. One is made automatically each day you open the app and something has changed; the newest 10 of those are kept.</p>
+      <div class="backup-folder">
+        <span class="label">Backup folder</span>
+        <code id="backup-folder">not set</code>
+        <button id="choose-backup-folder" type="button">Choose…</button>
+      </div>
+      <div>
+        <button id="back-up-now" type="button">Back up now</button>
+        <button id="restore" type="button">Restore…</button>
+      </div>
+    </details>
     <section class="filters" aria-label="Search and filters">
       <input id="search" type="search" placeholder="Search name and path" aria-label="Search name and path">
       <select id="sound-type-filter" aria-label="Sound Type"><option value="">All Sound Types</option></select>

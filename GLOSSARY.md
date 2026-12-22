@@ -90,6 +90,14 @@ _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 A JSON file, written by an agent or script, that puts User Tags on Samples and adds Samples to Crates; its format is in `docs/import-format.md`. Entries that name no Sample are reported back.
 _Avoid_: Tag file, batch file
 
+**Backup**:
+A small file holding the user's choices (User Tags, Crates, Checks, Chosen Versions, Sound Type overrides, Pack marks and settings), kept by Sample identity in the backup folder on the PC. It holds no Auto Tags or scan results, which a Rescan rebuilds. Made by hand, automatically when the app opens (at most once a day; the newest ten are kept), or just before a Restore.
+_Avoid_: Export, snapshot, Import file, copy of the Catalog
+
+**Restore**:
+Replacing all the user's current choices with those in a Backup, never merging the two. The current ones are backed up first. The backup folder setting stays as it is.
+_Avoid_: Import, merge, undo
+
 ### The M8 side
 
 **Card**:

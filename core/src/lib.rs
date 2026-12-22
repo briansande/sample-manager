@@ -2,6 +2,7 @@
 //! [`Core`] command interface, which the UI calls over IPC and tests call directly.
 
 mod auto_tagger;
+mod backup;
 mod card;
 mod card_namer;
 mod card_record;
@@ -19,6 +20,7 @@ mod user_tags;
 mod wav;
 
 pub use auto_tagger::SoundType;
+pub use backup::{AutomaticBackupJob, BackupDescription, BackupJob, LocalTime, RestoreSummary};
 pub use card::{CardChoice, Drive, Drives, SystemDrives};
 pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, OutsideFile};
 use catalog::Catalog;
@@ -79,6 +81,20 @@ pub enum Error {
     NotInManagedFolder(String),
     #[error("the Import file cannot be read: {0}; nothing was imported")]
     BadImport(String),
+    #[error("no backup folder is set; choose one first")]
+    NoBackupFolder,
+    #[error("no backup could be written to {}: {}", .0.display(), .1)]
+    BackupNotWritten(PathBuf, std::io::Error),
+    #[error("{} is not a Sample Library backup, or is damaged ({}); nothing was restored", .0.display(), .1)]
+    BadBackup(PathBuf, String),
+    #[error("the backup folder {} is inside the Library Root, where nothing may be written; choose another", .0.display())]
+    BackupFolderInLibrary(PathBuf),
+    #[error("the backup folder {} is on the M8 Card; choose another", .0.display())]
+    BackupFolderOnCard(PathBuf),
+    #[error("{} was made by a newer version of Sample Library; nothing was restored", .0.display())]
+    NewerBackup(PathBuf),
+    #[error("the current choices could not be backed up first, so nothing was restored: {0}")]
+    RestoreNotBackedUp(Box<Error>),
 }
 
 /// Bytes as megabytes with one decimal, for messages.
@@ -103,6 +119,9 @@ pub struct Settings {
     pub skip_list: Vec<String>,
     /// The user's M8 Card, once chosen; see [`Core::card`] for where it is now.
     pub card: Option<CardChoice>,
+    /// Where Backups are written, created when first needed. `None` if the PC
+    /// has no Documents folder for the default and the user has chosen none.
+    pub backup_folder: Option<PathBuf>,
 }
 
 /// One Sample as listed in the Library view.
@@ -412,6 +431,7 @@ pub struct Core {
     catalog: Catalog,
     preview: PreviewCache,
     drives: Box<dyn Drives>,
+    default_backup_folder: Option<PathBuf>,
 }
 
 impl Core {
@@ -428,7 +448,15 @@ impl Core {
             catalog: Catalog::open(&data_dir.join("catalog.sqlite"))?,
             preview: PreviewCache::open(&data_dir.join("preview-cache"))?,
             drives,
+            default_backup_folder: None,
         })
+    }
+
+    /// Keep Backups in a folder of the user's Documents folder until they
+    /// choose another. Without this no Backup is written until they do.
+    pub fn with_documents(mut self, documents: &Path) -> Self {
+        self.default_backup_folder = Some(documents.join("Sample Library Backups"));
+        self
     }
 
     pub fn get_settings(&self) -> Result<Settings> {
@@ -439,6 +467,7 @@ impl Core {
             pack_folders: self.catalog.pack_folders()?,
             skip_list: self.catalog.skip_list()?,
             card: self.catalog.card_choice()?,
+            backup_folder: self.backup_folder()?,
         })
     }
 

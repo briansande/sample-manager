@@ -34,6 +34,23 @@ pub(crate) const CHECKED_IDS: &str = "SELECT sample_id FROM checks";
 pub(crate) const CHECKED: &str =
     "SELECT s.id, s.default_path FROM checks k JOIN samples s ON s.id = k.sample_id";
 
+/// Every checked Sample identity, in the Library or not, in order.
+pub(crate) fn all_checks(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(&format!("{CHECKED_IDS} ORDER BY sample_id"))?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// Make these Sample identities, in the Library or not, the only checked ones.
+pub(crate) fn replace_checks(conn: &Connection, ids: &[String]) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM checks", [])?;
+    let mut insert = conn.prepare("INSERT OR IGNORE INTO checks (sample_id) VALUES (?1)")?;
+    for id in ids {
+        insert.execute([id])?;
+    }
+    Ok(())
+}
+
 impl Core {
     /// Check Samples by identity. Checking a checked Sample changes nothing.
     /// Fails, checking none of them, if any is not in the Catalog.

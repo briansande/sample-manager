@@ -2,12 +2,16 @@
 
 mod library_query;
 
-pub(crate) use library_query::{matching_sample_ids, USER_TAG_AND_OVERRIDE_IDS};
+pub(crate) use library_query::{
+    all_sound_type_overrides, all_user_tags, matching_sample_ids, replace_sound_type_overrides,
+    replace_user_tags, USER_TAG_AND_OVERRIDE_IDS,
+};
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
 use crate::{multisample, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 const LIBRARY_ROOT: &str = "library_root";
@@ -18,6 +22,24 @@ const DEFAULT_AUDIO_CACHE_LIMIT: u64 = 500 * 1024 * 1024;
 const SKIP_LIST: &str = "skip_list";
 const CARD_VOLUME_ID: &str = "card_volume_id";
 const CARD_LABEL: &str = "card_label";
+const BACKUP_FOLDER: &str = "backup_folder";
+
+/// The settings a Backup holds; `None` where the user has not set one, so that
+/// a restore puts it back to its default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChosenSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip_list: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_cache_limit: Option<u64>,
+}
 
 /// A Sample with its chosen Version: the user's choice while that file is still
 /// one of its Versions, otherwise the default (best) Version.
@@ -265,6 +287,41 @@ impl Catalog {
         Ok(())
     }
 
+    /// Every Chosen Version's path by Sample identity, in the Library or not.
+    pub fn chosen_versions(&self) -> Result<BTreeMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT sample_id, path FROM chosen_versions")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Make `chosen` the only Chosen Versions.
+    pub fn replace_chosen_versions(
+        conn: &Connection,
+        chosen: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        conn.execute("DELETE FROM chosen_versions", [])?;
+        let mut insert =
+            conn.prepare("INSERT INTO chosen_versions (sample_id, path) VALUES (?1, ?2)")?;
+        for (id, path) in chosen {
+            insert.execute([id, path])?;
+        }
+        Ok(())
+    }
+
+    /// Make `folders` the only folders marked as Packs.
+    pub fn replace_pack_folders(conn: &Connection, folders: &[String]) -> Result<()> {
+        conn.execute("DELETE FROM pack_folders", [])?;
+        let mut insert = conn.prepare("INSERT OR IGNORE INTO pack_folders (path) VALUES (?1)")?;
+        for folder in folders {
+            insert.execute([folder])?;
+        }
+        Ok(())
+    }
+
     /// Folders marked as Packs, Library-relative, in order.
     pub fn pack_folders(&self) -> Result<Vec<String>> {
         let mut stmt = self
@@ -307,6 +364,52 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn chosen_settings(&self) -> Result<ChosenSettings> {
+        Ok(ChosenSettings {
+            library_root: self.setting(LIBRARY_ROOT)?,
+            skip_list: match self.setting(SKIP_LIST)? {
+                Some(_) => Some(self.skip_list()?),
+                None => None,
+            },
+            card: self.card_choice()?,
+            preview_volume: self.setting(PREVIEW_VOLUME)?.and_then(|v| v.parse().ok()),
+            audio_cache_limit: self
+                .setting(AUDIO_CACHE_LIMIT)?
+                .and_then(|v| v.parse().ok()),
+        })
+    }
+
+    /// Make every setting a Backup holds what `settings` says. A different
+    /// Library Root drops the old root's Samples.
+    pub fn replace_settings(&self, tx: &Connection, settings: &ChosenSettings) -> Result<()> {
+        if self.setting(LIBRARY_ROOT)? != settings.library_root {
+            Self::forget_scan(tx)?;
+        }
+        let card = settings.card.as_ref();
+        for (key, value) in [
+            (LIBRARY_ROOT, settings.library_root.clone()),
+            (SKIP_LIST, settings.skip_list.as_ref().map(|l| l.join("\n"))),
+            (CARD_VOLUME_ID, card.map(|c| c.volume_id.clone())),
+            (CARD_LABEL, card.map(|c| c.label.clone())),
+            (
+                PREVIEW_VOLUME,
+                settings.preview_volume.map(|v| v.to_string()),
+            ),
+            (
+                AUDIO_CACHE_LIMIT,
+                settings.audio_cache_limit.map(|b| b.to_string()),
+            ),
+        ] {
+            match value {
+                Some(value) => Self::set_setting(tx, key, &value)?,
+                None => {
+                    tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The skip list: the user's, or the default until they edit it. Entries
     /// are stored one per line (folder names cannot hold a line break).
     pub fn skip_list(&self) -> Result<Vec<String>> {
@@ -338,6 +441,15 @@ impl Catalog {
         Self::set_setting(&tx, CARD_LABEL, &choice.label)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The folder the user chose for Backups, if any.
+    pub fn backup_folder(&self) -> Result<Option<PathBuf>> {
+        Ok(self.setting(BACKUP_FOLDER)?.map(PathBuf::from))
+    }
+
+    pub fn set_backup_folder(&self, folder: &Path) -> Result<()> {
+        Self::set_setting(&self.conn, BACKUP_FOLDER, &folder.to_string_lossy())
     }
 
     pub fn library_root(&self) -> Result<Option<PathBuf>> {
@@ -375,11 +487,16 @@ impl Catalog {
         }
         let tx = self.conn.unchecked_transaction()?;
         Self::set_setting(&tx, LIBRARY_ROOT, &root.to_string_lossy())?;
-        tx.execute_batch(
+        Self::forget_scan(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn forget_scan(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
             "DELETE FROM samples; DELETE FROM versions; DELETE FROM scan_headers;
              DELETE FROM multisample_notes;",
         )?;
-        tx.commit()?;
         Ok(())
     }
 

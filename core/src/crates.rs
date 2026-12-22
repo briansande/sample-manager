@@ -5,7 +5,7 @@
 
 use crate::{Core, Error, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A Crate as listed in the Crate panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +69,43 @@ pub(crate) fn add_crate_sample(conn: &Connection, crate_id: i64, sample_id: &str
         "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id) VALUES (?1, ?2)",
         params![crate_id, sample_id],
     )? == 1)
+}
+
+/// A Crate as kept in a Backup: its Samples by identity, in the Library or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CrateContents {
+    pub name: String,
+    pub samples: Vec<String>,
+}
+
+/// Every Crate with its Samples, oldest Crate first.
+pub(crate) fn all_crates(conn: &Connection) -> rusqlite::Result<Vec<CrateContents>> {
+    let mut members =
+        conn.prepare("SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id")?;
+    conn.prepare("SELECT id, name FROM crates ORDER BY id")?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?
+        .map(|row| {
+            let (id, name) = row?;
+            let samples = members
+                .query_map([id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(CrateContents { name, samples })
+        })
+        .collect()
+}
+
+/// Make `crates` the only Crates.
+pub(crate) fn replace_crates(conn: &Connection, crates: &[CrateContents]) -> Result<()> {
+    conn.execute_batch("DELETE FROM crate_samples; DELETE FROM crates;")?;
+    for c in crates {
+        conn.execute("INSERT INTO crates (name) VALUES (?1)", [&c.name])?;
+        let id = conn.last_insert_rowid();
+        for sample in &c.samples {
+            add_crate_sample(conn, id, sample)?;
+        }
+    }
+    Ok(())
 }
 
 /// A Crate name with surrounding spaces removed; it may not be blank.

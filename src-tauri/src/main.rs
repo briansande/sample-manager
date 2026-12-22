@@ -3,10 +3,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives, ImportSummary,
-    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, Multisample, PackChangeImpact,
-    PackGroup, RowSelection, SampleDetail, SampleRow, ScanSummary, Settings, SoundType,
-    SystemDrives, TagTarget, UploadPreview, UploadSource, UploadSummary, UserTagCount, Waveform,
+    BackupDescription, CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives,
+    ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime, Multisample,
+    PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail, SampleRow,
+    ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPreview, UploadSource,
+    UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -367,6 +368,60 @@ async fn import_file(core: State<'_, SharedCore>, path: PathBuf) -> Result<Impor
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn set_backup_folder(core: State<'_, SharedCore>, path: PathBuf) -> Result<(), String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.set_backup_folder(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Writes without holding the core, so a slow backup folder holds up nothing.
+#[tauri::command]
+async fn back_up_now(core: State<'_, SharedCore>) -> Result<PathBuf, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = with_core(&core, |c| c.start_backup(&LocalTime::now()?))?;
+        job.run().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The page calls this when the app opens, so that it can show a failure.
+#[tauri::command]
+async fn back_up_if_due(core: State<'_, SharedCore>) -> Result<Option<PathBuf>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = with_core(&core, |c| c.start_automatic_backup(&LocalTime::now()?))?;
+        job.run_if_due().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// What a Backup holds, to confirm before restoring it.
+#[tauri::command]
+async fn describe_backup(
+    core: State<'_, SharedCore>,
+    path: PathBuf,
+) -> Result<BackupDescription, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.describe_backup(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore(core: State<'_, SharedCore>, path: PathBuf) -> Result<RestoreSummary, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_core(&core, |c| c.restore(&path, &LocalTime::now()?))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The fixed list of Sound Types, in order, for the Sound Type picker.
 #[tauri::command]
 fn sound_types() -> Vec<SoundType> {
@@ -556,10 +611,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // SAMPLE_LIBRARY_DATA_DIR lets scripts/drive-app.mjs run against a
-            // throwaway Catalog instead of the user's real one.
-            let data_dir = match std::env::var_os("SAMPLE_LIBRARY_DATA_DIR") {
-                Some(dir) => PathBuf::from(dir),
-                None => app.path().app_data_dir()?,
+            // throwaway Catalog instead of the user's real one. Its Backups
+            // must not reach the user's Documents either, so it has its own.
+            let (data_dir, documents) = match std::env::var_os("SAMPLE_LIBRARY_DATA_DIR") {
+                Some(dir) => {
+                    let dir = PathBuf::from(dir);
+                    let documents = dir.join("Documents");
+                    (dir, Some(documents))
+                }
+                None => (app.path().app_data_dir()?, app.path().document_dir().ok()),
             };
             let core = match std::env::var_os("SAMPLE_LIBRARY_FAKE_CARD") {
                 Some(card) => Core::open_with_drives(
@@ -567,6 +627,10 @@ fn main() {
                     Box::new(DrivesWithFakeCard(PathBuf::from(card))),
                 )?,
                 None => Core::open(&data_dir)?,
+            };
+            let core = match documents {
+                Some(documents) => core.with_documents(&documents),
+                None => core,
             };
             app.manage::<SharedCore>(Arc::new(Mutex::new(core)));
             Ok(())
@@ -617,6 +681,11 @@ fn main() {
             user_tags_on,
             remove_user_tag,
             import_file,
+            set_backup_folder,
+            back_up_now,
+            back_up_if_due,
+            describe_backup,
+            restore,
             set_sound_type,
             sound_types,
             list_drives,

@@ -257,7 +257,7 @@ h2 { font-family: var(--font); }
 .settings-more { margin-left: auto; display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; }
 .cache-limit, .volume { display: flex; align-items: center; gap: var(--space-1); color: var(--text-muted); white-space: nowrap; }
 .cache-limit input { width: 5.5em; text-align: right; }
-.pack-folders, .skip-list, .import-report, .filters, .card-setup { flex-basis: 100%; }
+.pack-folders, .skip-list, .backups, .import-report, .filters, .card-setup { flex-basis: 100%; }
 .card-setup { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 #card-status, #upload-status { color: var(--text-muted); }
 .pack-folders { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -265,9 +265,11 @@ h2 { font-family: var(--font); }
 .pack-folders li { font-family: var(--font); }
 .import-report summary { font-weight: 600; font-size: var(--font-size-small); }
 .import-report ul { margin: var(--space-2) 0; max-height: 12em; overflow-y: auto; font-size: var(--font-size-small); }
-.skip-list summary { color: var(--text-muted); font-weight: 600; font-size: var(--font-size-small); }
-.skip-list summary:hover { color: var(--text); }
-.skip-list p { margin: var(--space-2) 0; max-width: 60em; }
+.skip-list summary, .backups summary { color: var(--text-muted); font-weight: 600; font-size: var(--font-size-small); }
+.skip-list summary:hover, .backups summary:hover { color: var(--text); }
+.skip-list p, .backups p { margin: var(--space-2) 0; max-width: 60em; }
+.backup-folder { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-2); }
+#backup-folder { overflow-wrap: anywhere; color: var(--text-muted); }
 .skip-list textarea { width: 24em; display: block; margin-bottom: var(--space-2); }
 .filters { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .filters #search { width: 22em; }
@@ -525,7 +527,7 @@ main { flex: 1; overflow: auto; min-width: 0; }
 .confirm-dialog::backdrop { background: #000a; }
 .confirm-title { margin: 0 0 var(--space-2); color: var(--warning); font-weight: 600; }
 .confirm-dialog ul { margin: 0 0 var(--space-3); padding-left: var(--space-4); }
-.confirm-dialog li { margin-bottom: var(--space-1); }
+.confirm-dialog li { margin-bottom: var(--space-1); overflow-wrap: anywhere; }
 .confirm-dialog ul:empty { display: none; }
 .confirm-buttons { display: flex; justify-content: flex-end; gap: var(--space-2); }
 

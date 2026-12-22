@@ -21,6 +21,7 @@ let selected = null;
 let libraryRoot = null;
 // The chosen M8 Card from the settings (`{ volume_id, label }`), or null.
 let cardChoice = null;
+let backupFolder = null;
 
 function showSettings(settings) {
   rootEl.textContent = settings.library_root ?? "not set";
@@ -33,6 +34,8 @@ function showSettings(settings) {
   volumeEl.value = settings.preview_volume;
   player.volume = settings.preview_volume;
   cardChoice = settings.card;
+  backupFolder = settings.backup_folder;
+  document.getElementById("backup-folder").textContent = backupFolder ?? "not set";
 }
 
 // --- Library list ------------------------------------------------------------
@@ -982,7 +985,7 @@ async function chooseRoot() {
 }
 
 async function rescan() {
-  rescanBtn.disabled = chooseBtn.disabled = true;
+  rescanBtn.disabled = chooseBtn.disabled = restoreBtn.disabled = true;
   statusEl.textContent = "Scanning…";
   scanProgressEl.textContent = "";
   try {
@@ -994,7 +997,7 @@ async function rescan() {
     statusEl.textContent = `Rescan failed: ${err}`;
   } finally {
     scanProgressEl.textContent = "";
-    rescanBtn.disabled = chooseBtn.disabled = false;
+    rescanBtn.disabled = chooseBtn.disabled = restoreBtn.disabled = false;
   }
 }
 // --- Rescan progress -----------------------------------------------------------
@@ -1115,6 +1118,87 @@ function showImportSummary(summary) {
 }
 
 document.getElementById("import").addEventListener("click", () => importFile().catch(showError));
+
+// --- Backups -------------------------------------------------------------------
+
+const backUpBtn = document.getElementById("back-up-now");
+const restoreBtn = document.getElementById("restore");
+
+async function setBackupFolder(path) {
+  await invoke("set_backup_folder", { path });
+  showSettings(await invoke("get_settings"));
+  statusEl.textContent = "Backup folder changed. Earlier backups stay in the old one.";
+}
+
+async function chooseBackupFolder() {
+  const path = await open({ directory: true, title: "Choose the backup folder" });
+  if (typeof path === "string") await setBackupFolder(path);
+}
+
+async function backUpNow() {
+  backUpBtn.disabled = true;
+  try {
+    statusEl.textContent = `Backed up to ${await invoke("back_up_now")}`;
+  } finally {
+    backUpBtn.disabled = false;
+  }
+}
+
+async function chooseBackup() {
+  const path = await open({
+    title: "Choose a backup to restore",
+    defaultPath: backupFolder ?? undefined,
+    filters: [{ name: "Backup", extensions: ["json"] }],
+  });
+  if (typeof path === "string") await restoreFrom(path);
+}
+
+/** Restore the backup at `path` once the user has confirmed it. */
+async function restoreFrom(path) {
+  const backup = await invoke("describe_backup", { path });
+  const holds = [
+    plural(backup.tagged_samples, "Tagged Sample"),
+    plural(backup.crates, "Crate"),
+    plural(backup.checks, "Check"),
+    plural(backup.chosen_versions, "Chosen Version"),
+    plural(backup.sound_types, "Sound Type choice"),
+    plural(backup.pack_folders, "folder") + " marked as Packs",
+  ];
+  const confirmed = await confirmChange(
+    `Restore the backup from ${backup.created}?`,
+    [
+      `It holds ${holds.join(", ")}, and your settings.`,
+      `Its Library Root is ${backup.library_root ?? "not set"}.`,
+      "It replaces all your current choices and settings. Any that are not in the backup will be gone from the app.",
+      "Your current choices are backed up first, so you can restore those too.",
+    ],
+    "Restore",
+  );
+  if (!confirmed) return;
+  restoreBtn.disabled = true;
+  try {
+    const summary = await invoke("restore", { path });
+    await afterRestore();
+    const rescan = summary.rescan_needed ? " Rescan to apply its Library Root, Pack marks and skipped folders." : "";
+    statusEl.textContent = `Restored the backup from ${backup.created}.${rescan} Your previous choices were backed up first.`;
+  } finally {
+    restoreBtn.disabled = false;
+  }
+}
+
+/** Any choice or setting may have changed, so read all of them again. */
+async function afterRestore() {
+  showSettings(await invoke("get_settings"));
+  addToCrateTarget.value = ""; // a Crate's id may now be another Crate's
+  await showFilters(await invoke("library_filters"));
+  await afterRescan();
+  await refreshCard();
+  await refreshOnCard();
+}
+
+document.getElementById("choose-backup-folder").addEventListener("click", () => chooseBackupFolder().catch(showError));
+backUpBtn.addEventListener("click", () => backUpNow().catch(showError));
+restoreBtn.addEventListener("click", () => chooseBackup().catch(showError));
 
 // --- Checking ------------------------------------------------------------------
 // The core holds the checks; the UI mirrors their identities to draw the boxes.
@@ -2189,6 +2273,8 @@ removeCheckedBtn.addEventListener("click", () => removeChecked().catch(showError
 markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));
 chooseBtn.addEventListener("click", () => chooseRoot().catch((err) => (statusEl.textContent = String(err))));
 rescanBtn.addEventListener("click", rescan);
+
+invoke("back_up_if_due").catch((err) => (statusEl.textContent = `Automatic backup failed: ${err}`));
 
 (async () => {
   showSettings(await invoke("get_settings"));

@@ -2,7 +2,7 @@
 // printing each result. See docs/agents/running-the-app.md.
 //
 //   node scripts/drive-app.mjs [--real-data] [--keep-open]
-//     [--fake-library | --library <folder>] [--fake-card] "<expr>" ["<expr>" ...]
+//     [--fake-library | --library <folder>] [--fake-card] [--data <folder>] "<expr>" ["<expr>" ...]
 //
 // Each expression runs in the app's page (promises are awaited) and its result
 // is printed as JSON. Expressions run in order in the same page, so later ones
@@ -12,7 +12,9 @@
 // the first expression; --fake-library does the same with a fresh fake
 // Library from scripts/make-library.mjs, deleted afterwards. --fake-card adds a
 // fresh fake M8 Card (a folder) to the drives the app lists, as volume
-// "FAKE-CARD"; its path is printed, and it is deleted afterwards.
+// "FAKE-CARD"; its path is printed, and it is deleted afterwards. --data keeps
+// the throwaway Catalog and its Documents folder in <folder>, to open the app
+// on them again in a later run.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -41,8 +43,16 @@ const fakeLibrary = args.includes("--fake-library");
 const fakeCard = args.includes("--fake-card");
 const libraryAt = args.indexOf("--library");
 let library = libraryAt >= 0 ? args[libraryAt + 1] : null;
-const expressions = args.filter((a, i) => !a.startsWith("--") && i !== libraryAt + 1);
+const dataAt = args.indexOf("--data");
+const keptData = dataAt >= 0 ? args[dataAt + 1] : null;
+const expressions = args.filter(
+  (a, i) => !a.startsWith("--") && !(libraryAt >= 0 && i === libraryAt + 1) && !(dataAt >= 0 && i === dataAt + 1),
+);
 
+if (dataAt >= 0 && (!keptData || realData)) {
+  console.error("--data needs a folder of your own, and no --real-data.");
+  process.exit(1);
+}
 if ((library || fakeLibrary) && realData) {
   console.error("--library and --fake-library would change the user's own Library Root; drop --real-data.");
   process.exit(1);
@@ -62,7 +72,7 @@ if (!existsSync(exe)) {
   process.exit(1);
 }
 
-const dataDir = realData ? null : mkdtempSync(join(tmpdir(), "sample-library-data-"));
+const dataDir = realData ? null : (keptData ?? mkdtempSync(join(tmpdir(), "sample-library-data-")));
 const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` };
 if (dataDir) env.SAMPLE_LIBRARY_DATA_DIR = dataDir;
 const cardDir = fakeCard ? mkdtempSync(join(tmpdir(), "sample-library-card-")) : null;
@@ -154,7 +164,7 @@ try {
     app.unref();
   } else {
     app.kill();
-    if (dataDir) setTimeout(() => rmSync(dataDir, { recursive: true, force: true }), 1000);
+    if (dataDir && !keptData) setTimeout(() => rmSync(dataDir, { recursive: true, force: true }), 1000);
     if (fakeDir) setTimeout(() => rmSync(fakeDir, { recursive: true, force: true }), 1000);
     if (cardDir) setTimeout(() => rmSync(cardDir, { recursive: true, force: true }), 1000);
   }

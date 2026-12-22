@@ -3,7 +3,7 @@
 //! whatever drive letter it gets next time.
 
 use crate::{Core, Error, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// A drive plugged into the PC, as offered when choosing the Card.
@@ -34,7 +34,8 @@ pub trait Drives: Send {
 }
 
 /// The user's chosen Card, as remembered in the Catalog.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CardChoice {
     /// The Card's volume identity, as in [`Drive::volume_id`].
     pub volume_id: String,

@@ -16,6 +16,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together.
 - **Upload to the M8.** Checked Samples, a whole Crate or a whole Pack are copied into `/LIB/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. A running Upload can be cancelled; Uploading again copies the rest.
 - **See what is on the Card.** The Card view reads the Card fresh and shows where each file came from. It flags files that were deleted on the M8 (*missing*) or put there by hand (*unrecognised*).
+- **Backups of your own work.** Your Tags, Crates, Checks and other choices are saved to a small file in `Documents\Sample Library Backups`, automatically at most once a day when you open the app and something has changed, or whenever you press **Back up now**. **Restore…** puts one back.
 - **Import from a script or agent.** An Import file (JSON) can tag Samples and build Crates in bulk. See [docs/import-format.md](docs/import-format.md).
 
 ## A typical session
@@ -59,6 +60,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 
 - **Skipped folders**: folder names inside a Pack that a Rescan ignores because they only hold copies for other software (Maschine, MPC, Ableton…). You can edit the list.
 - **Mark folder as Pack…**: for a Pack that does not sit at the usual `vendor / pack` depth.
+- **Backups**: where backups are written, **Back up now** and **Restore…**. A restore replaces all your current choices, after backing them up and asking first. The newest 10 automatic backups are kept; the others are never deleted.
 - **Audio cache**: how much recently played audio to keep on this PC.
 
 The words used throughout (Pack, Version, Check, Crate, Card name…) are defined in [GLOSSARY.md](GLOSSARY.md).

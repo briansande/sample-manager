@@ -10,7 +10,7 @@ use crate::{
     RowSelection, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Every Sample identity with a User Tag or a Sound Type override, in the
 /// Library or not.
@@ -44,6 +44,62 @@ pub(super) fn create_tables(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS samples_by_pack_group
             ON samples (pack_group, list_key, id);",
     )?;
+    Ok(())
+}
+
+/// Every User Tag by Sample identity, in the Library or not.
+pub(crate) fn all_user_tags(conn: &Connection) -> rusqlite::Result<BTreeMap<String, Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT sample_id, name FROM tags WHERE source = 'user' ORDER BY sample_id, name",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut tags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    while let Some(r) = rows.next()? {
+        tags.entry(r.get(0)?).or_default().push(r.get(1)?);
+    }
+    Ok(tags)
+}
+
+/// Make `tags` the only User Tags. Auto Tags stay.
+pub(crate) fn replace_user_tags(
+    conn: &Connection,
+    tags: &BTreeMap<String, Vec<String>>,
+) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM tags WHERE source = 'user'", [])?;
+    let mut insert = conn
+        .prepare("INSERT OR IGNORE INTO tags (sample_id, name, source) VALUES (?1, ?2, 'user')")?;
+    for (id, names) in tags {
+        for name in names {
+            insert.execute(params![id, name])?;
+        }
+    }
+    Ok(())
+}
+
+/// Every Sound Type override by Sample identity, in the Library or not.
+pub(crate) fn all_sound_type_overrides(
+    conn: &Connection,
+) -> rusqlite::Result<BTreeMap<String, SoundType>> {
+    conn.prepare("SELECT sample_id, sound_type FROM sound_type_overrides")?
+        .query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?
+        .filter_map(|row| {
+            row.map(|(id, name)| Some((id, SoundType::from_name(&name)?)))
+                .transpose()
+        })
+        .collect()
+}
+
+/// Make `overrides` the only Sound Type overrides.
+pub(crate) fn replace_sound_type_overrides(
+    conn: &Connection,
+    overrides: &BTreeMap<String, SoundType>,
+) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM sound_type_overrides", [])?;
+    let mut insert =
+        conn.prepare("INSERT INTO sound_type_overrides (sample_id, sound_type) VALUES (?1, ?2)")?;
+    for (id, sound_type) in overrides {
+        insert.execute(params![id, sound_type.as_str()])?;
+    }
     Ok(())
 }
 
