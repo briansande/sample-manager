@@ -58,7 +58,7 @@ const soundTypeEl = document.getElementById("sound-type-filter");
 const packEl = document.getElementById("pack-filter");
 const tagInputEl = document.getElementById("tag-input");
 const countEl = document.getElementById("count");
-const COLUMNS = 6;
+const COLUMNS = 7; // the last is the empty rest of the row
 // The height of one list row, in pixels: the `--row-height` design value in styles.css.
 const ROW_HEIGHT = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
 const PAGE_SIZE = 200;
@@ -378,7 +378,9 @@ function rowElement(v, pos, row) {
   const shownPath = row.multisample ? row.multisample.id.slice(0, row.multisample.id.lastIndexOf("/") + 1) : row.path;
   path.textContent = shownPath;
   path.title = shownPath;
-  tr.append(soundType, pack, tags, path);
+  const rest = document.createElement("td");
+  rest.className = "rest";
+  tr.append(soundType, pack, tags, path, rest);
   return tr;
 }
 
@@ -410,6 +412,8 @@ window.addEventListener("resize", () => renderRows());
 const listTable = document.querySelector(".library");
 // The widths the user set, in pixels by column; the others have their default.
 const columnWidths = {};
+// Pixels the pointer moves before a press is a drag, so a shaky double-click still counts.
+const DRAG_THRESHOLD = 3;
 
 /** Give a column a width, or its default if `width` is undefined. */
 function setColumnWidth(column, width) {
@@ -429,27 +433,38 @@ function addColumnEdge(th) {
   const edge = document.createElement("div");
   edge.className = "column-edge";
   let drag = null;
+  let moved = false;
+  let previousMoved = false;
   edge.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
+    previousMoved = moved;
+    moved = false;
     edge.setPointerCapture(event.pointerId);
-    drag = { x: event.clientX, width: th.getBoundingClientRect().width, moved: false };
+    drag = { x: event.clientX, width: th.getBoundingClientRect().width };
     // Narrowing a column must not pull the list sideways under the pointer.
     listTable.style.setProperty("--held-width", `${scroller.scrollLeft + scroller.clientWidth}px`);
   });
   edge.addEventListener("pointermove", (event) => {
     if (!drag) return;
     if (!(event.buttons & 1)) return edge.releasePointerCapture(event.pointerId); // released unseen
-    if (event.clientX !== drag.x) drag.moved = true;
-    if (drag.moved) setColumnWidth(column, drag.width + event.clientX - drag.x);
+    if (Math.abs(event.clientX - drag.x) >= DRAG_THRESHOLD) moved = true;
+    if (moved) setColumnWidth(column, drag.width + event.clientX - drag.x);
   });
   // However a drag ends, it ends here.
   edge.addEventListener("lostpointercapture", () => {
-    // The width shown, which styles.css kept within its limits.
-    if (drag?.moved) keepColumnWidth(column, Math.round(th.getBoundingClientRect().width));
+    // The width shown, which styles.css kept within its limits: none if the
+    // list was hidden during the drag.
+    const width = Math.round(th.getBoundingClientRect().width);
+    if (drag && moved) {
+      if (width > 0) keepColumnWidth(column, width);
+      else setColumnWidth(column, columnWidths[column]);
+    }
     drag = null;
     listTable.style.removeProperty("--held-width");
   });
-  edge.addEventListener("dblclick", () => keepColumnWidth(column, undefined));
+  edge.addEventListener("dblclick", () => {
+    if (!moved && !previousMoved) keepColumnWidth(column, undefined);
+  });
   edge.addEventListener("mousedown", (event) => event.preventDefault()); // don't select text
   // Using an edge is not a click on the header.
   for (const type of ["click", "dblclick"]) edge.addEventListener(type, (event) => event.stopPropagation());

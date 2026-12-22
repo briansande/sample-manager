@@ -350,11 +350,16 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .library {
   --max: 4000px;
   --check: 34px;
-  --name: clamp(80px, var(--name-width, 28cqi), var(--max));
-  --type: clamp(70px, var(--type-width, 7.5em), var(--max));
-  --pack: clamp(60px, var(--pack-width, 16cqi), var(--max));
-  --tags: clamp(60px, var(--tags-width, 20cqi), var(--max));
-  --path: clamp(60px, var(--path-width, calc(36cqi - 34px - 7.5em - 1px)), var(--max));
+  --name-default: 28cqi;
+  --type-default: 7.5em;
+  --pack-default: 16cqi;
+  --tags-default: 20cqi;
+  --path-default: calc(100cqi - var(--check) - var(--name-default) - var(--type-default) - var(--pack-default) - var(--tags-default) - 1px);
+  --name: clamp(80px, var(--name-width, var(--name-default)), var(--max));
+  --type: clamp(70px, var(--type-width, var(--type-default)), var(--max));
+  --pack: clamp(60px, var(--pack-width, var(--pack-default)), var(--max));
+  --tags: clamp(60px, var(--tags-width, var(--tags-default)), var(--max));
+  --path: clamp(60px, var(--path-width, var(--path-default)), var(--max));
   width: max(100%, var(--held-width, 0px), var(--check) + var(--name) + var(--type) + var(--pack) + var(--tags) + var(--path));
   border-collapse: collapse;
   table-layout: fixed;
@@ -405,9 +410,9 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
   text-overflow: ellipsis;
 }
 .library td:nth-child(n+3) { color: var(--text-muted); }
-.library td:last-child { font-family: var(--font); font-size: var(--font-size-small); color: var(--text-faint); }
+.library td:nth-child(6) { font-family: var(--font); font-size: var(--font-size-small); color: var(--text-faint); }
 .library th.check, .library td.check { padding: 0 0 0 var(--space-3); }
-.library tr.spacer td { padding: 0; }
+.library tr.spacer td, .library .rest { padding: 0; }
 .library tr.loading td { color: var(--text-faint); }
 .library tbody tr { cursor: default; }
 .library tr.odd td { background: var(--row-alt); }

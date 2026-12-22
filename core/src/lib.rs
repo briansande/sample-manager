@@ -543,7 +543,6 @@ impl Core {
         self.preview.evict_audio(bytes)
     }
 
-    /// Replace the Sample list's column widths.
     pub fn set_column_widths(&self, widths: &BTreeMap<String, u32>) -> Result<()> {
         self.catalog.set_column_widths(widths)
     }
