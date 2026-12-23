@@ -11,6 +11,7 @@ use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
 use crate::{multisample, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -71,6 +72,31 @@ pub struct VersionRecord {
 
 pub struct Catalog {
     pub(crate) conn: Connection,
+    ordering: RefCell<Option<library_query::Ordering>>,
+}
+
+/// Give a Catalog made before `default_size` that column and its index, without
+/// needing a Rescan.
+fn upgrade_samples_table(conn: &Connection) -> rusqlite::Result<()> {
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('samples') WHERE name = 'default_size')",
+        [],
+        |r| r.get(0),
+    )?;
+    let tx = conn.unchecked_transaction()?;
+    if !known {
+        tx.execute_batch(
+            "ALTER TABLE samples ADD COLUMN default_size INTEGER NOT NULL DEFAULT 0;
+             UPDATE samples SET default_size =
+                (SELECT file_size FROM versions WHERE path = samples.default_path);",
+        )?;
+    }
+    tx.execute_batch(
+        "DROP INDEX IF EXISTS samples_by_list_key;
+         CREATE INDEX IF NOT EXISTS samples_by_list_key_with_size
+            ON samples (list_key, id, default_size);",
+    )?;
+    tx.commit()
 }
 
 /// Schema version of the scan results. Scan results can always be rebuilt by a
@@ -100,12 +126,14 @@ impl Catalog {
                 pack_group    TEXT NOT NULL,
                 default_path  TEXT NOT NULL,
                 version_count INTEGER NOT NULL,
+                -- Bytes of the Version at default_path, here so that sorting
+                -- by Size needs no lookup per Sample.
+                default_size  INTEGER NOT NULL DEFAULT 0,
                 -- Where the Sample sits in the Library list: its own id, or
                 -- for a Multisample's note the Multisample's id, so a
                 -- Multisample is one entry (set by regroup_multisamples).
                 list_key      TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS samples_by_list_key ON samples (list_key, id);
             -- rank orders a Sample's Versions best first (0 = the default).
             CREATE TABLE IF NOT EXISTS versions (
                 path      TEXT PRIMARY KEY,
@@ -133,6 +161,7 @@ impl Catalog {
                 sample_rate     INTEGER
             );",
         )?;
+        upgrade_samples_table(&conn)?;
         crate::checks::create_tables(&conn)?;
         crate::crates::create_tables(&conn)?;
         conn.execute_batch(
@@ -149,7 +178,10 @@ impl Catalog {
         )?;
         library_query::create_tables(&conn)?;
         crate::import::migrate_imported_tags(&conn)?;
-        Ok(Catalog { conn })
+        Ok(Catalog {
+            conn,
+            ordering: RefCell::new(None),
+        })
     }
 
     /// Replace every Sample with the result of a full scan.
@@ -162,8 +194,8 @@ impl Catalog {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             let mut insert_sample = tx.prepare(
-                "INSERT INTO samples (id, name, pack, pack_group, default_path, version_count, list_key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?1)",
+                "INSERT INTO samples (id, name, pack, pack_group, default_path, version_count, list_key, default_size)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?1, ?7)",
             )?;
             let mut insert_version = tx.prepare(
                 "INSERT INTO versions (path, sample_id, pack, file_size, rank)
@@ -176,7 +208,8 @@ impl Catalog {
                     sample.pack,
                     sample.pack_group,
                     sample.versions[0].path,
-                    sample.versions.len()
+                    sample.versions.len(),
+                    sample.versions[0].file_size
                 ])?;
                 for (rank, version) in sample.versions.iter().enumerate() {
                     insert_version.execute(params![

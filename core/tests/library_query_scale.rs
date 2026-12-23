@@ -4,7 +4,9 @@
 
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, RowSelection, SoundType, TagTarget};
+use sample_library_core::{
+    Core, LibraryQuery, LibrarySort, RowSelection, SortColumn, SoundType, TagTarget,
+};
 use std::time::{Duration, Instant};
 use support::{wav_bytes, WavFormat};
 
@@ -30,6 +32,8 @@ const NOTES: [&str; 12] = [
 /// Samples in one more Pack, as big as the real Library's biggest.
 const LARGE_PACK: usize = 10_000;
 
+const WRITERS: usize = 6;
+
 /// The slowest a page query may take.
 const BUDGET: Duration = Duration::from_millis(250);
 
@@ -38,24 +42,32 @@ const BUDGET: Duration = Duration::from_millis(250);
 fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     let library = tempfile::tempdir().unwrap();
     let bytes = wav_bytes(WavFormat::MONO_16, 2);
-    for pack in 0..PACKS {
-        for folder in FOLDERS {
-            let dir = library
-                .path()
-                .join(format!("Vendor/Pack {pack:03} From Mars/WAV/{folder}"));
-            std::fs::create_dir_all(&dir).unwrap();
-            for n in 0..PER_FOLDER {
-                std::fs::write(dir.join(format!("Hit {n:03}.wav")), &bytes).unwrap();
-            }
+    // Written by a few threads at once: one takes minutes.
+    std::thread::scope(|threads| {
+        for first in 0..WRITERS {
+            let (library, bytes) = (&library, &bytes);
+            threads.spawn(move || {
+                for pack in (first..PACKS).step_by(WRITERS) {
+                    for folder in FOLDERS {
+                        let dir = library
+                            .path()
+                            .join(format!("Vendor/Pack {pack:03} From Mars/WAV/{folder}"));
+                        std::fs::create_dir_all(&dir).unwrap();
+                        for n in 0..PER_FOLDER {
+                            std::fs::write(dir.join(format!("Hit {n:03}.wav")), bytes).unwrap();
+                        }
+                    }
+                    let keys = library
+                        .path()
+                        .join(format!("Vendor/Pack {pack:03} From Mars/WAV/Keys"));
+                    std::fs::create_dir_all(&keys).unwrap();
+                    for note in NOTES {
+                        std::fs::write(keys.join(format!("Keys {note}.wav")), bytes).unwrap();
+                    }
+                }
+            });
         }
-        let keys = library
-            .path()
-            .join(format!("Vendor/Pack {pack:03} From Mars/WAV/Keys"));
-        std::fs::create_dir_all(&keys).unwrap();
-        for note in NOTES {
-            std::fs::write(keys.join(format!("Keys {note}.wav")), &bytes).unwrap();
-        }
-    }
+    });
     let shots = library.path().join("Vendor/Large Pack/WAV/Shots");
     std::fs::create_dir_all(&shots).unwrap();
     for n in 0..LARGE_PACK {
@@ -157,6 +169,31 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         },
     );
 
+    let by_size = LibraryQuery {
+        sort: Some(LibrarySort {
+            column: SortColumn::Size,
+            descending: true,
+        }),
+        ..LibraryQuery::default()
+    };
+    for column in [SortColumn::Name, SortColumn::Pack, SortColumn::Size] {
+        for descending in [false, true] {
+            // Each page is asked for afresh, as after a change to the Catalog.
+            for offset in [0, 160_000] {
+                core.set_preview_volume(0.5).unwrap();
+                page(
+                    &format!("{column:?}, descending {descending}, from {offset}"),
+                    LibraryQuery {
+                        sort: Some(LibrarySort { column, descending }),
+                        offset,
+                        ..LibraryQuery::default()
+                    },
+                );
+            }
+        }
+    }
+    page("a sorted page again", by_size.clone());
+
     let started = Instant::now();
     let filters = core.library_filters().unwrap();
     let took = started.elapsed();
@@ -213,6 +250,22 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
             .unwrap()),
         all_but_one
     );
+    let sorted = RowSelection {
+        query: by_size,
+        ..everything.clone()
+    };
+    assert_eq!(
+        timed("count all selected, sorted", BUDGET * 4, &|| core
+            .count_selected(&sorted)
+            .unwrap()),
+        all_but_one
+    );
+    timed("check all selected, sorted", BUDGET * 4, &|| {
+        core.check_selected(&sorted).unwrap()
+    });
+    timed("uncheck all selected, sorted", BUDGET * 4, &|| {
+        core.uncheck_selected(&sorted).unwrap()
+    });
     timed("check all selected", BUDGET * 4, &|| {
         core.check_selected(&everything).unwrap()
     });

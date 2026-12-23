@@ -263,10 +263,27 @@ pub struct LibraryQuery {
     pub sound_type: Option<SoundType>,
     /// Only Samples in this Crate (the Crate view).
     pub crate_id: Option<i64>,
+    /// The order of the rows; `None` is folder order.
+    pub sort: Option<LibrarySort>,
     /// How many matching rows to skip, in list order.
     pub offset: usize,
     /// The most rows to return.
     pub limit: usize,
+}
+
+/// Rows that tie are in folder order in both directions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct LibrarySort {
+    pub column: SortColumn,
+    pub descending: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortColumn {
+    Name,
+    Pack,
+    Size,
 }
 
 /// Rows of the Library view picked together: a Selection.
@@ -326,6 +343,9 @@ pub struct LibraryRow {
     pub sound_type: SoundType,
     /// Every Tag on the Sample: Auto Tags first, then User Tags, each by name.
     pub tags: Vec<Tag>,
+    /// Bytes of the Sample's chosen Version; for a collapsed Multisample, the
+    /// total of its matching notes'.
+    pub size: u64,
     /// The note name, e.g. "F#6", if the Sample is a note of a Multisample.
     pub note: Option<String>,
     /// Set when the row is a collapsed Multisample.
@@ -610,10 +630,16 @@ impl Core {
     }
 
     /// One page of the Library view's rows matching its search and filters,
-    /// ordered by id (a Multisample by its own id), with their Sound Types and
-    /// Tags. Each Multisample is one row, listed if any of its notes matches.
+    /// in the query's order (by default by id, a Multisample by its own), with
+    /// their Sound Types and Tags. Each Multisample is one row, listed if any of its notes matches.
     pub fn query_library(&self, query: &LibraryQuery) -> Result<LibraryPage> {
         self.catalog.query_library(query)
+    }
+
+    /// The index in `query`'s rows of the one showing a Sample, itself or as a
+    /// note of a Multisample; `None` if it does not match.
+    pub fn library_position(&self, query: &LibraryQuery, id: &str) -> Result<Option<usize>> {
+        self.catalog.library_position(query, id)
     }
 
     /// The notes of a Multisample that match `query`, lowest pitch first, as

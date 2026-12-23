@@ -10,7 +10,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 
 - **One row per sound.** A Rescan walks your Library Root and lists every Sample once, even when a Pack ships it twice (say a 24-bit Pack and its "- 16bit" sibling). Those copies become **Versions** of one Sample. The best one is used unless you pick another.
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
-- **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags.
+- **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags, and click the Name, Pack or Size header to sort.
 - **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows).
 - **Packs at a glance.** The Pack view shows every Pack as a card. Check a whole Pack with one click, Upload it straight to the Card, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.

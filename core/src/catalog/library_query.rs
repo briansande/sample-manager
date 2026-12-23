@@ -6,11 +6,12 @@ use crate::auto_tagger::{auto_tag, SoundType};
 use crate::checks::CHECKED_IDS;
 use crate::scanner::ScannedSample;
 use crate::{
-    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, PackGroup, Result,
-    RowSelection, SoundTypeSummary, Tag, TagSource,
+    LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LibrarySort, MultisampleSummary,
+    PackGroup, Result, RowSelection, SortColumn, SoundTypeSummary, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// Every Sample identity with a User Tag or a Sound Type override, in the
 /// Library or not.
@@ -107,6 +108,9 @@ const CHOSEN_VERSION: &str = "
     LEFT JOIN chosen_versions c ON c.sample_id = s.id
     LEFT JOIN versions v ON v.path = c.path AND v.sample_id = s.id";
 
+/// With `CHOSEN_VERSION`, the chosen Version's size.
+const SIZE: &str = "COALESCE(v.file_size, s.default_size)";
+
 /// Joins that give a Sample's effective Sound Type, `SOUND_TYPE`.
 const SOUND_TYPES: &str = "
     LEFT JOIN sound_types st ON st.sample_id = s.id
@@ -122,6 +126,15 @@ const HAS_SOUND_TYPE: &str = "s.id IN (
                         WHERE chosen.sample_id = sound_types.sample_id)
     UNION ALL
     SELECT sample_id FROM sound_type_overrides WHERE sound_type = ?)";
+
+/// The rows of a sorted query in order, kept until the Catalog changes: sorting
+/// the whole Library for every page would make scrolling lag.
+pub(super) struct Ordering {
+    query: LibraryQuery,
+    /// SQLite's count of rows ever changed on this connection, the Catalog's only one.
+    changes: i64,
+    rows: Arc<Vec<i64>>,
+}
 
 impl Catalog {
     /// Replace every Auto Tag and inferred Sound Type with what the Auto Tagger
@@ -149,10 +162,46 @@ impl Catalog {
         Ok(())
     }
 
-    /// One page of the Library rows matching `query`, ordered by id (a
-    /// Multisample by its own id), and how many match in all. A Multisample is
-    /// one row, standing for its matching note nearest C3.
+    /// One page of the Library rows matching `query`, and how many match in
+    /// all. A Multisample is one row, standing for its matching note nearest C3.
     pub fn query_library(&self, query: &LibraryQuery) -> Result<LibraryPage> {
+        let (keys, total) = match query.sort {
+            Some(sort) => self.sorted_page(query, sort)?,
+            None => self.folder_order_page(query)?,
+        };
+        let (filter, values) = filter(query);
+        let rows = keys
+            .into_iter()
+            .map(|(key, id)| {
+                if key == id {
+                    return self.library_row(&id);
+                }
+                // A Multisample: the row is its matching note nearest C3.
+                let notes = self.matching_notes(&key, &filter, &values)?;
+                let nearest = notes
+                    .iter()
+                    .min_by_key(|n| ((n.pitch - MIDDLE_C).abs(), n.pitch))
+                    .expect("the key was listed, so a note matches");
+                let mut row = self.library_row(&nearest.id)?;
+                row.size = notes.iter().map(|n| n.size).sum();
+                row.multisample = Some(MultisampleSummary {
+                    id: key,
+                    name: self.conn.query_row(
+                        "SELECT multisample_name FROM multisample_notes WHERE sample_id = ?1",
+                        [&nearest.id],
+                        |r| r.get(0),
+                    )?,
+                    note_count: notes.len(),
+                });
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(LibraryPage { rows, total })
+    }
+
+    /// The list key and first matching Sample of each row on a page in folder
+    /// order, and how many rows match in all.
+    fn folder_order_page(&self, query: &LibraryQuery) -> Result<(Vec<RowKey>, usize)> {
         let (filter, values) = filter(query);
         // Filters look only at the samples table and indexes, and a
         // Multisample's notes share one list key, so counting and skipping
@@ -177,53 +226,142 @@ impl Catalog {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             keys
         };
-        let rows = keys
-            .into_iter()
-            .map(|(key, id)| {
-                if key == id {
-                    return self.library_row(&id);
-                }
-                // A Multisample: the row is its matching note nearest C3.
-                let notes = self.matching_notes(&key, &filter, &values)?;
-                let (_, nearest) = notes
-                    .iter()
-                    .min_by_key(|(pitch, _)| ((pitch - MIDDLE_C).abs(), *pitch))
-                    .expect("the key was listed, so a note matches");
-                let mut row = self.library_row(nearest)?;
-                row.multisample = Some(MultisampleSummary {
-                    id: key,
-                    name: self.conn.query_row(
-                        "SELECT multisample_name FROM multisample_notes WHERE sample_id = ?1",
-                        [nearest],
-                        |r| r.get(0),
-                    )?,
-                    note_count: notes.len(),
-                });
-                Ok(row)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(LibraryPage {
-            rows,
-            total: total as usize,
-        })
+        Ok((keys, total as usize))
     }
 
-    /// (pitch, Sample id) of a Multisample's notes matching `filter`, lowest
-    /// pitch first.
+    fn sorted_page(&self, query: &LibraryQuery, sort: LibrarySort) -> Result<(Vec<RowKey>, usize)> {
+        let ordered = self.sorted_rows(query, sort)?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT list_key, id FROM samples WHERE rowid = ?1")?;
+        let keys = ordered
+            .iter()
+            .skip(query.offset)
+            .take(query.limit)
+            .map(|rowid| stmt.query_row([rowid], |r| Ok((r.get(0)?, r.get(1)?))))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok((keys, ordered.len()))
+    }
+
+    /// Every row matching `query` in the order of `sort`, each as the `rowid`
+    /// of its first matching Sample.
+    fn sorted_rows(&self, query: &LibraryQuery, sort: LibrarySort) -> Result<Arc<Vec<i64>>> {
+        let query = LibraryQuery {
+            offset: 0,
+            limit: 0,
+            ..query.clone()
+        };
+        let changes = self
+            .conn
+            .prepare_cached("SELECT total_changes()")?
+            .query_row([], |r| r.get(0))?;
+        if let Some(known) = &*self.ordering.borrow() {
+            if known.query == query && known.changes == changes {
+                return Ok(known.rows.clone());
+            }
+        }
+        let rows = Arc::new(self.compute_sorted_rows(&query, sort)?);
+        *self.ordering.borrow_mut() = Some(Ordering {
+            query,
+            changes,
+            rows: rows.clone(),
+        });
+        Ok(rows)
+    }
+
+    fn compute_sorted_rows(&self, query: &LibraryQuery, sort: LibrarySort) -> Result<Vec<i64>> {
+        let (value, joins) = match sort.column {
+            SortColumn::Name => (
+                "CASE WHEN s.id = s.list_key THEN s.name ELSE
+                    (SELECT multisample_name FROM multisample_notes WHERE sample_id = s.id) END"
+                    .to_string(),
+                String::new(),
+            ),
+            SortColumn::Pack => ("s.pack".to_string(), String::new()),
+            SortColumn::Size => (format!("SUM({SIZE})"), CHOSEN_VERSION.to_string()),
+        };
+        let (filter, values) = filter(query);
+        // Beside MIN, SQLite takes the other columns from the row holding it.
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT MIN(s.id), s.rowid, {value} FROM samples s {joins} WHERE {filter}
+             GROUP BY s.list_key ORDER BY s.list_key"
+        ))?;
+        let mut rows = stmt.query(params_from_iter(values.iter()))?;
+        let mut keyed: Vec<(SortValue, i64)> = Vec::new();
+        while let Some(r) = rows.next()? {
+            let key = match sort.column {
+                SortColumn::Size => SortValue::Size(r.get(2)?),
+                SortColumn::Name | SortColumn::Pack => {
+                    SortValue::Text(r.get::<_, String>(2)?.to_lowercase())
+                }
+            };
+            keyed.push((key, r.get(1)?));
+        }
+        // Both sorts are stable, so ties stay in folder order.
+        if sort.descending {
+            keyed.sort_by(|(a, _), (b, _)| b.cmp(a));
+        } else {
+            keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        Ok(keyed.into_iter().map(|(_, rowid)| rowid).collect())
+    }
+
+    pub fn library_position(&self, query: &LibraryQuery, id: &str) -> Result<Option<usize>> {
+        let (filter, values) = filter(query);
+        let sample = Value::Text(id.to_string());
+        let params = || params_from_iter(values.iter().chain([&sample]));
+        let matches: bool = self.conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM samples s WHERE {filter} AND s.id = ?)"),
+            params(),
+            |r| r.get(0),
+        )?;
+        if !matches {
+            return Ok(None);
+        }
+        let Some(sort) = query.sort else {
+            let before: i64 = self.conn.query_row(
+                &format!(
+                    "SELECT COUNT(DISTINCT s.list_key) FROM samples s
+                     WHERE {filter} AND s.list_key < (SELECT list_key FROM samples WHERE id = ?)"
+                ),
+                params(),
+                |r| r.get(0),
+            )?;
+            return Ok(Some(before as usize));
+        };
+        let (_, first): (String, i64) = self.conn.query_row(
+            &format!(
+                "SELECT MIN(s.id), s.rowid FROM samples s
+                 WHERE {filter} AND s.list_key = (SELECT list_key FROM samples WHERE id = ?)"
+            ),
+            params(),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let rows = self.sorted_rows(query, sort)?;
+        Ok(rows.iter().position(|rowid| *rowid == first))
+    }
+
+    /// A Multisample's notes matching `filter`, lowest pitch first.
     fn matching_notes(
         &self,
         multisample_id: &str,
         filter: &str,
         values: &[Value],
-    ) -> Result<Vec<(i32, String)>> {
+    ) -> Result<Vec<MatchingNote>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT m.pitch, s.id FROM multisample_notes m JOIN samples s ON s.id = m.sample_id
+            "SELECT m.pitch, s.id, {SIZE}
+             FROM multisample_notes m JOIN samples s ON s.id = m.sample_id
+             {CHOSEN_VERSION}
              WHERE m.multisample_id = ? AND {filter} ORDER BY m.pitch, s.id"
         ))?;
         let id = Value::Text(multisample_id.to_string());
         let notes = stmt
             .query_map(params_from_iter(std::iter::once(&id).chain(values)), |r| {
-                Ok((r.get(0)?, r.get(1)?))
+                Ok(MatchingNote {
+                    pitch: r.get(0)?,
+                    id: r.get(1)?,
+                    size: r.get(2)?,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(notes)
@@ -238,7 +376,7 @@ impl Catalog {
         let (filter, values) = filter(query);
         self.matching_notes(multisample_id, &filter, &values)?
             .iter()
-            .map(|(_, id)| self.library_row(id))
+            .map(|note| self.library_row(&note.id))
             .collect()
     }
 
@@ -275,11 +413,45 @@ impl Catalog {
     }
 
     /// The condition that a Selection reaches Sample `s`, and its parameters.
-    ///
-    /// Each range of rows becomes the span of list keys from its first row's
-    /// to the row's after it, so selecting every row stays an index scan.
     fn is_selected(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
         let (filter, mut values) = filter(&selection.query);
+        let (in_rows, row_values) = match selection.query.sort {
+            Some(sort) => self.is_in_sorted_rows(selection, sort)?,
+            None => self.is_in_folder_order_rows(selection)?,
+        };
+        values.extend(row_values);
+        values.push(Value::Text(
+            serde_json::to_string(&selection.samples).unwrap(),
+        ));
+        let sql =
+            format!("(({filter} AND ({in_rows})) OR s.id IN (SELECT value FROM json_each(?)))");
+        Ok((sql, values))
+    }
+
+    fn is_in_sorted_rows(
+        &self,
+        selection: &RowSelection,
+        sort: LibrarySort,
+    ) -> Result<(String, Vec<Value>)> {
+        let ordered = self.sorted_rows(&selection.query, sort)?;
+        let picked: Vec<i64> = selection
+            .rows
+            .iter()
+            .flat_map(|range| ordered.iter().take(range.end).skip(range.start))
+            .copied()
+            .collect();
+        Ok((
+            "s.list_key IN (SELECT list_key FROM samples
+                WHERE rowid IN (SELECT value FROM json_each(?)))"
+                .to_string(),
+            vec![Value::Text(serde_json::to_string(&picked).unwrap())],
+        ))
+    }
+
+    /// Each range of rows becomes the span of list keys from its first row's
+    /// to the row's after it, so selecting every row stays an index scan.
+    fn is_in_folder_order_rows(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
+        let (filter, values) = filter(&selection.query);
         let mut key_stmt = self.conn.prepare(&format!(
             "SELECT s.list_key FROM samples s WHERE {filter}
              GROUP BY s.list_key ORDER BY s.list_key LIMIT 1 OFFSET ?"
@@ -310,19 +482,14 @@ impl Catalog {
         } else {
             spans.join(" OR ")
         };
-        values.extend(bounds);
-        values.push(Value::Text(
-            serde_json::to_string(&selection.samples).unwrap(),
-        ));
-        let sql = format!("(({filter} AND ({spans})) OR s.id IN (SELECT value FROM json_each(?)))");
-        Ok((sql, values))
+        Ok((spans, bounds))
     }
 
     /// One Sample as the Library view lists it.
     fn library_row(&self, id: &str) -> Result<LibraryRow> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT s.id, s.name, COALESCE(v.path, s.default_path), s.pack, s.version_count,
-                {SOUND_TYPE}, n.note
+                {SOUND_TYPE}, n.note, {SIZE}
              FROM samples s {CHOSEN_VERSION} {SOUND_TYPES}
              LEFT JOIN multisample_notes n ON n.sample_id = s.id
              WHERE s.id = ?1"
@@ -337,6 +504,7 @@ impl Catalog {
                 version_count: r.get(4)?,
                 sound_type: SoundType::from_name(&sound_type).unwrap_or(SoundType::Other),
                 tags: Vec::new(),
+                size: r.get(7)?,
                 note: r.get(6)?,
                 multisample: None,
             })
@@ -549,6 +717,22 @@ impl Catalog {
             sound_types,
         })
     }
+}
+
+/// A row's list key and its first matching Sample's id, the same but for a
+/// Multisample.
+type RowKey = (String, String);
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortValue {
+    Text(String),
+    Size(i64),
+}
+
+struct MatchingNote {
+    pitch: i32,
+    id: String,
+    size: u64,
 }
 
 /// The pitch of C3, which a collapsed Multisample row auditions (or the note

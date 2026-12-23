@@ -353,14 +353,16 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
   --name-default: 28cqi;
   --type-default: 7.5em;
   --pack-default: 16cqi;
+  --size-default: calc(10ch + 2 * var(--space-3));
   --tags-default: 20cqi;
-  --path-default: calc(100cqi - var(--check) - var(--name-default) - var(--type-default) - var(--pack-default) - var(--tags-default) - 1px);
+  --path-default: calc(100cqi - var(--check) - var(--name-default) - var(--type-default) - var(--pack-default) - var(--size-default) - var(--tags-default) - 1px);
   --name: clamp(80px, var(--name-width, var(--name-default)), var(--max));
   --type: clamp(70px, var(--type-width, var(--type-default)), var(--max));
   --pack: clamp(60px, var(--pack-width, var(--pack-default)), var(--max));
+  --size: clamp(60px, var(--size-width, var(--size-default)), var(--max));
   --tags: clamp(60px, var(--tags-width, var(--tags-default)), var(--max));
   --path: clamp(60px, var(--path-width, var(--path-default)), var(--max));
-  width: max(100%, var(--held-width, 0px), var(--check) + var(--name) + var(--type) + var(--pack) + var(--tags) + var(--path));
+  width: max(100%, var(--held-width, 0px), var(--check) + var(--name) + var(--type) + var(--pack) + var(--size) + var(--tags) + var(--path));
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -368,6 +370,7 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .library .col-name { width: var(--name); }
 .library .col-type { width: var(--type); }
 .library .col-pack { width: var(--pack); }
+.library .col-size { width: var(--size); }
 .library .col-tags { width: var(--tags); }
 /* What the columns leave of the window goes to Path, or stays empty once Path has a width. */
 .library .col-rest { width: 0; }
@@ -391,6 +394,21 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.library th button {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  text-transform: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+}
+.library th button:hover, .library th[aria-sort] button { color: var(--text); background: none; }
+.library th[aria-sort="ascending"] button::after { content: " \25B4"; }
+.library th[aria-sort="descending"] button::after { content: " \25BE"; }
 .column-edge {
   position: absolute;
   top: 0;
@@ -410,7 +428,8 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
   text-overflow: ellipsis;
 }
 .library td:nth-child(n+3) { color: var(--text-muted); }
-.library td:nth-child(6) { font-family: var(--font); font-size: var(--font-size-small); color: var(--text-faint); }
+.library td:nth-child(5) { font-variant-numeric: tabular-nums; }
+.library td:nth-child(7) { font-family: var(--font); font-size: var(--font-size-small); color: var(--text-faint); }
 .library th.check, .library td.check { padding: 0 0 0 var(--space-3); }
 .library tr.spacer td, .library .rest { padding: 0; }
 .library tr.loading td { color: var(--text-faint); }

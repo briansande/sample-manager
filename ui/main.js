@@ -58,7 +58,7 @@ const soundTypeEl = document.getElementById("sound-type-filter");
 const packEl = document.getElementById("pack-filter");
 const tagInputEl = document.getElementById("tag-input");
 const countEl = document.getElementById("count");
-const COLUMNS = 7; // the last is the empty rest of the row
+const COLUMNS = 8; // the last is the empty rest of the row
 // The height of one list row, in pixels: the `--row-height` design value in styles.css.
 const ROW_HEIGHT = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
 const PAGE_SIZE = 200;
@@ -67,6 +67,8 @@ const OVERSCAN = 20;
 // What the list shows, as sent to `query_library`. `crate_id` is set in the
 // Crate view, `pack_group` in an opened Pack.
 const filters = { search: "", tags: [], pack: null, pack_group: null, sound_type: null, crate_id: null };
+// The order of the rows, as `{ column, descending }`, or null for folder order.
+let sort = null;
 // How many rows match, and the pages fetched so far (page index -> rows, or a
 // promise while it loads). `generation` changes with every new query so late
 // answers to an old one are dropped.
@@ -209,7 +211,7 @@ function rowSelection(positions) {
 }
 
 function currentQuery() {
-  return { ...filters };
+  return { ...filters, sort };
 }
 
 function loadPage(pageIndex) {
@@ -246,6 +248,10 @@ async function ensureRow(pos) {
  */
 async function reloadRows() {
   if (filtering()) return refreshList();
+  await reloadInPlace();
+}
+
+async function reloadInPlace() {
   generation += 1;
   pages = new Map();
   const asked = generation;
@@ -259,19 +265,19 @@ async function reloadRows() {
   if (selected) await ensureRow(selected);
 }
 
-function resetList() {
+function resetList({ keepPlaying = false } = {}) {
   generation += 1;
   pages = new Map();
   expansions = [];
   selected = null;
   selectOnly(null);
-  stop();
+  if (!keepPlaying) stop();
   showDetail(null);
 }
 
 /** Run the Library query again from the top, e.g. after a filter changed. */
-async function refreshList() {
-  resetList();
+async function refreshList(options) {
+  resetList(options);
   scroller.scrollTop = 0;
   await loadPage(0);
   renderRows();
@@ -365,11 +371,13 @@ function rowElement(v, pos, row) {
   }
   const soundType = document.createElement("td");
   const pack = document.createElement("td");
+  const size = document.createElement("td");
   const tags = document.createElement("td");
   const path = document.createElement("td");
   soundType.textContent = row.sound_type;
   pack.textContent = row.pack;
   pack.title = row.pack;
+  size.textContent = formatSize(row.size);
   for (const tag of row.tags) {
     const span = document.createElement("span");
     span.className = `tag ${tag.source}`;
@@ -384,7 +392,7 @@ function rowElement(v, pos, row) {
   path.title = shownPath;
   const rest = document.createElement("td");
   rest.className = "rest";
-  tr.append(soundType, pack, tags, path, rest);
+  tr.append(soundType, pack, size, tags, path, rest);
   return tr;
 }
 
@@ -483,6 +491,48 @@ function showColumnWidths(widths) {
     columnWidths[dataset.column] = widths[dataset.column];
     setColumnWidth(dataset.column, widths[dataset.column]);
   }
+}
+
+// --- Sorting -------------------------------------------------------------------
+
+/** Ascending, then descending, then back to folder order. */
+function sortBy(column) {
+  if (sort?.column !== column) sort = { column, descending: false };
+  else sort = sort.descending ? null : { column, descending: true };
+  for (const th of columnHeads) {
+    if (th.dataset.column === sort?.column) th.setAttribute("aria-sort", sort.descending ? "descending" : "ascending");
+    else th.removeAttribute("aria-sort");
+  }
+  return refreshList({ keepPlaying: true });
+}
+
+for (const th of columnHeads.filter((h) => "sortable" in h.dataset)) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.append(th.firstChild);
+  button.addEventListener("click", () => sortBy(th.dataset.column).catch(showError));
+  th.prepend(button);
+}
+
+/** Move the current row and the expanded Multisamples to where a change to the Catalog put them. */
+async function followMovedRows() {
+  const asked = generation;
+  const query = currentQuery();
+  const topOf = (id) => invoke("library_position", { query, id });
+  let from, open, currentTop, tops;
+  do {
+    from = selected;
+    open = expansions;
+    const current = selectedRow();
+    [currentTop, ...tops] = await Promise.all([
+      current ? topOf(current.id) : null,
+      ...open.map((e) => topOf(e.notes[0].id)),
+    ]);
+    if (asked !== generation) return;
+  } while (from !== selected || open !== expansions); // the user moved on meanwhile
+  selected = currentTop == null ? null : { top: currentTop, note: selected.note };
+  expansions = open.map((e, i) => ({ ...e, top: tops[i] })).sort((a, b) => a.top - b.top);
+  selectOnly(selected);
 }
 
 function filtering() {
@@ -635,6 +685,7 @@ async function select(pos) {
   const v = virtualIndex(pos);
   if (!(v >= 0 && v < listLength())) return;
   selected = pos;
+  playAsked += 1;
   scrollToRow(v);
   renderRows();
   const row = await ensureRow(pos);
@@ -654,12 +705,16 @@ function loadDetail(id) {
     .catch((err) => (statusEl.textContent = String(err)));
 }
 
+// Counts what was asked of the player, so a file that arrives late isn't played.
+let playAsked = 0;
+
 /** Play a Sample from the start, cutting off whatever was playing. */
 async function play(id) {
   stop();
+  const asked = playAsked;
   try {
     const file = await invoke("preview_file", { id });
-    if (selectedRow()?.id !== id) return; // the selection moved on meanwhile
+    if (asked !== playAsked) return;
     player.src = convertFileSrc(file);
     await player.play();
   } catch (err) {
@@ -668,6 +723,7 @@ async function play(id) {
 }
 
 function stop() {
+  playAsked += 1;
   player.pause();
   if (player.src) player.currentTime = 0;
 }
@@ -864,19 +920,24 @@ function showVersions(detail) {
 }
 
 async function chooseVersion(id, path) {
+  const picker = document.getElementById("versions");
+  picker.disabled = true;
+  holdRows("version", true);
   try {
     await invoke("choose_version", { id, path });
-    const loaded = [...pages.values()].filter(Array.isArray).flat();
-    for (const row of [...loaded, ...expansions.flatMap((e) => e.notes)]) {
-      if (row.id === id) row.path = path;
-    }
-    renderRows();
+    const moves = sort?.column === "size";
+    if (moves) await followMovedRows();
+    await reloadInPlace();
+    if (moves && selected) scrollToRow(virtualIndex(selected));
     if (selectedRow()?.id === id) {
       loadDetail(id);
       play(id);
     }
   } catch (err) {
     statusEl.textContent = String(err);
+  } finally {
+    holdRows("version", false);
+    picker.disabled = false;
   }
 }
 

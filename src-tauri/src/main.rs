@@ -264,6 +264,15 @@ fn check_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), St
 }
 
 #[tauri::command]
+fn library_position(
+    core: State<'_, SharedCore>,
+    query: LibraryQuery,
+    id: String,
+) -> Result<Option<usize>, String> {
+    with_core(&core, |c| c.library_position(&query, &id))
+}
+
+#[tauri::command]
 fn check_matching(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<usize, String> {
     with_core(&core, |c| c.check_matching(&query))
 }
@@ -717,6 +726,7 @@ fn main() {
             set_skip_list,
             list_multisamples,
             query_library,
+            library_position,
             multisample_notes,
             selected_samples,
             count_selected,
