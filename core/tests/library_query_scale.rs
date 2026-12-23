@@ -231,6 +231,22 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     timed("untag all selected", BUDGET * 12, &|| {
         core.remove_user_tag("everything", &selected).unwrap()
     });
+    timed("Sound Types of all selected", BUDGET * 4, &|| {
+        core.sound_type_choice(&everything).unwrap().samples
+    });
+    assert_eq!(
+        timed("Sound Type for all selected", BUDGET * 12, &|| core
+            .set_sound_type(&everything, Some(SoundType::Perc))
+            .unwrap()),
+        all_but_one
+    );
+    page("everything, all overridden", LibraryQuery::default());
+    timed("filters, all overridden", BUDGET * 4, &|| {
+        core.library_filters().unwrap().sound_types.len()
+    });
+    timed("Auto for all selected", BUDGET * 12, &|| {
+        core.set_sound_type(&everything, None).unwrap()
+    });
     core.check_matching(&LibraryQuery {
         sound_type: Some(SoundType::Hat),
         ..LibraryQuery::default()

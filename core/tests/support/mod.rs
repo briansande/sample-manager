@@ -2,7 +2,7 @@
 //! directory-tree hash for asserting that the Library is never modified.
 #![allow(dead_code)]
 
-use sample_library_core::{Drive, Drives};
+use sample_library_core::{Drive, Drives, RowSelection};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -384,4 +384,12 @@ pub fn tree_hash_except(root: &Path, skip: &str) -> String {
     collect(root, root, &mut entries);
     entries.retain(|rel| rel.components().next().map(|c| c.as_os_str()) != Some(skip.as_ref()));
     hash_entries(root, entries)
+}
+
+/// A Selection of just this Sample.
+pub fn only(id: &str) -> RowSelection {
+    RowSelection {
+        samples: vec![id.into()],
+        ..RowSelection::default()
+    }
 }

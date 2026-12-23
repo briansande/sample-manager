@@ -5,7 +5,7 @@ use sample_library_core::{
     UploadedFile,
 };
 use std::cell::Cell;
-use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, CLUSTER, GB};
+use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, CLUSTER, GB};
 use tempfile::TempDir;
 
 const M8: &str = "1A2B-3C4D";
@@ -320,7 +320,9 @@ fn a_card_path_stays_fixed_when_the_sound_type_changes() {
     s.core.check_samples(&ids(&[KICK])).unwrap();
     s.core.upload(&UploadSource::Checked).unwrap();
 
-    s.core.set_sound_type(KICK, Some(SoundType::Perc)).unwrap();
+    s.core
+        .set_sound_type(&only(KICK), Some(SoundType::Perc))
+        .unwrap();
     s.core.check_samples(&ids(&[HAT])).unwrap();
     let summary = s.core.upload(&UploadSource::Checked).unwrap();
 
@@ -335,7 +337,9 @@ fn a_recorded_file_missing_from_the_card_goes_back_to_its_recorded_path() {
     s.core.check_samples(&ids(&[KICK])).unwrap();
     s.core.upload(&UploadSource::Checked).unwrap();
     std::fs::remove_file(s.card.root().join("LIB/KICK/808 Kick 01.wav")).unwrap();
-    s.core.set_sound_type(KICK, Some(SoundType::Perc)).unwrap();
+    s.core
+        .set_sound_type(&only(KICK), Some(SoundType::Perc))
+        .unwrap();
 
     let summary = s.core.upload(&UploadSource::Checked).unwrap();
 
@@ -439,7 +443,9 @@ fn count(sound_type: SoundType, to_copy: usize) -> SoundTypeCount {
 #[test]
 fn the_preview_of_a_pack_matches_what_is_then_copied() {
     let s = setup(LibraryFixture::typical());
-    s.core.set_sound_type(KICK_2, Some(SoundType::Tom)).unwrap();
+    s.core
+        .set_sound_type(&only(KICK_2), Some(SoundType::Tom))
+        .unwrap();
     s.core.check_samples(&ids(&[HAT])).unwrap();
     s.core.upload(&UploadSource::Checked).unwrap();
 

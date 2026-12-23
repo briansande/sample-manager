@@ -282,6 +282,19 @@ pub struct RowSelection {
     pub samples: Vec<String>,
 }
 
+/// What the Sound Type picker shows for a Selection: the Samples a choice there
+/// would change (see [`Core::set_sound_type`]) and what they have in common.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundTypeChoice {
+    pub samples: usize,
+    /// The Sound Type they all have now; `None` if they differ.
+    pub sound_type: Option<SoundType>,
+    /// The Sound Type inferred for all of them; `None` if it differs.
+    pub inferred_sound_type: Option<SoundType>,
+    /// No override on any of them.
+    pub is_auto: bool,
+}
+
 /// One page of the Library query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryPage {
@@ -715,11 +728,26 @@ impl Core {
         self.catalog.choose_version(&row.id, path)
     }
 
-    /// Override a Sample's Sound Type, or with `None` go back to the inferred
-    /// one. The override is kept by the Sample's identity, so it survives Rescans.
-    pub fn set_sound_type(&self, id: &str, sound_type: Option<SoundType>) -> Result<()> {
-        let row = self.known_sample(id)?;
-        self.catalog.set_sound_type_override(&row.id, sound_type)
+    /// Override the Sound Type of every Sample a Selection reaches, or with
+    /// `None` go back to each one's inferred type; returns how many Samples that
+    /// covers. A Multisample's notes share one choice, so any note brings in
+    /// all of them, even those the Selection's query leaves out. Overrides are
+    /// kept by Sample identity, so they survive Rescans. Fails, changing none,
+    /// if a named Sample is not in the Catalog.
+    pub fn set_sound_type(
+        &self,
+        selection: &RowSelection,
+        sound_type: Option<SoundType>,
+    ) -> Result<usize> {
+        self.known_samples(&selection.samples)?;
+        self.catalog.set_sound_type_override(selection, sound_type)
+    }
+
+    /// What the Samples that [`Core::set_sound_type`] would change have in
+    /// common. Fails if a named Sample is not in the Catalog.
+    pub fn sound_type_choice(&self, selection: &RowSelection) -> Result<SoundTypeChoice> {
+        self.known_samples(&selection.samples)?;
+        self.catalog.shared_sound_type(selection)
     }
 
     /// Every Multisample in the Library, ordered by id, each with its notes in

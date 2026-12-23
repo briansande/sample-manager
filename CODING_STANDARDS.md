@@ -18,7 +18,7 @@ Judgement rules for reviewing a change. Formatting, clippy, JavaScript syntax an
 
 ## Commands
 
-- **Bulk commands are all-or-nothing.** A command given several Sample ids checks them all first and, if one is unknown, fails with `Error::UnknownSample` and changes nothing (`check_samples`, `add_to_crate`, `add_user_tag`). A command that writes files checks every input the same way first; if a file then fails partway, it stops and reports the error, and the record of what it did matches the disk (`remove_from_card`, and Upload's per-file record).
+- **Bulk commands are all-or-nothing.** A command given several Sample ids checks them all first and, if one is unknown, fails with `Error::UnknownSample` and changes nothing (`check_samples`, `add_to_crate`, `add_user_tag`, `set_sound_type`). A command that writes files checks every input the same way first; if a file then fails partway, it stops and reports the error, and the record of what it did matches the disk (`remove_from_card`, and Upload's per-file record).
 - **User Tags and Auto Tags stay apart.** User code writes and removes only `source = 'user'` rows; the Auto Tagger writes only `source = 'auto'` rows.
 
 ## Words and tests

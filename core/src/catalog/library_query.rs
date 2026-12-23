@@ -7,7 +7,7 @@ use crate::checks::CHECKED_IDS;
 use crate::scanner::ScannedSample;
 use crate::{
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, PackGroup, Result,
-    RowSelection, Tag, TagSource,
+    RowSelection, SoundTypeChoice, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
@@ -112,12 +112,14 @@ const SOUND_TYPES: &str = "
     LEFT JOIN sound_types st ON st.sample_id = s.id
     LEFT JOIN sound_type_overrides o ON o.sample_id = s.id";
 const SOUND_TYPE: &str = "COALESCE(o.sound_type, st.sound_type, 'OTHER')";
+const INFERRED: &str = "COALESCE(st.sound_type, 'OTHER')";
 
 /// True when Sample `s` has the Sound Type given twice as parameters. Driven
 /// by the Sound Type indexes rather than joined row by row.
 const HAS_SOUND_TYPE: &str = "s.id IN (
     SELECT sample_id FROM sound_types WHERE sound_type = ?
-        AND sample_id NOT IN (SELECT sample_id FROM sound_type_overrides)
+        AND NOT EXISTS (SELECT 1 FROM sound_type_overrides chosen
+                        WHERE chosen.sample_id = sound_types.sample_id)
     UNION ALL
     SELECT sample_id FROM sound_type_overrides WHERE sound_type = ?)";
 
@@ -261,13 +263,22 @@ impl Catalog {
 
     /// A SELECT of the identity of every Sample a Selection reaches, each once,
     /// and its parameters. Its named Samples are not looked up.
-    ///
-    /// Each range of rows becomes the span of list keys from its first row's
-    /// to the row's after it, so selecting every row stays an index scan.
     pub(crate) fn selected_sample_ids(
         &self,
         selection: &RowSelection,
     ) -> Result<(String, Vec<Value>)> {
+        let (selected, values) = self.is_selected(selection)?;
+        Ok((
+            format!("SELECT s.id FROM samples s WHERE {selected}"),
+            values,
+        ))
+    }
+
+    /// The condition that a Selection reaches Sample `s`, and its parameters.
+    ///
+    /// Each range of rows becomes the span of list keys from its first row's
+    /// to the row's after it, so selecting every row stays an index scan.
+    fn is_selected(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
         let (filter, mut values) = filter(&selection.query);
         let mut key_stmt = self.conn.prepare(&format!(
             "SELECT s.list_key FROM samples s WHERE {filter}
@@ -303,10 +314,7 @@ impl Catalog {
         values.push(Value::Text(
             serde_json::to_string(&selection.samples).unwrap(),
         ));
-        let sql = format!(
-            "SELECT s.id FROM samples s WHERE ({filter} AND ({spans}))
-             OR s.id IN (SELECT value FROM json_each(?))"
-        );
+        let sql = format!("(({filter} AND ({spans})) OR s.id IN (SELECT value FROM json_each(?)))");
         Ok((sql, values))
     }
 
@@ -371,20 +379,76 @@ impl Catalog {
         Ok((parse(inferred).unwrap_or(SoundType::Other), parse(chosen)))
     }
 
-    /// Set or (with `None`) clear the user's Sound Type for a Sample.
-    pub fn set_sound_type_override(&self, id: &str, sound_type: Option<SoundType>) -> Result<()> {
-        match sound_type {
-            Some(sound_type) => self.conn.execute(
-                "INSERT INTO sound_type_overrides (sample_id, sound_type) VALUES (?1, ?2)
-                 ON CONFLICT(sample_id) DO UPDATE SET sound_type = excluded.sound_type",
-                params![id, sound_type.as_str()],
-            )?,
-            None => self.conn.execute(
-                "DELETE FROM sound_type_overrides WHERE sample_id = ?1",
-                [id],
-            )?,
+    /// The Sound Types of the Samples `sound_type_scope` covers.
+    pub fn shared_sound_type(&self, selection: &RowSelection) -> Result<SoundTypeChoice> {
+        let (covered, values) = self.sound_type_scope(selection)?;
+        let shared = |min: Option<String>, max: Option<String>| {
+            if min != max {
+                return None;
+            }
+            SoundType::from_name(&min?)
         };
-        Ok(())
+        Ok(self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*), COUNT(o.sound_type), MIN({SOUND_TYPE}), MAX({SOUND_TYPE}),
+                    MIN({INFERRED}), MAX({INFERRED})
+                 FROM samples s {SOUND_TYPES} WHERE {covered}"
+            ),
+            params_from_iter(values.iter()),
+            |r| {
+                Ok(SoundTypeChoice {
+                    samples: r.get::<_, i64>(0)? as usize,
+                    is_auto: r.get::<_, i64>(1)? == 0,
+                    sound_type: shared(r.get(2)?, r.get(3)?),
+                    inferred_sound_type: shared(r.get(4)?, r.get(5)?),
+                })
+            },
+        )?)
+    }
+
+    /// Set or (with `None`) clear the user's Sound Type for every Sample
+    /// `sound_type_scope` covers; returns how many those are.
+    pub fn set_sound_type_override(
+        &self,
+        selection: &RowSelection,
+        sound_type: Option<SoundType>,
+    ) -> Result<usize> {
+        let (covered, mut values) = self.sound_type_scope(selection)?;
+        let tx = self.conn.unchecked_transaction()?;
+        // Counted first: clearing deletes only the overrides there are, and
+        // may change which rows the Selection's own Sound Type filter matches.
+        let count: i64 = tx.query_row(
+            &format!("SELECT COUNT(*) FROM samples s WHERE {covered}"),
+            params_from_iter(values.iter()),
+            |r| r.get(0),
+        )?;
+        let sql = match sound_type {
+            Some(sound_type) => {
+                values.insert(0, Value::Text(sound_type.as_str().to_string()));
+                format!(
+                    "INSERT OR REPLACE INTO sound_type_overrides (sound_type, sample_id)
+                     SELECT ?, s.id FROM samples s WHERE {covered}"
+                )
+            }
+            None => format!(
+                "DELETE FROM sound_type_overrides
+                 WHERE sample_id IN (SELECT s.id FROM samples s WHERE {covered})"
+            ),
+        };
+        tx.execute(&sql, params_from_iter(values.iter()))?;
+        tx.commit()?;
+        Ok(count as usize)
+    }
+
+    /// The condition that a Sound Type choice on `selection` covers Sample
+    /// `s`, and its parameters: the Selection reaches it or another note of its
+    /// Multisample, which shares its list key.
+    fn sound_type_scope(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
+        let (selected, values) = self.is_selected(selection)?;
+        Ok((
+            format!("s.list_key IN (SELECT s.list_key FROM samples s WHERE {selected})"),
+            values,
+        ))
     }
 
     /// Every Pack-group with Samples, by name (any case), then path.

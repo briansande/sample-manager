@@ -7,7 +7,7 @@ use sample_library_core::{
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
+use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
 
 const KICK: &str = "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav";
@@ -114,7 +114,8 @@ fn a_restore_brings_back_every_kind_of_choice_and_drops_later_ones() {
     core.create_crate("Empty").unwrap();
     core.check_samples(&ids(&[KICK_2])).unwrap();
     core.choose_version(KICK, KICK_16BIT).unwrap();
-    core.set_sound_type(LEAD, Some(SoundType::Pad)).unwrap();
+    core.set_sound_type(&only(LEAD), Some(SoundType::Pad))
+        .unwrap();
     core.mark_pack(Path::new("Vendor/SID From Mars")).unwrap();
     core.set_skip_list(&ids(&["Maschine", "MPC*"])).unwrap();
     core.choose_card(M8).unwrap();
@@ -134,8 +135,9 @@ fn a_restore_brings_back_every_kind_of_choice_and_drops_later_ones() {
     core.check_samples(&ids(&[LEAD])).unwrap();
     core.choose_version(KICK, KICK).unwrap();
     core.choose_version(KICK_2, KICK_2).unwrap();
-    core.set_sound_type(LEAD, None).unwrap();
-    core.set_sound_type(KICK, Some(SoundType::Fx)).unwrap();
+    core.set_sound_type(&only(LEAD), None).unwrap();
+    core.set_sound_type(&only(KICK), Some(SoundType::Fx))
+        .unwrap();
     core.unmark_pack(Path::new("Vendor/SID From Mars")).unwrap();
     core.mark_pack(Path::new("Vendor")).unwrap();
     core.set_skip_list(&ids(&["Other"])).unwrap();
@@ -183,7 +185,8 @@ fn a_backup_restored_into_a_new_catalog_applies_after_a_rescan() {
     let core = scanned(&old, &library);
     tag(&core, "Techno", KICK);
     core.choose_version(KICK, KICK_16BIT).unwrap();
-    core.set_sound_type(LEAD, Some(SoundType::Pad)).unwrap();
+    core.set_sound_type(&only(LEAD), Some(SoundType::Pad))
+        .unwrap();
     core.check_samples(&ids(&[LEAD])).unwrap();
     let kit = core.create_crate("Kit").unwrap();
     core.add_to_crate(kit.id, &ids(&[KICK])).unwrap();
@@ -211,7 +214,8 @@ fn choices_for_samples_not_in_the_library_survive_a_backup_and_restore() {
     let core = scanned(&pc, &library);
     tag(&core, "Techno", LEAD);
     core.check_samples(&ids(&[LEAD])).unwrap();
-    core.set_sound_type(LEAD, Some(SoundType::Pad)).unwrap();
+    core.set_sound_type(&only(LEAD), Some(SoundType::Pad))
+        .unwrap();
     core.choose_version(LEAD, LEAD).unwrap();
     let kit = core.create_crate("Kit").unwrap();
     core.add_to_crate(kit.id, &ids(&[LEAD])).unwrap();
@@ -438,7 +442,8 @@ fn a_backup_is_described_by_its_date_and_what_it_holds() {
     core.create_crate("Empty").unwrap();
     core.check_samples(&ids(&[KICK, KICK_2, LEAD])).unwrap();
     core.choose_version(KICK, KICK_16BIT).unwrap();
-    core.set_sound_type(LEAD, Some(SoundType::Pad)).unwrap();
+    core.set_sound_type(&only(LEAD), Some(SoundType::Pad))
+        .unwrap();
     core.mark_pack(Path::new("Vendor")).unwrap();
     let backup = core.back_up_now(&at("2026-07-01 09:30:05")).unwrap();
 

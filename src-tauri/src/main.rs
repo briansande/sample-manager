@@ -6,8 +6,8 @@ use sample_library_core::{
     BackupDescription, CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives,
     ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime, Multisample,
     PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail, SampleRow,
-    ScanSummary, Settings, SoundType, SystemDrives, TagTarget, UploadPreview, UploadSource,
-    UploadSummary, UserTagCount, Waveform,
+    ScanSummary, Settings, SoundType, SoundTypeChoice, SystemDrives, TagTarget, UploadPreview,
+    UploadSource, UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -445,14 +445,34 @@ fn sound_types() -> Vec<SoundType> {
     SoundType::ALL.to_vec()
 }
 
-/// Override a Sample's Sound Type; `null` goes back to the inferred one.
+/// What the Sound Type picker shows for a Selection, which may be the whole Library.
 #[tauri::command]
-fn set_sound_type(
+async fn sound_type_choice(
     core: State<'_, SharedCore>,
-    id: String,
+    selection: RowSelection,
+) -> Result<SoundTypeChoice, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_core(&core, |c| c.sound_type_choice(&selection))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Override the Sound Type of a Selection's Samples; `null` goes back to the
+/// inferred ones. Answers how many Samples that covers.
+#[tauri::command]
+async fn set_sound_type(
+    core: State<'_, SharedCore>,
+    selection: RowSelection,
     sound_type: Option<SoundType>,
-) -> Result<(), String> {
-    with_core(&core, |c| c.set_sound_type(&id, sound_type))
+) -> Result<usize, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_core(&core, |c| c.set_sound_type(&selection, sound_type))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The drives plugged into the PC, for choosing the M8 Card.
@@ -705,6 +725,7 @@ fn main() {
             describe_backup,
             restore,
             set_sound_type,
+            sound_type_choice,
             sound_types,
             list_drives,
             choose_card,

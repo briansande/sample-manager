@@ -145,6 +145,7 @@ function inSelection(pos) {
 function selectOnly(pos) {
   selection = new Map(pos ? [[positionKey(pos), pos]] : []);
   anchor = rangeEnd = pos;
+  showSoundTypeSoon();
 }
 
 function clearSelection() {
@@ -162,6 +163,7 @@ function selectRange(pos) {
     selection.set(positionKey(p), p);
   }
   rangeEnd = pos;
+  showSoundTypeSoon();
   renderRows();
 }
 
@@ -175,6 +177,7 @@ function selectAll() {
     selection.set(positionKey(p), p);
   }
   anchor = rangeEnd = anchor ?? selected ?? positionAt(0);
+  showSoundTypeSoon();
   renderRows();
 }
 
@@ -188,6 +191,7 @@ function toggleInSelection(pos) {
     selection.set(key, pos);
   }
   anchor = rangeEnd = pos;
+  showSoundTypeSoon();
   renderRows();
 }
 
@@ -511,6 +515,7 @@ async function setExpanded(top, open) {
       selection.set(positionKey(header), header);
     }
     expansions = expansions.filter((e) => e.top !== top);
+    showSoundTypeSoon();
     renderRows();
     return;
   }
@@ -523,6 +528,7 @@ async function setExpanded(top, open) {
   // A selected Multisample stands for its notes, so they show as selected too.
   if (inSelection({ top, note: -1 })) {
     notes.forEach((_, note) => selection.set(positionKey({ top, note }), { top, note }));
+    showSoundTypeSoon();
   }
   renderRows();
 }
@@ -775,9 +781,20 @@ cacheLimitEl.addEventListener("change", async () => {
 
 // --- Detail panel ----------------------------------------------------------
 
+let detailShown = false;
+
+/** Show the Sample's detail if there is one, and the Sound Type picker for a Selection even without. */
+function showDetailParts() {
+  document.getElementById("detail-none").hidden = detailShown;
+  const detailEl = document.getElementById("detail");
+  detailEl.hidden = !detailShown && selection.size < 2;
+  detailEl.classList.toggle("sound-type-only", !detailShown);
+}
+
 function showDetail(detail) {
-  document.getElementById("detail-none").hidden = detail != null;
-  document.getElementById("detail").hidden = detail == null;
+  detailShown = detail != null;
+  showDetailParts();
+  showSoundTypeSoon();
   if (detail == null) return;
   const audio = detail.audio;
   const unknown = "unknown";
@@ -885,13 +902,12 @@ function formatSize(bytes) {
 // bulk from the bar above the list; the core keeps them apart from Auto Tags.
 
 const detailSoundTypeEl = document.getElementById("detail-sound-type");
+const MIXED = "mixed";
 const bulkTagNameEl = document.getElementById("bulk-tag-name");
 const bulkTagTargetEl = document.getElementById("bulk-tag-target");
 
-/** The Sound Type picker and the Tags of the Sample in the detail panel. */
+/** The Tags of the Sample in the detail panel. */
 function showDetailTagging(detail) {
-  detailSoundTypeEl.options[0].textContent = `Auto (${detail.inferred_sound_type})`;
-  detailSoundTypeEl.value = detail.sound_type_override ?? "";
   document.getElementById("detail-tags").replaceChildren(
     ...detail.tags.map((tag) => {
       const li = document.createElement("li");
@@ -913,16 +929,55 @@ function showDetailTagging(detail) {
   );
 }
 
-/** Fill the Sound Type picker: "Auto" (no override), then the fixed list. */
+/** What the Sound Type picker changes, as a `RowSelection`: a Selection of two or more rows, else the current row's Sample. */
+function soundTypeScope() {
+  if (selection.size > 1) return rowSelection([...selection.values()]);
+  const row = selectedRow();
+  return row ? { samples: [row.id] } : null;
+}
+
+let soundTypeTimer;
+let soundTypeAsked = 0;
+
+/** Bring the Sound Type picker up to date once the Selection or current row stops changing. */
+function showSoundTypeSoon() {
+  soundTypeAsked += 1; // drops an answer still on its way
+  clearTimeout(soundTypeTimer);
+  soundTypeTimer = setTimeout(() => showSoundType().catch(showError), 50);
+}
+
+async function showSoundType() {
+  const asked = soundTypeAsked;
+  const scope = soundTypeScope();
+  if (scope) {
+    const selecting = selection.size > 1;
+    const choice = await invoke("sound_type_choice", { selection: scope });
+    if (asked !== soundTypeAsked) return;
+    const covers = selecting ? plural(choice.samples, "selected Sample") : plural(choice.samples, "note");
+    document.getElementById("detail-sound-type-label").textContent =
+      selecting || choice.samples > 1 ? `Sound Type (${covers})` : "Sound Type";
+    detailSoundTypeEl.options[0].textContent = choice.inferred_sound_type ? `Auto (${choice.inferred_sound_type})` : "Auto";
+    detailSoundTypeEl.value = choice.sound_type == null ? MIXED : choice.is_auto ? "" : choice.sound_type;
+  }
+  showDetailParts();
+}
+
+/** Fill the Sound Type picker: "Auto" (no override), then the fixed list. "Mixed" is only ever shown, never picked. */
 async function loadSoundTypes() {
   const types = await invoke("sound_types");
-  detailSoundTypeEl.replaceChildren(new Option("Auto", ""), ...types.map((t) => new Option(t, t)));
+  const mixed = new Option("Mixed", MIXED);
+  mixed.hidden = mixed.disabled = true;
+  detailSoundTypeEl.replaceChildren(new Option("Auto", ""), ...types.map((t) => new Option(t, t)), mixed);
 }
 
 /** Show what changed after a Tag or Sound Type edit: the rows, the filters and the detail. */
 async function afterTagging() {
+  const wasFiltering = filtering();
   await showFilters(await invoke("library_filters"));
-  await reloadRows();
+  // A filter on a Sound Type or Tag nothing has any more was just dropped, so the rows are others now.
+  if (wasFiltering) await refreshList();
+  else await reloadRows();
+  showSoundTypeSoon();
   const row = selectedRow(); // gone if a filter dropped it from the list
   if (row) loadDetail(row.id);
 }
@@ -936,12 +991,15 @@ async function changeUserTag(command, tag, target) {
 
 detailSoundTypeEl.addEventListener("change", async () => {
   detailSoundTypeEl.blur(); // so the arrow keys go back to moving through the list
-  const row = selectedRow();
-  if (!row) return;
+  const scope = soundTypeScope();
+  if (!scope) return;
+  const soundType = detailSoundTypeEl.value || null;
   try {
-    await invoke("set_sound_type", { id: row.id, soundType: detailSoundTypeEl.value || null });
+    const changed = await invoke("set_sound_type", { selection: scope, soundType });
     await afterTagging();
+    statusEl.textContent = `Set ${plural(changed, "Sample")} to ${soundType ?? "Auto"}`;
   } catch (err) {
+    showSoundTypeSoon(); // back to what they still have
     showError(err);
   }
 });
@@ -2182,7 +2240,7 @@ function setView(view) {
 }
 
 async function showCardView() {
-  stop();
+  resetList(); // its rows and Selection belong to the view being left
   leavePacks();
   setView("card");
   currentCrate = null;

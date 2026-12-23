@@ -59,7 +59,7 @@ The Version of a Sample that is previewed and Uploaded: the best one (highest bi
 _Avoid_: Default version, active version, selected version
 
 **Multisample**:
-A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes.
+A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
 _Avoid_: Instrument, sample set, chromatic set
 
 **Tag**:
@@ -83,7 +83,7 @@ To mark a Sample in the Library as one to Upload or add to a Crate. Checks stay 
 _Avoid_: Tick, mark, select
 
 **Selection**:
-Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu. Building one never plays anything. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, or to change their Sound Type in the detail panel. Building one never plays anything. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
 _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:

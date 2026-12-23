@@ -3,7 +3,7 @@ mod support;
 use sample_library_core::{
     CardFile, CardFileState, CardFolder, Core, Error, OutsideFile, SoundType, UploadSource,
 };
-use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, GB};
+use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, GB};
 use tempfile::TempDir;
 
 const M8: &str = "1A2B-3C4D";
@@ -171,7 +171,9 @@ fn everything_outside_the_managed_folder_is_listed_with_sizes_and_the_space_show
 fn a_sample_stays_where_it_was_uploaded_after_its_sound_type_is_overridden() {
     let s = setup();
     s.upload(&[KICK]);
-    s.core.set_sound_type(KICK, Some(SoundType::Perc)).unwrap();
+    s.core
+        .set_sound_type(&only(KICK), Some(SoundType::Perc))
+        .unwrap();
     s.upload(&[KICK, HAT]);
 
     let contents = s.core.card_contents().unwrap();

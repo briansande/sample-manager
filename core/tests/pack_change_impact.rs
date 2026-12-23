@@ -3,7 +3,7 @@ mod support;
 use sample_library_core::{Core, PackChangeImpact, SoundType, TagTarget, UploadSource};
 use std::collections::HashMap;
 use std::path::Path;
-use support::{tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
+use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
 
 const KICK_24: &str = "Vendor/808 From Mars/WAV/Kick 01.wav";
@@ -93,7 +93,7 @@ fn unmarking_split_packs_reports_the_split_off_sample_only_when_it_has_choices()
 
     assert_eq!(core.unmark_pack_impact(unmark).unwrap(), no_card(0));
 
-    core.set_sound_type(split_off, Some(SoundType::Kick))
+    core.set_sound_type(&only(split_off), Some(SoundType::Kick))
         .unwrap();
 
     assert_eq!(core.unmark_pack_impact(unmark).unwrap(), no_card(1));
@@ -152,7 +152,7 @@ fn each_prediction_matches_what_the_following_rescan_does() {
     core.check_samples(&[id("Snare 01")]).unwrap();
     core.choose_version(&id("Hat 01"), &format!("{sibling}/Hat 01.wav"))
         .unwrap();
-    core.set_sound_type(&id("Clap 01"), Some(SoundType::Perc))
+    core.set_sound_type(&only(&id("Clap 01")), Some(SoundType::Perc))
         .unwrap();
     core.import(&format!(
         r#"{{"tags": [{{"path": "{}", "tags": ["dusty"]}}]}}"#,
