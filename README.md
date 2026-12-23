@@ -43,9 +43,9 @@ Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-c
 
 Remove from here is the only way the app takes anything off the Card. It asks first.
 
-### Keyboard
+### Keyboard and mouse
 
-| Key | Does |
+| Key or button | Does |
 | --- | --- |
 | Up / Down | Move through the list and play |
 | Space | Replay or stop |
@@ -55,6 +55,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | Enter | Open the highlighted Pack (in the Pack view) |
 | Ctrl+A | Highlight every shown row |
 | Escape | Close the menu, then clear the highlight |
+| Mouse back button | Return to the view shown before (the Library, the Pack view, an opened Pack, a Crate or the Card view) |
 
 ### Settings worth knowing
 

@@ -1424,6 +1424,7 @@ async function afterRestore() {
   addToCrateTarget.value = ""; // a Crate's id may now be another Crate's
   await showFilters(await invoke("library_filters"));
   await afterRescan();
+  pastPlaces = []; // its Crates may be gone, or their ids now other Crates'
   await refreshCard();
   await refreshOnCard();
 }
@@ -1777,8 +1778,10 @@ async function refreshCrates() {
 }
 
 /** The Library view: every Sample matching the search and filters. */
-async function showLibrary() {
+async function showLibrary(returningTo) {
+  if (!returningTo) rememberPlace("library");
   leavePacks();
+  if (returningTo) setFilters(returningTo.filters);
   setView("list");
   currentCrate = null;
   filters.crate_id = null;
@@ -1792,10 +1795,12 @@ async function showLibrary() {
  * query narrowed to the Crate), so they are auditioned, checked and filtered
  * the same way; members missing from the Library are listed apart.
  */
-async function showCrate(id) {
+async function showCrate(id, returningTo) {
   const members = await invoke("crate_samples", { crateId: id });
   const crate = crates.find((c) => c.id === id);
+  if (!returningTo) rememberPlace("crate", id);
   leavePacks();
+  if (returningTo) setFilters(returningTo.filters);
   setView("list");
   currentCrate = id;
   crateViewEl.hidden = false;
@@ -1865,8 +1870,11 @@ deleteCrateBtn.addEventListener("click", async () => {
     return;
   }
   try {
-    await invoke("delete_crate", { crateId: currentCrate });
+    const deleted = currentCrate;
+    await invoke("delete_crate", { crateId: deleted });
     await showLibrary();
+    // A new Crate may get the deleted one's id.
+    pastPlaces = pastPlaces.filter((p) => !(p.view === "crate" && p.id === deleted));
     await refreshChecks();
   } catch (err) {
     showError(err);
@@ -1895,6 +1903,77 @@ removeFromCrateBtn.addEventListener("click", async () => {
 });
 
 showLibraryBtn.addEventListener("click", () => showLibrary().then(refreshChecks).catch(showError));
+
+// --- Going back --------------------------------------------------------------------
+// The mouse's back button returns to the view shown before; a list comes back with
+// the search, filters, open Multisamples and scroll it was left with.
+
+const MOUSE_BACK = 3;
+let pastPlaces = []; // the latest last
+
+function shownFilters() {
+  return { ...filters, tags: [...filters.tags], search: searchEl.value.trim() };
+}
+
+function currentPlace() {
+  const place = { id: null, filters: shownFilters(), scroll: scroller.scrollTop, sort, expansions };
+  if (cardView) return { ...place, view: "card" };
+  if (packView) return { ...place, view: "packs" };
+  if (openedPack) return { ...place, view: "pack", id: openedPack.path };
+  if (currentCrate != null) return { ...place, view: "crate", id: currentCrate };
+  return { ...place, view: "library" };
+}
+
+function samePlace(a, b) {
+  return a.view === b.view && a.id === b.id;
+}
+
+/** Keep the place being left for `view`, unless that is the one already shown. */
+function rememberPlace(view, id = null) {
+  const here = currentPlace();
+  if (!samePlace(here, { view, id })) pastPlaces.push(here);
+}
+
+async function goBack() {
+  const here = currentPlace();
+  let place;
+  do {
+    place = pastPlaces.pop();
+    if (!place) return;
+  } while (samePlace(place, here));
+  if (place.view === "card") await showCardView(place);
+  else if (place.view === "packs") return showPacks(place); // keeps its own search and scroll
+  else if (place.view === "crate") await showCrate(place.id, place);
+  else if (place.view === "library") await showLibrary(place);
+  else {
+    const pack = (await invoke("pack_groups")).find((p) => p.path === place.id);
+    if (!pack) return goBack(); // gone since a Rescan
+    await openPack(pack, place);
+  }
+  if (place.view !== "card") {
+    if (sort !== place.sort) return; // the rows it was scrolled to are elsewhere now
+    await reopenMultisamples(place);
+  }
+  if (samePlace(currentPlace(), place)) scroller.scrollTop = place.scroll;
+}
+
+async function reopenMultisamples(place) {
+  const asked = generation;
+  for (const { top, id } of place.expansions) {
+    const row = await ensureRow({ top, note: -1 });
+    if (asked !== generation || !samePlace(currentPlace(), place)) return;
+    if (row?.multisample?.id === id) await setExpanded(top, true);
+  }
+}
+
+// Presses run one after another, so each goes back from where the last one ended.
+let goingBack = Promise.resolve();
+window.addEventListener("mouseup", (event) => {
+  if (event.button !== MOUSE_BACK) return;
+  event.preventDefault();
+  if (rowDrag || document.querySelector("dialog[open]")) return;
+  goingBack = goingBack.then(goBack).catch(showError);
+});
 
 // --- Dragging to a Crate ----------------------------------------------------------
 // A drag from a row in a Selection of two or more carries the Selection; from
@@ -2056,9 +2135,10 @@ let packScroll = 0;
 // The Library's filters while the cards or an opened Pack are shown, else null.
 let savedLibraryFilters = null;
 
-async function showPacks() {
+async function showPacks(returningTo) {
   if (packView) return;
-  savedLibraryFilters ??= { ...filters, search: searchEl.value.trim() };
+  if (!returningTo) rememberPlace("packs");
+  savedLibraryFilters ??= shownFilters();
   openedPack = null;
   currentCrate = null;
   filters.pack_group = null;
@@ -2079,11 +2159,16 @@ async function showPacks() {
   await refreshCrates();
 }
 
-async function openPack(pack) {
+async function openPack(pack, returningTo) {
+  if (!returningTo) rememberPlace("pack", pack.path);
+  savedLibraryFilters ??= shownFilters();
   openedPack = pack;
+  currentCrate = null;
   filters.pack_group = pack.path;
+  filters.crate_id = null;
   setView("list");
-  setFilters(NO_FILTERS);
+  crateViewEl.hidden = true;
+  setFilters(returningTo ? returningTo.filters : NO_FILTERS);
   document.getElementById("opened-pack-name").textContent = pack.name;
   document.getElementById("opened-pack-folder").textContent = packFolder(pack);
   await refreshList();
@@ -2464,7 +2549,8 @@ function setView(view) {
   searchEl.setAttribute("aria-label", searchEl.placeholder);
 }
 
-async function showCardView() {
+async function showCardView(returningTo) {
+  if (!returningTo) rememberPlace("card");
   resetList(); // its rows and Selection belong to the view being left
   leavePacks();
   setView("card");
