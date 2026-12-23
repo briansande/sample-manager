@@ -19,9 +19,23 @@ echo "pre-commit: running clippy..."
 cargo clippy --workspace --all-targets --quiet -- -D warnings
 
 echo "pre-commit: running tests..."
+# Test programs run four at a time, each from its package's folder as cargo would.
 # Output only on failure, so a passing run stays one line.
-if ! test_output=$(cargo test --workspace --quiet 2>&1); then
-  echo "$test_output"; exit 1
+if ! built=$(cargo test --workspace --no-run 2>&1); then
+  echo "$built"; exit 1
+fi
+programs=$(echo "$built" | sed -n 's/^ *Executable .*(\(.*\))$/\1/p' | tr '\\' '/')
+if [ -z "$programs" ]; then
+  echo "pre-commit: found no test programs to run."; exit 1
+fi
+root=$(pwd)
+export root
+echo "$programs" | xargs -P 4 -I{} sh -c '
+  case "$1" in *sample_library_app*) cd src-tauri ;; *) cd core ;; esac
+  output=$("$root/$1" --quiet --test-threads=4 2>&1) || { echo "$output"; exit 1; }
+' sh {} || { echo "pre-commit: tests failed."; exit 1; }
+if ! doc_output=$(cargo test --workspace --doc --quiet 2>&1); then
+  echo "$doc_output"; exit 1
 fi
 
 echo "pre-commit: all checks passed."
