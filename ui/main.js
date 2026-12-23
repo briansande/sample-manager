@@ -157,6 +157,7 @@ function clearSelection() {
 
 /** Select every shown row from the anchor to `pos`, keeping the anchor. */
 function selectRange(pos) {
+  stop();
   anchor ??= selected ?? pos;
   const [from, to] = [virtualIndex(anchor), virtualIndex(pos)].sort((a, b) => a - b);
   selection = new Map();
@@ -173,6 +174,7 @@ function selectRange(pos) {
 function selectAll() {
   const length = listLength();
   if (length === 0) return;
+  stop();
   selection = new Map();
   for (let v = 0; v < length; v++) {
     const p = positionAt(v);
@@ -184,6 +186,7 @@ function selectAll() {
 }
 
 function toggleInSelection(pos) {
+  stop();
   const key = positionKey(pos);
   if (selection.has(key)) {
     selection.delete(key);
@@ -685,12 +688,12 @@ async function select(pos) {
   const v = virtualIndex(pos);
   if (!(v >= 0 && v < listLength())) return;
   selected = pos;
-  playAsked += 1;
+  const asked = ++playAsked;
   scrollToRow(v);
   renderRows();
   const row = await ensureRow(pos);
   if (!row || !samePosition(selected, pos)) return; // the selection moved on meanwhile
-  play(row.id);
+  if (asked === playAsked) play(row.id);
   drawWaveform([]);
   loadDetail(row.id);
 }
@@ -707,6 +710,8 @@ function loadDetail(id) {
 
 // Counts what was asked of the player, so a file that arrives late isn't played.
 let playAsked = 0;
+// The Sample whose chosen Version the player holds, if any.
+let loadedSample = null;
 
 /** Play a Sample from the start, cutting off whatever was playing. */
 async function play(id) {
@@ -716,6 +721,7 @@ async function play(id) {
     const file = await invoke("preview_file", { id });
     if (asked !== playAsked) return;
     player.src = convertFileSrc(file);
+    loadedSample = id;
     await player.play();
   } catch (err) {
     if (err?.name !== "AbortError") statusEl.textContent = `Can't play: ${err}`;
@@ -728,12 +734,13 @@ function stop() {
   if (player.src) player.currentTime = 0;
 }
 
-/** Space: stop the current Sample if it is playing, otherwise play it again. */
+/** Space: stop whatever is playing, otherwise play the current Sample from the start. */
 function replayOrStop() {
-  if (!player.src) return;
   if (!player.paused) {
     stop();
-  } else {
+  } else if (!cardView && selected && selectedRow()?.id !== loadedSample) {
+    select(selected); // it was stopped before it loaded, so the player still holds an earlier one
+  } else if (player.src) {
     player.currentTime = 0;
     player.play().catch(() => {});
   }
@@ -921,17 +928,19 @@ function showVersions(detail) {
 
 async function chooseVersion(id, path) {
   const picker = document.getElementById("versions");
+  const asked = playAsked;
   picker.disabled = true;
   holdRows("version", true);
   try {
     await invoke("choose_version", { id, path });
+    loadedSample = null;
     const moves = sort?.column === "size";
     if (moves) await followMovedRows();
     await reloadInPlace();
     if (moves && selected) scrollToRow(virtualIndex(selected));
     if (selectedRow()?.id === id) {
       loadDetail(id);
-      play(id);
+      if (asked === playAsked) play(id);
     }
   } catch (err) {
     statusEl.textContent = String(err);
@@ -2580,6 +2589,7 @@ async function auditionCardFile(cardPath) {
     const file = await invoke("card_preview_file", { cardPath });
     if (cardSelected !== cardPath) return;
     player.src = convertFileSrc(file);
+    loadedSample = null;
     await player.play();
   } catch (err) {
     if (err?.name !== "AbortError") statusEl.textContent = `Can't play: ${err}`;
@@ -2608,6 +2618,7 @@ async function removeChecked() {
   }
   disarmRemove();
   stop();
+  loadedSample = null;
   player.removeAttribute("src"); // let go of a Card file so it can be erased
   player.load();
   try {

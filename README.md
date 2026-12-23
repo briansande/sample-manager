@@ -29,7 +29,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 
 ### Working on many rows at once
 
-Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-click them to Check, Uncheck, add a User Tag or remove one. The Sound Type dropdown in the panel on the right then changes all of them. Highlighting never plays anything, and Escape clears it.
+Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-click them to Check, Uncheck, add a User Tag or remove one. The Sound Type dropdown in the panel on the right then changes all of them. Highlighting stops whatever is playing, and Escape clears it.
 
 ![Right-click menu on three highlighted loop rows: add a User Tag, Check, Uncheck, Remove Tag](docs/images/menu.png)
 

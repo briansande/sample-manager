@@ -83,7 +83,7 @@ To mark a Sample in the Library as one to Upload or add to a Crate. Checks stay 
 _Avoid_: Tick, mark, select
 
 **Selection**:
-Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
 _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:
