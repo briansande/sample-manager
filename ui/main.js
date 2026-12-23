@@ -936,6 +936,16 @@ function soundTypeScope() {
   return row ? { samples: [row.id] } : null;
 }
 
+// Why the Sound Type picker is off. A Selection is sent as row positions, so
+// nothing may be picked while the rows they stand for are being replaced.
+const soundTypeHolds = new Set();
+
+function holdSoundType(reason, on) {
+  if (on) soundTypeHolds.add(reason);
+  else soundTypeHolds.delete(reason);
+  detailSoundTypeEl.disabled = soundTypeHolds.size > 0;
+}
+
 let soundTypeTimer;
 let soundTypeAsked = 0;
 
@@ -951,7 +961,7 @@ async function showSoundType() {
   const scope = soundTypeScope();
   if (scope) {
     const selecting = selection.size > 1;
-    const choice = await invoke("sound_type_choice", { selection: scope });
+    const choice = await invoke("sound_type_summary", { selection: scope });
     if (asked !== soundTypeAsked) return;
     const covers = selecting ? plural(choice.samples, "selected Sample") : plural(choice.samples, "note");
     document.getElementById("detail-sound-type-label").textContent =
@@ -994,6 +1004,7 @@ detailSoundTypeEl.addEventListener("change", async () => {
   const scope = soundTypeScope();
   if (!scope) return;
   const soundType = detailSoundTypeEl.value || null;
+  holdSoundType("change", true);
   try {
     const changed = await invoke("set_sound_type", { selection: scope, soundType });
     await afterTagging();
@@ -1001,6 +1012,8 @@ detailSoundTypeEl.addEventListener("change", async () => {
   } catch (err) {
     showSoundTypeSoon(); // back to what they still have
     showError(err);
+  } finally {
+    holdSoundType("change", false);
   }
 });
 
@@ -1134,6 +1147,7 @@ async function rescan() {
   } finally {
     scanProgressEl.textContent = "";
     rescanBtn.disabled = chooseBtn.disabled = restoreBtn.disabled = false;
+    holdSoundType("rescan", false);
   }
 }
 // --- Rescan progress -----------------------------------------------------------
@@ -1156,7 +1170,9 @@ function describeScanProgress(p) {
 }
 
 window.__TAURI__.event.listen("scan-progress", (event) => {
-  if (rescanBtn.disabled) scanProgressEl.textContent = describeScanProgress(event.payload);
+  if (!rescanBtn.disabled) return;
+  scanProgressEl.textContent = describeScanProgress(event.payload);
+  if (event.payload.stage === "saving") holdSoundType("rescan", true);
 });
 
 // --- Skip list -------------------------------------------------------------------
@@ -1312,6 +1328,7 @@ async function restoreFrom(path) {
   );
   if (!confirmed) return;
   restoreBtn.disabled = true;
+  holdSoundType("restore", true);
   try {
     const summary = await invoke("restore", { path });
     const rescan = summary.rescan_needed ? " Rescan to apply its Library Root, Pack marks and skipped folders." : "";
@@ -1327,6 +1344,7 @@ async function restoreFrom(path) {
     statusEl.textContent = problem ? `${done} But the page could not show all of it: ${problem}` : done;
   } finally {
     restoreBtn.disabled = false;
+    holdSoundType("restore", false);
   }
 }
 

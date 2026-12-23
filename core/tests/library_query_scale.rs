@@ -232,7 +232,7 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         core.remove_user_tag("everything", &selected).unwrap()
     });
     timed("Sound Types of all selected", BUDGET * 4, &|| {
-        core.sound_type_choice(&everything).unwrap().samples
+        core.sound_type_summary(&everything).unwrap().samples
     });
     assert_eq!(
         timed("Sound Type for all selected", BUDGET * 12, &|| core

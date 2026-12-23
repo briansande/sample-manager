@@ -7,7 +7,7 @@ use crate::checks::CHECKED_IDS;
 use crate::scanner::ScannedSample;
 use crate::{
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, MultisampleSummary, PackGroup, Result,
-    RowSelection, SoundTypeChoice, Tag, TagSource,
+    RowSelection, SoundTypeSummary, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
@@ -380,7 +380,7 @@ impl Catalog {
     }
 
     /// The Sound Types of the Samples `sound_type_scope` covers.
-    pub fn shared_sound_type(&self, selection: &RowSelection) -> Result<SoundTypeChoice> {
+    pub fn sound_type_summary(&self, selection: &RowSelection) -> Result<SoundTypeSummary> {
         let (covered, values) = self.sound_type_scope(selection)?;
         let shared = |min: Option<String>, max: Option<String>| {
             if min != max {
@@ -396,7 +396,7 @@ impl Catalog {
             ),
             params_from_iter(values.iter()),
             |r| {
-                Ok(SoundTypeChoice {
+                Ok(SoundTypeSummary {
                     samples: r.get::<_, i64>(0)? as usize,
                     is_auto: r.get::<_, i64>(1)? == 0,
                     sound_type: shared(r.get(2)?, r.get(3)?),

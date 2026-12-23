@@ -6,7 +6,7 @@ use sample_library_core::{
     BackupDescription, CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives,
     ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime, Multisample,
     PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail, SampleRow,
-    ScanSummary, Settings, SoundType, SoundTypeChoice, SystemDrives, TagTarget, UploadPreview,
+    ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives, TagTarget, UploadPreview,
     UploadSource, UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -447,13 +447,13 @@ fn sound_types() -> Vec<SoundType> {
 
 /// What the Sound Type picker shows for a Selection, which may be the whole Library.
 #[tauri::command]
-async fn sound_type_choice(
+async fn sound_type_summary(
     core: State<'_, SharedCore>,
     selection: RowSelection,
-) -> Result<SoundTypeChoice, String> {
+) -> Result<SoundTypeSummary, String> {
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        with_core(&core, |c| c.sound_type_choice(&selection))
+        with_core(&core, |c| c.sound_type_summary(&selection))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -725,7 +725,7 @@ fn main() {
             describe_backup,
             restore,
             set_sound_type,
-            sound_type_choice,
+            sound_type_summary,
             sound_types,
             list_drives,
             choose_card,

@@ -4,7 +4,7 @@
 mod support;
 
 use sample_library_core::{
-    Core, Error, LibraryQuery, RowSelection, SoundType, SoundTypeChoice, TagSource, TagTarget,
+    Core, Error, LibraryQuery, RowSelection, SoundType, SoundTypeSummary, TagSource, TagTarget,
 };
 use support::{only, LibraryFixture, WavFormat};
 use tempfile::TempDir;
@@ -162,7 +162,6 @@ fn the_override_and_tag_targets_deserialize_from_the_ui() {
     assert_eq!(json["sound_type_override"], serde_json::Value::Null);
 }
 
-/// The Pluck Multisample's notes, then one Sample on its own.
 const C2: &str = "V/Synth/WAV/Set/Pluck C2.wav";
 const D3: &str = "V/Synth/WAV/Set/Pluck D3.wav";
 const G3: &str = "V/Synth/WAV/Set/Pluck G3.wav";
@@ -319,8 +318,8 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
 
     // A note answers for its Multisample.
     assert_eq!(
-        core.sound_type_choice(&only(D3)).unwrap(),
-        SoundTypeChoice {
+        core.sound_type_summary(&only(D3)).unwrap(),
+        SoundTypeSummary {
             samples: 3,
             sound_type: Some(SoundType::Synth),
             inferred_sound_type: Some(SoundType::Synth),
@@ -328,8 +327,8 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
         }
     );
     assert_eq!(
-        core.sound_type_choice(&everything).unwrap(),
-        SoundTypeChoice {
+        core.sound_type_summary(&everything).unwrap(),
+        SoundTypeSummary {
             samples: 5,
             sound_type: None,
             inferred_sound_type: None,
@@ -340,8 +339,8 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
     core.set_sound_type(&everything, Some(SoundType::Perc))
         .unwrap();
     assert_eq!(
-        core.sound_type_choice(&everything).unwrap(),
-        SoundTypeChoice {
+        core.sound_type_summary(&everything).unwrap(),
+        SoundTypeSummary {
             samples: 5,
             sound_type: Some(SoundType::Perc),
             inferred_sound_type: None,
@@ -357,7 +356,7 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
         rows: vec![0..2],
         ..RowSelection::default()
     };
-    let choice = core.sound_type_choice(&both).unwrap();
+    let choice = core.sound_type_summary(&both).unwrap();
     assert_eq!(choice.sound_type, Some(SoundType::Kick));
     assert!(!choice.is_auto);
 }

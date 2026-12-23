@@ -285,7 +285,7 @@ pub struct RowSelection {
 /// What the Sound Type picker shows for a Selection: the Samples a choice there
 /// would change (see [`Core::set_sound_type`]) and what they have in common.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SoundTypeChoice {
+pub struct SoundTypeSummary {
     pub samples: usize,
     /// The Sound Type they all have now; `None` if they differ.
     pub sound_type: Option<SoundType>,
@@ -745,9 +745,9 @@ impl Core {
 
     /// What the Samples that [`Core::set_sound_type`] would change have in
     /// common. Fails if a named Sample is not in the Catalog.
-    pub fn sound_type_choice(&self, selection: &RowSelection) -> Result<SoundTypeChoice> {
+    pub fn sound_type_summary(&self, selection: &RowSelection) -> Result<SoundTypeSummary> {
         self.known_samples(&selection.samples)?;
-        self.catalog.shared_sound_type(selection)
+        self.catalog.sound_type_summary(selection)
     }
 
     /// Every Multisample in the Library, ordered by id, each with its notes in
