@@ -3,8 +3,8 @@
 //! Rescan no longer finds stays in the Crate, flagged, until it returns or the
 //! user removes it. Crates never touch the Library or the Card.
 
-use crate::{Core, Error, Result, SampleRow};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::{Core, Error, Result, RowSelection, SampleRow};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 /// A Crate as listed in the Crate panel.
@@ -25,6 +25,13 @@ pub struct CrateSample {
     /// The Sample as the Library lists it, or `None` if the last Rescan did not
     /// find it.
     pub sample: Option<SampleRow>,
+}
+
+/// What adding a Selection to a Crate did, in Samples.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CrateAddition {
+    pub added: usize,
+    pub already_in: usize,
 }
 
 pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
@@ -185,6 +192,31 @@ impl Core {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Add every Sample a Selection reaches to a Crate; ones already in it are
+    /// left as they are. Fails, adding none, if a named Sample is not in the
+    /// Catalog.
+    pub fn add_selected_to_crate(
+        &self,
+        id: i64,
+        selection: &RowSelection,
+    ) -> Result<CrateAddition> {
+        self.ensure_crate(id)?;
+        let reached = self.count_selected(selection)?;
+        let (selected, mut values) = self.catalog.selected_sample_ids(selection)?;
+        values.insert(0, Value::Integer(id));
+        let added = self.catalog.conn.execute(
+            &format!(
+                "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
+                 SELECT ?, id FROM ({selected})"
+            ),
+            params_from_iter(values.iter()),
+        )?;
+        Ok(CrateAddition {
+            added,
+            already_in: reached - added,
+        })
     }
 
     /// Add the checked Samples to a Crate. The checks stay as they are.

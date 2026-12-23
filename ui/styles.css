@@ -414,7 +414,7 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .library th.check, .library td.check { padding: 0 0 0 var(--space-3); }
 .library tr.spacer td, .library .rest { padding: 0; }
 .library tr.loading td { color: var(--text-faint); }
-.library tbody tr { cursor: default; }
+.library tbody tr { cursor: default; user-select: none; }
 .library tr.odd td { background: var(--row-alt); }
 .library tbody tr[data-v]:hover td { background: var(--row-hover); }
 .library tr.selected td, .library tr.selected:hover td { background: var(--selected-bg); color: var(--text); }
@@ -595,6 +595,24 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .upload-dialog p { margin: 0 0 var(--space-3); }
 .upload-dialog p:empty { display: none; }
 button.warning { background: var(--warning-soft); border-color: var(--warning); color: var(--warning); }
+
+/* --- Dragging Samples to a Crate --------------------------------------------------- */
+
+.drag-label {
+  position: fixed;
+  z-index: 10;
+  max-width: 20rem;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--surface-raised);
+  border: 1px solid var(--accent);
+}
+.dragging-samples, .dragging-samples * { cursor: grabbing !important; }
+.crate-link.drop-target, .crate-link.drop-target.current { background: var(--accent); color: var(--accent-text); }
+.crate-link.drop-target .count { color: inherit; }
 
 /* --- Row menu (right-click on the Library list) --------------------------------- */
 

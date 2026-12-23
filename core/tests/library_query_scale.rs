@@ -219,6 +219,14 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     timed("uncheck all selected", BUDGET * 4, &|| {
         core.uncheck_selected(&everything).unwrap()
     });
+    let kit = core.create_crate("Everything").unwrap();
+    assert_eq!(
+        timed("add all selected to a Crate", BUDGET * 4, &|| core
+            .add_selected_to_crate(kit.id, &everything)
+            .unwrap()
+            .added),
+        all_but_one
+    );
     assert_eq!(
         timed("tag all selected", BUDGET * 12, &|| core
             .add_user_tag("everything", &selected)

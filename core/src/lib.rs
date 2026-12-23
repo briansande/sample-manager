@@ -26,7 +26,7 @@ pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, OutsideFi
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use choice_impact::PackChangeImpact;
-pub use crates::{Crate, CrateSample};
+pub use crates::{Crate, CrateAddition, CrateSample};
 pub use import::{ImportSummary, Unmatched};
 use preview::PreviewCache;
 use serde::{Deserialize, Serialize};

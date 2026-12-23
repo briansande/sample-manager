@@ -3,11 +3,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use sample_library_core::{
-    BackupDescription, CardContents, CheckSummary, Core, Crate, CrateSample, Drive, Drives,
-    ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime, Multisample,
-    PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail, SampleRow,
-    ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives, TagTarget, UploadPreview,
-    UploadSource, UploadSummary, UserTagCount, Waveform,
+    BackupDescription, CardContents, CheckSummary, Core, Crate, CrateAddition, CrateSample, Drive,
+    Drives, ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime,
+    Multisample, PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail,
+    SampleRow, ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives, TagTarget,
+    UploadPreview, UploadSource, UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -320,6 +320,15 @@ fn add_to_crate(
     ids: Vec<String>,
 ) -> Result<(), String> {
     with_core(&core, |c| c.add_to_crate(crate_id, &ids))
+}
+
+#[tauri::command]
+fn add_selected_to_crate(
+    core: State<'_, SharedCore>,
+    crate_id: i64,
+    selection: RowSelection,
+) -> Result<CrateAddition, String> {
+    with_core(&core, |c| c.add_selected_to_crate(crate_id, &selection))
 }
 
 #[tauri::command]
@@ -701,6 +710,7 @@ fn main() {
             rename_crate,
             delete_crate,
             add_to_crate,
+            add_selected_to_crate,
             add_checked_to_crate,
             remove_from_crate,
             crate_samples,

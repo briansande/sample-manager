@@ -223,3 +223,63 @@ fn every_row_of_a_crate_view_is_the_crate_s_samples() {
         vec![path("Bell.wav"), path("Zap.wav")]
     );
 }
+
+#[test]
+fn adding_a_selection_to_a_crate_tells_new_samples_from_ones_already_in_it() {
+    let (_data, core) = scanned(&library());
+    let kit = core.create_crate("Kit").unwrap();
+    core.add_to_crate(kit.id, &[path("Zap.wav"), path("Bell.wav")])
+        .unwrap();
+
+    let first = core.add_selected_to_crate(kit.id, &all_but_bell()).unwrap();
+    let again = core.add_selected_to_crate(kit.id, &all_but_bell()).unwrap();
+
+    assert_eq!((first.added, first.already_in), (4, 1));
+    assert_eq!((again.added, again.already_in), (0, 5));
+    assert_eq!(core.list_crates().unwrap()[0].sample_count, 6);
+}
+
+#[test]
+fn adding_a_multisample_row_to_a_crate_adds_the_notes_matching_the_query() {
+    let (_data, core) = scanned(&library());
+    let kit = core.create_crate("Kit").unwrap();
+
+    core.add_selected_to_crate(
+        kit.id,
+        &RowSelection {
+            query: LibraryQuery {
+                search: "3".into(),
+                ..LibraryQuery::default()
+            },
+            rows: vec![0..1],
+            ..RowSelection::default()
+        },
+    )
+    .unwrap();
+
+    let members: Vec<String> = core
+        .crate_samples(kit.id)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(members, vec![path("Pluck D3.wav"), path("Pluck G3.wav")]);
+}
+
+#[test]
+fn adding_a_selection_with_an_unknown_sample_or_crate_fails_and_adds_nothing() {
+    let (_data, core) = scanned(&library());
+    let kit = core.create_crate("Kit").unwrap();
+    let with_gone = RowSelection {
+        rows: vec![0..2],
+        samples: vec![path("Gone.wav")],
+        ..RowSelection::default()
+    };
+
+    let unknown_sample = core.add_selected_to_crate(kit.id, &with_gone);
+    let unknown_crate = core.add_selected_to_crate(kit.id + 1, &all_but_bell());
+
+    assert!(matches!(unknown_sample, Err(Error::UnknownSample(id)) if id == path("Gone.wav")));
+    assert!(matches!(unknown_crate, Err(Error::UnknownCrate(id)) if id == kit.id + 1));
+    assert_eq!(core.list_crates().unwrap()[0].sample_count, 0);
+}

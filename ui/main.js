@@ -417,7 +417,7 @@ const listTable = document.querySelector(".library");
 // The widths the user set, in pixels by column; the others have their default.
 const columnWidths = {};
 // Pixels the pointer moves before a press is a drag, so a shaky double-click still counts.
-const DRAG_THRESHOLD = 3;
+const EDGE_DRAG_THRESHOLD = 3;
 
 /** Give a column a width, or its default if `width` is undefined. */
 function setColumnWidth(column, width) {
@@ -451,7 +451,7 @@ function addColumnEdge(th) {
   edge.addEventListener("pointermove", (event) => {
     if (!drag) return;
     if (!(event.buttons & 1)) return edge.releasePointerCapture(event.pointerId); // released unseen
-    if (Math.abs(event.clientX - drag.x) >= DRAG_THRESHOLD) moved = true;
+    if (Math.abs(event.clientX - drag.x) >= EDGE_DRAG_THRESHOLD) moved = true;
     if (moved) setColumnWidth(column, drag.width + event.clientX - drag.x);
   });
   // However a drag ends, it ends here.
@@ -492,7 +492,7 @@ function filtering() {
 function emptyText() {
   if (filtering()) return "No Samples match the search and filters.";
   if (filters.crate_id != null && crateHasMissing) return "None of this Crate's Samples are in the Library now.";
-  if (filters.crate_id != null) return "This Crate is empty. Check Samples in the Library, then add them here.";
+  if (filters.crate_id != null) return "This Crate is empty. Drag Samples from the Library onto its name, or Check them and add them here.";
   return "No Samples yet. Choose a Library Root, then press Rescan.";
 }
 
@@ -936,14 +936,14 @@ function soundTypeScope() {
   return row ? { samples: [row.id] } : null;
 }
 
-// Why the Sound Type picker is off. A Selection is sent as row positions, so
-// nothing may be picked while the rows they stand for are being replaced.
-const soundTypeHolds = new Set();
+// Why no Sound Type may be picked, nor Samples dropped on a Crate. Both send row
+// positions, so neither may happen while the rows they stand for are being replaced.
+const rowHolds = new Set();
 
-function holdSoundType(reason, on) {
-  if (on) soundTypeHolds.add(reason);
-  else soundTypeHolds.delete(reason);
-  detailSoundTypeEl.disabled = soundTypeHolds.size > 0;
+function holdRows(reason, on) {
+  if (on) rowHolds.add(reason);
+  else rowHolds.delete(reason);
+  detailSoundTypeEl.disabled = rowHolds.size > 0;
 }
 
 let soundTypeTimer;
@@ -1004,7 +1004,7 @@ detailSoundTypeEl.addEventListener("change", async () => {
   const scope = soundTypeScope();
   if (!scope) return;
   const soundType = detailSoundTypeEl.value || null;
-  holdSoundType("change", true);
+  holdRows("change", true);
   try {
     const changed = await invoke("set_sound_type", { selection: scope, soundType });
     await afterTagging();
@@ -1013,7 +1013,7 @@ detailSoundTypeEl.addEventListener("change", async () => {
     showSoundTypeSoon(); // back to what they still have
     showError(err);
   } finally {
-    holdSoundType("change", false);
+    holdRows("change", false);
   }
 });
 
@@ -1147,7 +1147,7 @@ async function rescan() {
   } finally {
     scanProgressEl.textContent = "";
     rescanBtn.disabled = chooseBtn.disabled = restoreBtn.disabled = false;
-    holdSoundType("rescan", false);
+    holdRows("rescan", false);
   }
 }
 // --- Rescan progress -----------------------------------------------------------
@@ -1172,7 +1172,7 @@ function describeScanProgress(p) {
 window.__TAURI__.event.listen("scan-progress", (event) => {
   if (!rescanBtn.disabled) return;
   scanProgressEl.textContent = describeScanProgress(event.payload);
-  if (event.payload.stage === "saving") holdSoundType("rescan", true);
+  if (event.payload.stage === "saving") holdRows("rescan", true);
 });
 
 // --- Skip list -------------------------------------------------------------------
@@ -1328,7 +1328,7 @@ async function restoreFrom(path) {
   );
   if (!confirmed) return;
   restoreBtn.disabled = true;
-  holdSoundType("restore", true);
+  holdRows("restore", true);
   try {
     const summary = await invoke("restore", { path });
     const rescan = summary.rescan_needed ? " Rescan to apply its Library Root, Pack marks and skipped folders." : "";
@@ -1344,7 +1344,7 @@ async function restoreFrom(path) {
     statusEl.textContent = problem ? `${done} But the page could not show all of it: ${problem}` : done;
   } finally {
     restoreBtn.disabled = false;
-    holdSoundType("restore", false);
+    holdRows("restore", false);
   }
 }
 
@@ -1825,6 +1825,143 @@ removeFromCrateBtn.addEventListener("click", async () => {
 });
 
 showLibraryBtn.addEventListener("click", () => showLibrary().then(refreshChecks).catch(showError));
+
+// --- Dragging to a Crate ----------------------------------------------------------
+// A drag from a row in a Selection of two or more carries the Selection; from
+// another row, that row alone. The pointer is captured by the list's body, as
+// the rows themselves are redrawn whenever the list scrolls.
+
+const cratePanelEl = document.querySelector(".crates");
+const dragLabelEl = document.getElementById("drag-label");
+// Further than for a column edge: a click plays, and a shaky one still should.
+const ROW_DRAG_THRESHOLD = 8;
+const PANEL_SCROLL_EDGE = 24; // pixels from the panel's top or bottom that scroll it
+const PANEL_SCROLL_STEP = 8; // pixels per frame
+// The press being followed until its button is up. Its `state` is "pressed", then
+// "dragging", or "cancelled" once it can no longer be dropped.
+let rowDrag = null;
+let escapeCancelledDrag = false; // so the key's repeats don't go on to clear the Selection
+
+samplesEl.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || event.target.matches("input")) return;
+  const tr = event.target.closest("tr[data-v]");
+  if (!tr) return;
+  const { pointerId, clientX: x, clientY: y } = event;
+  rowDrag = { pointerId, startX: x, startY: y, x, y, pos: positionAt(Number(tr.dataset.v)), generation, state: "pressed" };
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (rowDrag?.pointerId !== event.pointerId) return;
+  if (!(event.buttons & 1)) return endRowDrag(); // released unseen
+  rowDrag.x = event.clientX;
+  rowDrag.y = event.clientY;
+  const far = Math.hypot(rowDrag.x - rowDrag.startX, rowDrag.y - rowDrag.startY) >= ROW_DRAG_THRESHOLD;
+  if (rowDrag.state === "pressed" && far) startRowDrag();
+});
+
+document.addEventListener("pointerup", (event) => {
+  if (rowDrag?.pointerId !== event.pointerId) return;
+  const drag = rowDrag;
+  const crateId = drag.state === "dragging" ? crateAt(event.clientX, event.clientY)?.dataset.crateId : undefined;
+  endRowDrag();
+  if (drag.state === "pressed") return;
+  // The click that follows the release is part of the drag.
+  const swallow = (click) => click.stopPropagation();
+  window.addEventListener("click", swallow, { capture: true });
+  setTimeout(() => window.removeEventListener("click", swallow, { capture: true }));
+  if (crateId !== undefined) dropOnCrate(Number(crateId), drag).catch(showError);
+});
+
+document.addEventListener("pointercancel", (event) => {
+  if (rowDrag?.pointerId === event.pointerId) endRowDrag();
+});
+
+// Ahead of the page's own Escape, which would clear the Selection.
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key !== "Escape") return;
+    const dragged = rowDrag != null && rowDrag.state !== "pressed";
+    escapeCancelledDrag = dragged || (escapeCancelledDrag && event.repeat);
+    if (!escapeCancelledDrag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (dragged) rowDrag.state = "cancelled";
+    hideRowDrag();
+  },
+  { capture: true },
+);
+
+function startRowDrag() {
+  const drag = rowDrag;
+  const row = rowOf(drag.pos);
+  if (!row || drag.generation !== generation) {
+    drag.state = "cancelled"; // still loading, or no longer the row pressed
+    return;
+  }
+  const whole = selection.size > 1 && inSelection(drag.pos);
+  drag.state = "dragging";
+  drag.selection = rowSelection(whole ? [...selection.values()] : [drag.pos]);
+  samplesEl.setPointerCapture(drag.pointerId);
+  document.body.classList.add("dragging-samples");
+  dragLabelEl.textContent = whole ? "Selection" : (row.multisample?.name ?? row.name);
+  dragLabelEl.hidden = false;
+  if (whole || row.multisample) {
+    invoke("count_selected", { selection: drag.selection })
+      .then((count) => rowDrag === drag && (dragLabelEl.textContent = plural(count, "Sample")))
+      .catch(showError);
+  }
+  followRowDrag();
+}
+
+/** Each frame of a drag: the label, the Crate under the pointer, and the panel's scrolling. */
+function followRowDrag() {
+  if (rowDrag?.state !== "dragging") return;
+  const { x, y } = rowDrag;
+  dragLabelEl.style.left = `${Math.min(x + 12, innerWidth - dragLabelEl.offsetWidth)}px`;
+  dragLabelEl.style.top = `${Math.min(y + 12, innerHeight - dragLabelEl.offsetHeight)}px`;
+  const panel = cratePanelEl.getBoundingClientRect();
+  if (x >= panel.left && x < panel.right) {
+    if (y < panel.top + PANEL_SCROLL_EDGE) cratePanelEl.scrollTop -= PANEL_SCROLL_STEP;
+    else if (y > panel.bottom - PANEL_SCROLL_EDGE) cratePanelEl.scrollTop += PANEL_SCROLL_STEP;
+  }
+  showDropTarget(crateAt(x, y));
+  requestAnimationFrame(followRowDrag);
+}
+
+function crateAt(x, y) {
+  return document.elementFromPoint(x, y)?.closest("[data-crate-id]");
+}
+
+function showDropTarget(target) {
+  for (const button of crateListEl.querySelectorAll("[data-crate-id]")) button.classList.toggle("drop-target", button === target);
+}
+
+function hideRowDrag() {
+  document.body.classList.remove("dragging-samples");
+  dragLabelEl.hidden = true;
+  showDropTarget(null);
+}
+
+function endRowDrag() {
+  rowDrag = null;
+  hideRowDrag();
+}
+
+async function dropOnCrate(crateId, drag) {
+  if (drag.generation !== generation || rowHolds.size > 0) {
+    statusEl.textContent = "The list was changing during the drag, so nothing was added. Drag again.";
+    return;
+  }
+  const name = crates.find((c) => c.id === crateId)?.name;
+  const { added, already_in: already } = await invoke("add_selected_to_crate", { crateId, selection: drag.selection });
+  await refreshCrates();
+  if (added > 0) {
+    statusEl.textContent = `Added ${plural(added, "Sample")} to ${name}${already > 0 ? ` (${already.toLocaleString()} already in it)` : ""}`;
+  } else {
+    statusEl.textContent = already === 1 ? `That Sample is already in ${name}` : `All ${plural(already, "Sample")} are already in ${name}`;
+  }
+}
 
 // --- Pack view -------------------------------------------------------------------
 // Every Pack-group as a card. Opening one shows its Samples in the Library list,
