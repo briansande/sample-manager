@@ -247,9 +247,9 @@ fn each_pack_counts_its_samples_on_the_card() {
     );
 
     // One Removed, one deleted on the M8, one gone from the Library.
-    core.remove_from_card(&["/LIB/KICK/Drums Kick 01.wav".to_string()])
+    core.remove_from_card(&["/LIB/Kit/KICK/Drums Kick 01.wav".to_string()])
         .unwrap();
-    std::fs::remove_file(card.root().join("LIB/KICK/Drums Kick 02.wav")).unwrap();
+    std::fs::remove_file(card.root().join("LIB/Kit/KICK/Drums Kick 02.wav")).unwrap();
     std::fs::remove_file(library.root().join("Other/drums/Snare 01.wav")).unwrap();
     core.rescan().unwrap();
     assert_eq!(

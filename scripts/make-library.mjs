@@ -67,12 +67,12 @@ const CARD_FILES = {
   "Songs/Techno Jam.m8s": Buffer.from("M8VERSION song"),
   "Instruments/Acid Bass.m8i": Buffer.from("M8VERSION instrument"),
   "Samples/Mine/kick.wav": wav(MONO_16),
-  "LIB/KICK/my kick.wav": wav(MONO_16),
+  "LIB/Old Kit/KICK/my kick.wav": wav(MONO_16),
   "LIB/sample-library.json": Buffer.from(
     JSON.stringify({
       files: [
         {
-          card_path: "/LIB/KICK/Old Kick.wav",
+          card_path: "/LIB/Old Kit/KICK/Old Kick.wav",
           sample_id: "Vendor/Gone Pack/Kicks/Old Kick.wav",
           version_path: "Vendor/Gone Pack/Kicks/Old Kick.wav",
           size: 60,

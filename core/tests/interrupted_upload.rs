@@ -20,7 +20,7 @@ const RECORD: &str = "sample-library.json";
 const PARTIAL: &str = "sample-library.json.partial";
 const ADDITIONS: &str = "sample-library.additions";
 const COPYING: &str = "sample-library.copying";
-const LEAD_FILE: &str = "SYNTH/SID Lead 01.wav";
+const LEAD_FILE: &str = "Kit/SYNTH/SID Lead 01.wav";
 
 struct Setup {
     card: CardFixture,
@@ -192,7 +192,7 @@ fn whatever_the_moment_a_second_upload_finishes_the_job() {
         let summary = s.core.upload(s.kit).unwrap();
 
         let added: Vec<_> = summary.added.iter().map(|f| f.card_path.as_str()).collect();
-        assert_eq!(added, ["/LIB/SYNTH/SID Lead 01.wav"], "{moment}");
+        assert_eq!(added, ["/LIB/Kit/SYNTH/SID Lead 01.wav"], "{moment}");
         assert_eq!(summary.skipped, ids(&[HAT, KICK, KICK_2]), "{moment}");
         assert_eq!(s.shown(), present(&[HAT, KICK, KICK_2, LEAD]), "{moment}");
         assert_eq!(s.recorded(), ids(&[HAT, KICK, KICK_2, LEAD]), "{moment}");
@@ -208,8 +208,8 @@ fn whatever_the_moment_removed_files_do_not_come_back_into_the_record() {
 
         s.core
             .remove_from_card(&ids(&[
-                "/LIB/KICK/808 Kick 01.wav",
-                "/LIB/HAT/808 CH 01.wav",
+                "/LIB/Kit/KICK/808 Kick 01.wav",
+                "/LIB/Kit/HAT/808 CH 01.wav",
             ]))
             .unwrap();
 
@@ -233,7 +233,7 @@ fn the_first_upload_to_a_card_cut_short_is_recognised_too() {
 fn a_file_deleted_on_the_m8_after_an_interrupted_upload_is_missing() {
     let s = setup();
     s.crash_after(2);
-    fs::remove_file(s.lib("KICK/808 Kick 02.wav")).unwrap();
+    fs::remove_file(s.lib("Kit/KICK/808 Kick 02.wav")).unwrap();
 
     let missing = (Some(KICK_2.to_string()), CardFileState::Missing);
     let expected = [present(&[HAT, KICK]), vec![missing]].concat();
@@ -251,7 +251,7 @@ fn additions_damaged_in_the_middle_are_refused_and_left_alone() {
     let upload = s.core.upload(s.kit);
     let remove = s
         .core
-        .remove_from_card(&ids(&["/LIB/KICK/808 Kick 01.wav"]));
+        .remove_from_card(&ids(&["/LIB/Kit/KICK/808 Kick 01.wav"]));
 
     assert!(matches!(upload, Err(Error::BadCardRecord(..))));
     assert!(matches!(remove, Err(Error::BadCardRecord(..))));
@@ -273,8 +273,8 @@ fn a_file_that_cannot_be_put_in_place_is_failed_and_not_recorded() {
     let s = setup();
     let job = s.core.start_upload(s.kit).unwrap();
     // Made by hand after the Upload was planned.
-    fs::create_dir_all(s.lib("KICK")).unwrap();
-    fs::write(s.lib("KICK/808 Kick 01.wav"), b"mine").unwrap();
+    fs::create_dir_all(s.lib("Kit/KICK")).unwrap();
+    fs::write(s.lib("Kit/KICK/808 Kick 01.wav"), b"mine").unwrap();
 
     let summary = job.run(|_| {}).unwrap();
 
@@ -285,7 +285,10 @@ fn a_file_that_cannot_be_put_in_place_is_failed_and_not_recorded() {
         .collect();
     assert_eq!(failed, [KICK]);
     assert_eq!(summary.added.len(), 2);
-    assert_eq!(fs::read(s.lib("KICK/808 Kick 01.wav")).unwrap(), b"mine");
+    assert_eq!(
+        fs::read(s.lib("Kit/KICK/808 Kick 01.wav")).unwrap(),
+        b"mine"
+    );
     assert_eq!(s.recorded(), ids(&[HAT, KICK_2, LEAD]));
     s.assert_tidy("after a failed file");
 }

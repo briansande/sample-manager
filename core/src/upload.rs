@@ -1,16 +1,20 @@
 //! Upload: copying a Crate's Samples into the Managed Folder on the Card,
-//! `/LIB/<SOUND TYPE>/`, under short Card names, and recording each file in the
-//! Record file. Upload only ever adds: it never overwrites, moves or erases a
+//! `/LIB/<Crate>/<SOUND TYPE>/`, under short Card names, and recording each file
+//! in the Record file. Upload only ever adds: it never overwrites, moves or erases a
 //! file, and writes nothing outside `/LIB`.
 //!
-//! A Sample's Card path is decided here, once (ADR 0001): a Sample already on
-//! the Card is skipped, and one recorded but missing goes back to its recorded
-//! path.
+//! Each Crate's folder is complete by itself, so what is already there is asked
+//! of that folder alone. A Sample's path in it is decided here, once (ADR 0001):
+//! a Sample the folder holds is skipped, and one recorded there but missing goes
+//! back to its recorded path.
 
-use crate::card_namer::FolderNames;
-use crate::card_record::{on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER};
+use crate::card_namer::{crate_folder_name, folder_key, FolderNames};
+use crate::card_record::{
+    is_record_file, on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER,
+};
 use crate::card_view::managed_files;
-use crate::{Core, CrateSample, Error, Result, SoundType};
+use crate::crates::{fix_folder, folders_in_use, name_and_folder};
+use crate::{Core, CrateSample, Error, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +24,7 @@ use std::path::{Path, PathBuf};
 pub struct UploadPlan {
     /// The files to copy, in Sample id order.
     pub files: Vec<PlannedFile>,
-    /// Identities of the Samples already on the Card, which are left alone.
+    /// Identities of the Samples already in the Crate's folder, which are left alone.
     pub skipped: Vec<String>,
     /// Identities of Crate members the last Rescan did not find, which cannot
     /// be Uploaded.
@@ -42,7 +46,7 @@ impl UploadPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadPreview {
     pub to_copy: usize,
-    /// Samples already on the Card.
+    /// Samples already in the Crate's folder.
     pub skipped: usize,
     pub bytes_needed: u64,
     pub free_bytes: u64,
@@ -56,7 +60,7 @@ pub struct PlannedFile {
     pub sample_id: String,
     /// Library-relative path of the Version to copy: the Sample's chosen one.
     pub version_path: String,
-    /// Where it goes, from the Card root, e.g. `/LIB/KICK/808 Kick 01.wav`.
+    /// Where it goes, from the Card root, e.g. `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
     pub card_path: String,
     /// File size in bytes.
     pub size: u64,
@@ -80,7 +84,7 @@ pub struct UploadProgress {
 pub struct UploadSummary {
     /// The files copied onto the Card, in Sample id order.
     pub added: Vec<UploadedFile>,
-    /// Identities of the Samples already on the Card.
+    /// Identities of the Samples already in the Crate's folder.
     pub skipped: Vec<String>,
     /// Samples that could not be put on the Card, and why.
     pub failed: Vec<FailedUpload>,
@@ -93,7 +97,7 @@ pub struct UploadSummary {
 pub struct UploadedFile {
     /// The Sample's identity.
     pub sample_id: String,
-    /// From the Card root, e.g. `/LIB/KICK/808 Kick 01.wav`.
+    /// From the Card root, e.g. `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
     pub card_path: String,
 }
 
@@ -111,6 +115,8 @@ pub struct FailedUpload {
 /// more from the core, so other commands can run while it copies.
 pub struct UploadJob {
     plan: UploadPlan,
+    /// The Crate's folder inside the Managed Folder.
+    folder: String,
     card_root: PathBuf,
     /// The full path on the PC of each planned file's Version, in plan order.
     sources: Vec<PathBuf>,
@@ -118,7 +124,7 @@ pub struct UploadJob {
 
 impl Core {
     /// Work out a Crate's Upload without writing anything: which Samples are
-    /// copied where, which are already on the Card, and the space it takes. The
+    /// copied where, which are already in its folder, and the space it takes. The
     /// Card must be chosen and plugged in.
     pub fn plan_upload(&self, crate_id: i64) -> Result<UploadPlan> {
         Ok(self.upload_job(crate_id)?.plan)
@@ -136,8 +142,8 @@ impl Core {
         })
     }
 
-    /// Plan an Upload and make sure it fits. Refused, before anything is
-    /// written, if the Card has too little free space.
+    /// Plan an Upload, make sure it fits, and settle the Crate's folder for good.
+    /// Refused, before anything is written, if the Card has too little free space.
     pub fn start_upload(&self, crate_id: i64) -> Result<UploadJob> {
         let job = self.upload_job(crate_id)?;
         if !job.plan.fits() {
@@ -145,6 +151,9 @@ impl Core {
                 needed: job.plan.bytes_needed,
                 free: job.plan.free_bytes,
             });
+        }
+        if !(job.plan.files.is_empty() && job.plan.skipped.is_empty()) {
+            fix_folder(&self.catalog.conn, crate_id, &job.folder)?;
         }
         Ok(job)
     }
@@ -154,6 +163,31 @@ impl Core {
         self.start_upload(crate_id)?.run(|_| {})
     }
 
+    /// The Crate's folder inside the Managed Folder: the one fixed at its first
+    /// Upload, or else the one that would get. A folder left by a Crate that is
+    /// gone is free again, so a Crate whose folder a Restore or a lost Catalog
+    /// forgot carries on in it.
+    pub(crate) fn crate_folder(&self, crate_id: i64, card_root: &Path) -> Result<String> {
+        let (name, folder) = name_and_folder(&self.catalog.conn, crate_id)?;
+        if let Some(folder) = folder {
+            return Ok(folder);
+        }
+        let in_use: HashSet<String> = folders_in_use(&self.catalog.conn)?
+            .iter()
+            .map(|f| folder_key(f))
+            .collect();
+        let free = |folder: &String| {
+            let path = format!("/{MANAGED_FOLDER}/{folder}");
+            !in_use.contains(&folder_key(folder))
+                && !is_record_file(&path)
+                && !on_card(card_root, &path).is_file()
+        };
+        Ok(std::iter::once(crate_folder_name(&name, ""))
+            .chain((2..).map(|n| crate_folder_name(&name, &format!("-{n}"))))
+            .find(free)
+            .expect("some number is free"))
+    }
+
     fn upload_job(&self, crate_id: i64) -> Result<UploadJob> {
         let card = self.plugged_in_card()?;
         // One transaction for all the reads below; each on its own locks the file anew.
@@ -161,7 +195,8 @@ impl Core {
         let members = self.crate_samples(crate_id)?;
         let on_disk = managed_files(&card.root)?;
         let record = CardRecord::read(&card.root)?;
-        let recorded = record.by_sample();
+        let folder = self.crate_folder(crate_id, &card.root)?;
+        let recorded = record.in_crate_folder(&folder);
         let cluster = card.cluster_size.max(1);
 
         let mut files = Vec::new();
@@ -176,9 +211,9 @@ impl Core {
                 continue;
             };
             let recorded = recorded.get(id.as_str());
-            let on_card =
+            let in_folder =
                 recorded.is_some_and(|f| on_disk.contains_key(&f.card_path.to_lowercase()));
-            if on_card {
+            if in_folder {
                 skipped.push(id);
                 continue;
             }
@@ -186,7 +221,9 @@ impl Core {
                 Some(missing) => missing.card_path.clone(),
                 None => {
                     let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
-                    names.claim(chosen.unwrap_or(inferred), &row.pack, &row.name)
+                    let sound_type = chosen.unwrap_or(inferred).as_str();
+                    let note = self.catalog.is_note(&id)?;
+                    names.claim(&folder, sound_type, &row.pack, &row.name, note)
                 }
             };
             sources.push(self.original_path(&row.path)?);
@@ -213,6 +250,7 @@ impl Core {
                 bytes_needed,
                 free_bytes: card.free_bytes,
             },
+            folder,
             card_root: card.root,
             sources,
         })
@@ -315,25 +353,33 @@ impl CardNames {
         CardNames { folders }
     }
 
-    /// A free Card path in the folder for `sound_type`, claimed for a Sample.
-    fn claim(&mut self, sound_type: SoundType, pack: &str, sample_name: &str) -> String {
-        let folder = format!("/{MANAGED_FOLDER}/{}", sound_type.as_str());
+    /// A free Card path in a Crate's folder for `sound_type`, claimed for a Sample.
+    fn claim(
+        &mut self,
+        crate_folder: &str,
+        sound_type: &str,
+        pack: &str,
+        sample_name: &str,
+        is_note: bool,
+    ) -> String {
+        let folder = format!("/{MANAGED_FOLDER}/{crate_folder}/{sound_type}");
         let names = self.folders.entry(folder.to_lowercase()).or_default();
-        let name = names.claim(pack, sample_name);
+        let name = names.claim(pack, sample_name, is_note);
         format!("{folder}/{name}")
     }
 }
 
 /// How many folders the planned files need that are not on the Card yet.
 fn new_folders(card_root: &Path, files: &[PlannedFile]) -> usize {
-    let holding: HashSet<&str> = files
+    // Lower-cased, since the Card's file system ignores case.
+    let holding: HashSet<String> = files
         .iter()
         .filter_map(|f| f.card_path.rsplit_once('/'))
-        .map(|(folder, _)| folder)
+        .map(|(folder, _)| folder.to_lowercase())
         .collect();
     let mut new: HashSet<PathBuf> = HashSet::new();
     for card_folder in holding {
-        let mut folder = on_card(card_root, card_folder);
+        let mut folder = on_card(card_root, &card_folder);
         while folder != card_root && !folder.exists() {
             new.insert(folder.clone());
             folder.pop();
