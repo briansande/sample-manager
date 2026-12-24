@@ -119,6 +119,7 @@
       </section>
       <section id="crate-view" class="crate-view" aria-label="Crate" hidden>
         <h2 id="crate-name"></h2>
+        <span id="crate-folder" class="hint" title="Fixed at the Crate's first Upload, so M8 songs keep finding its files" hidden></span>
         <form id="rename-crate" class="rename-crate">
           <input id="rename-crate-name" type="text" aria-label="Crate name">
           <button type="submit">Rename</button>
@@ -215,6 +216,7 @@
   <dialog id="upload-dialog" class="confirm-dialog upload-dialog" aria-labelledby="upload-title">
     <form method="dialog">
       <p id="upload-title" class="confirm-title"></p>
+      <p id="upload-folder" hidden></p>
       <dl id="upload-totals">
         <dt>To copy</dt><dd id="upload-to-copy"></dd>
         <dt>Already in the Crate's folder, skipped</dt><dd id="upload-skipped"></dd>

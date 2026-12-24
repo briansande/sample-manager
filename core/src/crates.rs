@@ -14,6 +14,9 @@ pub struct Crate {
     /// Stable while the Crate exists; commands address a Crate by it.
     pub id: i64,
     pub name: String,
+    /// Its folder on the Card, whatever the Crate is called now; `None` before
+    /// its first Upload.
+    pub folder: Option<String>,
     /// How many Samples the Crate holds, including any missing from the Library.
     pub sample_count: usize,
 }
@@ -180,11 +183,13 @@ impl Core {
         Ok(Crate {
             id: self.catalog.conn.last_insert_rowid(),
             name: name.to_string(),
+            folder: None,
             sample_count: 0,
         })
     }
 
-    /// Rename a Crate. Its Samples stay in it.
+    /// Rename a Crate. Its Samples stay in it, and it keeps the folder on the
+    /// Card its first Upload gave it, as M8 songs refer to the files there.
     pub fn rename_crate(&self, id: i64, name: &str) -> Result<()> {
         self.ensure_crate(id)?;
         let name = crate_name(name)?;
@@ -209,7 +214,7 @@ impl Core {
     /// Every Crate, ordered by name ignoring case.
     pub fn list_crates(&self) -> Result<Vec<Crate>> {
         let mut stmt = self.catalog.conn.prepare(
-            "SELECT c.id, c.name, COUNT(m.sample_id) FROM crates c
+            "SELECT c.id, c.name, c.folder, COUNT(m.sample_id) FROM crates c
              LEFT JOIN crate_samples m ON m.crate_id = c.id
              GROUP BY c.id ORDER BY c.name, c.id",
         )?;
@@ -218,7 +223,8 @@ impl Core {
                 Ok(Crate {
                     id: r.get(0)?,
                     name: r.get(1)?,
-                    sample_count: r.get(2)?,
+                    folder: r.get(2)?,
+                    sample_count: r.get(3)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

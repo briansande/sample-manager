@@ -45,6 +45,8 @@ impl UploadPlan {
 /// An [`UploadPlan`] in figures, for the user to confirm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadPreview {
+    /// The Crate's folder inside the Managed Folder.
+    pub folder: String,
     pub to_copy: usize,
     /// Samples already in the Crate's folder.
     pub skipped: usize,
@@ -132,8 +134,9 @@ impl Core {
 
     /// [`Core::plan_upload`] in figures.
     pub fn preview_upload(&self, crate_id: i64) -> Result<UploadPreview> {
-        let plan = self.plan_upload(crate_id)?;
+        let UploadJob { plan, folder, .. } = self.upload_job(crate_id)?;
         Ok(UploadPreview {
+            folder,
             to_copy: plan.files.len(),
             skipped: plan.skipped.len(),
             bytes_needed: plan.bytes_needed,
