@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 pub use upload::{
-    CratePlan, FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadPreview, UploadProgress,
-    UploadSummary, UploadedFile,
+    CratePlan, EndedUpload, FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadPreview,
+    UploadProgress, UploadSummary, UploadedFile,
 };
 pub use user_tags::{TagTarget, UserTagCount};
 

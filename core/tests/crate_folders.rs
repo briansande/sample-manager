@@ -3,6 +3,7 @@
 mod support;
 
 use sample_library_core::{Core, LocalTime, SoundType, UploadSummary};
+use std::cell::Cell;
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -18,8 +19,8 @@ struct Setup {
     card: CardFixture,
     drives: FakeDrives,
     core: Core,
-    _library: LibraryFixture,
-    _data: TempDir,
+    library: LibraryFixture,
+    data: TempDir,
 }
 
 /// A scanned Library and a used Card, chosen and plugged in; no Crate yet.
@@ -36,8 +37,8 @@ fn setup(library: LibraryFixture) -> Setup {
         card,
         drives,
         core,
-        _library: library,
-        _data: data,
+        library,
+        data,
     }
 }
 
@@ -444,6 +445,149 @@ fn a_crate_renamed_before_its_first_upload_gets_a_folder_of_its_new_name() {
     let summary = s.core.upload(kit).unwrap();
 
     assert_eq!(paths(&summary), ["/LIB/Techno Kit/KICK/808 Kick 01.wav"]);
+}
+
+/// Upload every Crate, but once `files` are copied do `meanwhile`, then cancel.
+fn upload_cancelled_after(s: &Setup, files: usize, meanwhile: impl Fn()) -> UploadSummary {
+    let job = s.core.start_upload_all().unwrap();
+    let done = Cell::new(0);
+    let ended = job.run_until(
+        |p| done.set(p.files_done),
+        || {
+            if done.get() == files {
+                meanwhile();
+            }
+            done.get() == files
+        },
+    );
+    s.core.finish_upload(ended).unwrap()
+}
+
+#[test]
+fn an_upload_that_puts_nothing_in_a_crates_folder_does_not_fix_it() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK]);
+    let live = s.crate_of("Live", &[KICK, KICK_2]);
+
+    let summary = upload_cancelled_after(&s, 1, || {});
+
+    assert!(summary.cancelled);
+    assert_eq!(s.listed_folder("Kit").unwrap(), "Kit");
+    assert_eq!(s.listed_folder("Live"), None);
+    s.core.rename_crate(kit, "Techno Kit").unwrap();
+    s.core.rename_crate(live, "Live Set").unwrap();
+    assert!(paths(&s.core.upload(kit).unwrap()).is_empty());
+    assert_eq!(
+        paths(&s.core.upload(live).unwrap()),
+        [
+            "/LIB/Live Set/KICK/808 Kick 01.wav",
+            "/LIB/Live Set/KICK/808 Kick 02.wav",
+        ]
+    );
+}
+
+#[test]
+fn an_upload_whose_every_file_fails_does_not_fix_the_folder() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK]);
+    fs::remove_file(s.library.root().join(KICK)).unwrap();
+
+    let summary = s.core.upload(kit).unwrap();
+
+    assert_eq!(summary.failed.len(), 1);
+    assert_eq!(s.listed_folder("Kit"), None);
+}
+
+#[test]
+fn an_upload_that_cannot_start_copying_does_not_fix_the_folder() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK]);
+    let job = s.core.start_upload(kit).unwrap();
+    fs::write(s.on_card("/LIB"), b"in the way").unwrap();
+
+    assert!(s.core.finish_upload(job.run(|_| {})).is_err());
+
+    assert_eq!(s.listed_folder("Kit"), None);
+}
+
+#[test]
+fn a_folder_fixed_before_an_upload_stays_fixed_when_that_puts_nothing_in_it() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK]);
+    s.core.upload(kit).unwrap();
+    s.core
+        .remove_from_card(&ids(&["/LIB/Kit/KICK/808 Kick 01.wav"]))
+        .unwrap();
+
+    let summary = upload_cancelled_after(&s, 0, || {});
+
+    assert!(summary.cancelled);
+    assert_eq!(s.listed_folder("Kit").unwrap(), "Kit");
+}
+
+#[test]
+fn a_new_crate_keeps_a_folder_that_already_holds_its_samples() {
+    let s = setup(LibraryFixture::typical());
+    let old = s.crate_of("Kit", &[KICK]);
+    s.core.upload(old).unwrap();
+    s.core.delete_crate(old).unwrap();
+    s.crate_of("Kit", &[KICK, KICK_2]);
+
+    let summary = upload_cancelled_after(&s, 0, || {});
+
+    assert_eq!(summary.skipped, ids(&[KICK]));
+    assert_eq!(s.listed_folder("Kit").unwrap(), "Kit");
+}
+
+#[test]
+fn a_crate_renamed_during_its_first_upload_keeps_the_folder_its_files_are_in() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK, KICK_2]);
+
+    upload_cancelled_after(&s, 1, || s.core.rename_crate(kit, "Techno Kit").unwrap());
+
+    assert_eq!(s.listed_folder("Techno Kit").unwrap(), "Kit");
+    assert_eq!(
+        paths(&s.core.upload(kit).unwrap()),
+        ["/LIB/Kit/KICK/808 Kick 02.wav"]
+    );
+}
+
+#[test]
+fn a_crash_during_its_first_upload_leaves_the_crate_its_folder() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK, KICK_2]);
+    let job = s.core.start_upload(kit).unwrap();
+    let crash = AssertUnwindSafe(|| job.run(|_| panic!("the simulated crash")));
+    assert!(catch_unwind(crash).is_err());
+
+    let reopened = Core::open_with_drives(s.data.path(), Box::new(s.drives.clone())).unwrap();
+    reopened.rename_crate(kit, "Techno Kit").unwrap();
+
+    assert_eq!(
+        paths(&reopened.upload(kit).unwrap()),
+        ["/LIB/Kit/KICK/808 Kick 02.wav"]
+    );
+}
+
+/// The Restored Crate has the id of the one being Uploaded, and files on the Card.
+#[test]
+fn an_upload_leaves_alone_the_folder_of_a_crate_restored_while_it_runs() {
+    let s = setup(LibraryFixture::typical());
+    let backups = tempfile::tempdir().unwrap();
+    s.core.set_backup_folder(backups.path()).unwrap();
+    let kit = s.crate_of("Kit", &[KICK]);
+    s.core.upload(kit).unwrap();
+    let now = LocalTime::parse("2026-07-01 09:00:00").unwrap();
+    let backup = s.core.back_up_now(&now).unwrap();
+    s.core.delete_crate(kit).unwrap();
+    assert_eq!(s.crate_of("Live", &[KICK]), kit);
+
+    upload_cancelled_after(&s, 0, || {
+        s.core.restore(&backup, &now).unwrap();
+    });
+
+    assert_eq!(s.listed_folder("Kit").unwrap(), "Kit");
 }
 
 #[test]

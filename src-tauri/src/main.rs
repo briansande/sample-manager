@@ -597,13 +597,13 @@ async fn run_upload(
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let job = with_core(&core, start)?;
-        job.run_until(
+        let ended = job.run_until(
             |progress| {
                 let _ = app.emit("upload-progress", progress);
             },
             || CANCEL_UPLOAD.load(Ordering::SeqCst),
-        )
-        .map_err(|e| e.to_string())
+        );
+        with_core(&core, |c| c.finish_upload(ended))
     })
     .await
     .map_err(|e| e.to_string())?

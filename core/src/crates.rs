@@ -8,7 +8,7 @@ use crate::catalog::taken_from_pack;
 use crate::{Core, Error, Result, RowSelection, SampleRow, SoundType};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A Crate as listed in the Crate panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -62,6 +62,11 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
             crate_id  INTEGER NOT NULL,
             sample_id TEXT NOT NULL,
             PRIMARY KEY (crate_id, sample_id)
+        );
+        -- Crates whose folder the running Upload fixed. Temporary, so after a
+        -- crash those folders stay fixed: there may be files in them.
+        CREATE TEMP TABLE IF NOT EXISTS new_folders (
+            crate_id INTEGER PRIMARY KEY
         );",
     )?;
     let has_folder: bool = conn.query_row(
@@ -90,11 +95,37 @@ pub(crate) fn folders_in_use(conn: &Connection) -> rusqlite::Result<Vec<String>>
         .collect()
 }
 
-pub(crate) fn fix_folder(conn: &Connection, id: i64, folder: &str) -> Result<()> {
-    conn.execute(
-        "UPDATE crates SET folder = ?1 WHERE id = ?2",
-        params![folder, id],
-    )?;
+/// Fix the folders of the Crates an Upload is about to put files in.
+pub(crate) fn fix_folders<'a>(
+    conn: &Connection,
+    folders: impl Iterator<Item = (i64, &'a str)>,
+) -> Result<()> {
+    conn.execute("DELETE FROM new_folders", [])?;
+    for (id, folder) in folders {
+        let fixed = conn.execute(
+            "UPDATE crates SET folder = ?1 WHERE id = ?2 AND folder IS NULL",
+            params![folder, id],
+        )?;
+        if fixed == 1 {
+            conn.execute("INSERT INTO new_folders (crate_id) VALUES (?1)", [id])?;
+        }
+    }
+    Ok(())
+}
+
+/// At the end of an Upload, take back the folders it fixed for these Crates.
+/// One deleted or Restored since has nothing to take back, whatever its id is.
+pub(crate) fn release_new_folders(conn: &Connection, crates: &HashSet<i64>) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for id in crates {
+        tx.execute(
+            "UPDATE crates SET folder = NULL
+             WHERE id = ?1 AND id IN (SELECT crate_id FROM new_folders)",
+            [id],
+        )?;
+    }
+    tx.execute("DELETE FROM new_folders", [])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -167,7 +198,7 @@ pub(crate) fn all_crates(conn: &Connection) -> rusqlite::Result<Vec<CrateContent
 }
 
 pub(crate) fn replace_crates(conn: &Connection, crates: &[CrateContents]) -> Result<()> {
-    conn.execute_batch("DELETE FROM crate_samples; DELETE FROM crates;")?;
+    conn.execute_batch("DELETE FROM crate_samples; DELETE FROM crates; DELETE FROM new_folders;")?;
     for c in crates {
         conn.execute(
             "INSERT INTO crates (name, folder) VALUES (?1, ?2)",
@@ -225,6 +256,7 @@ impl Core {
         let tx = self.catalog.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM crate_samples WHERE crate_id = ?1", [id])?;
         tx.execute("DELETE FROM crates WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM new_folders WHERE crate_id = ?1", [id])?;
         tx.commit()?;
         Ok(())
     }

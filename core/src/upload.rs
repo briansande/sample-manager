@@ -13,7 +13,7 @@ use crate::card_record::{
     is_record_file, on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER,
 };
 use crate::card_view::managed_files;
-use crate::crates::{fix_folder, folders_in_use, name_and_folder};
+use crate::crates::{fix_folders, folders_in_use, name_and_folder, release_new_folders};
 use crate::{Core, CrateSample, Error, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -155,14 +155,22 @@ pub struct FailedUpload {
 }
 
 /// An Upload ready to copy: start it with [`Core::start_upload`] or
-/// [`Core::start_upload_all`], which have already checked that it fits, then
-/// [`UploadJob::run`] it. It needs nothing
-/// more from the core, so other commands can run while it copies.
+/// [`Core::start_upload_all`], which have already checked that it fits,
+/// [`UploadJob::run`] it, then hand what that gives to [`Core::finish_upload`].
+/// It needs nothing from the core while it copies, so other commands can run.
 pub struct UploadJob {
     plan: UploadPlan,
     card_root: PathBuf,
     /// The full path on the PC of each planned file's Version, in plan order.
     sources: Vec<PathBuf>,
+}
+
+/// An Upload that has stopped copying, for [`Core::finish_upload`].
+#[must_use]
+pub struct EndedUpload {
+    result: Result<UploadSummary>,
+    /// Crates with none of their Samples in their folder.
+    nothing_there: HashSet<i64>,
 }
 
 /// What is on the Card as an Upload is planned, and what the Crates planned so
@@ -198,7 +206,8 @@ impl Core {
         Ok(self.upload_job(&self.every_crate()?)?.plan.preview())
     }
 
-    /// Plan an Upload, make sure it fits, and settle the Crate's folder for good.
+    /// Plan an Upload, make sure it fits, and fix the Crate's folder: before the
+    /// first copy, so that no crash can leave files in a folder the Crate forgot.
     /// Refused, before anything is written, if the Card has too little free space.
     pub fn start_upload(&self, crate_id: i64) -> Result<UploadJob> {
         self.start(&[crate_id])
@@ -219,21 +228,24 @@ impl Core {
             });
         }
         let tx = self.catalog.conn.unchecked_transaction()?;
-        for c in job.plan.crates.iter().filter(|c| c.uses_folder()) {
-            fix_folder(&tx, c.crate_id, &c.folder)?;
-        }
+        let users = job.plan.crates.iter().filter(|c| c.uses_folder());
+        fix_folders(&tx, users.map(|c| (c.crate_id, c.folder.as_str())))?;
         tx.commit()?;
         Ok(job)
     }
 
-    /// Upload a Crate to the Card: [`Core::start_upload`], then run it.
-    pub fn upload(&self, crate_id: i64) -> Result<UploadSummary> {
-        self.start_upload(crate_id)?.run(|_| {})
+    /// End an Upload: a Crate whose folder it fixed but that got nothing there
+    /// has none again, so the name it has at its next Upload decides.
+    pub fn finish_upload(&self, ended: EndedUpload) -> Result<UploadSummary> {
+        // If this fails the folders stay fixed, which is safe, and what was
+        // copied matters more to the user.
+        let _ = release_new_folders(&self.catalog.conn, &ended.nothing_there);
+        ended.result
     }
 
-    /// Upload every Crate to the Card: [`Core::start_upload_all`], then run it.
-    pub fn upload_all(&self) -> Result<UploadSummary> {
-        self.start_upload_all()?.run(|_| {})
+    /// Upload a Crate to the Card: [`Core::start_upload`], run it and finish it.
+    pub fn upload(&self, crate_id: i64) -> Result<UploadSummary> {
+        self.finish_upload(self.start_upload(crate_id)?.run(|_| {}))
     }
 
     fn every_crate(&self) -> Result<Vec<i64>> {
@@ -379,15 +391,33 @@ impl UploadJob {
     /// goes, and reporting progress after each. A file that cannot be copied is
     /// reported as failed and the rest carry on. An existing file is never
     /// overwritten.
-    pub fn run(self, progress: impl FnMut(UploadProgress)) -> Result<UploadSummary> {
+    pub fn run(self, progress: impl FnMut(UploadProgress)) -> EndedUpload {
         self.run_until(progress, || false)
     }
 
     /// [`UploadJob::run`], stopping before the next file once `cancelled` says so.
     pub fn run_until(
         self,
+        progress: impl FnMut(UploadProgress),
+        cancelled: impl Fn() -> bool,
+    ) -> EndedUpload {
+        let crates = self.plan.crates.iter();
+        let mut nothing_there = crates
+            .filter(|c| c.skipped.is_empty())
+            .map(|c| c.crate_id)
+            .collect();
+        EndedUpload {
+            result: self.copy(progress, cancelled, &mut nothing_there),
+            nothing_there,
+        }
+    }
+
+    /// Copy the files, taking each Crate that gets one out of `nothing_there`.
+    fn copy(
+        self,
         mut progress: impl FnMut(UploadProgress),
         cancelled: impl Fn() -> bool,
+        nothing_there: &mut HashSet<i64>,
     ) -> Result<UploadSummary> {
         let mut summary = UploadSummary {
             added: Vec::new(),
@@ -412,14 +442,14 @@ impl UploadJob {
             });
             summary.failed.extend(missing);
             let name = c.crate_name;
-            files.extend(c.files.into_iter().map(|f| (name.clone(), f)));
+            files.extend(c.files.into_iter().map(|f| (c.crate_id, name.clone(), f)));
         }
         if files.is_empty() {
             return Ok(summary);
         }
         let mut writer = RecordWriter::start(&self.card_root)?;
         let mut files = files.into_iter().zip(&self.sources).peekable();
-        while let Some(((crate_name, file), source)) = files.next() {
+        while let Some(((crate_id, crate_name, file), source)) = files.next() {
             if cancelled() {
                 summary.cancelled = true;
                 break;
@@ -435,14 +465,17 @@ impl UploadJob {
                     .map_or(0, |d| d.as_secs()),
             };
             done.crate_name = match files.peek() {
-                Some(((next, _), _)) => next.clone(),
+                Some(((_, next, _), _)) => next.clone(),
                 None => crate_name.clone(),
             };
             match writer.add(source, recorded) {
-                Ok(()) => summary.added.push(UploadedFile {
-                    sample_id: file.sample_id,
-                    card_path: file.card_path,
-                }),
+                Ok(()) => {
+                    nothing_there.remove(&crate_id);
+                    summary.added.push(UploadedFile {
+                        sample_id: file.sample_id,
+                        card_path: file.card_path,
+                    });
+                }
                 Err(e) => summary.failed.push(FailedUpload {
                     crate_name,
                     sample_id: file.sample_id,

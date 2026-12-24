@@ -47,14 +47,13 @@ fn a_large_upload_does_not_slow_down_as_it_goes() {
 
     let mut tenths: Vec<Duration> = Vec::new();
     let mut since = Instant::now();
-    let summary = job
-        .run(|p| {
-            if p.files_done % TENTH == 0 {
-                tenths.push(since.elapsed());
-                since = Instant::now();
-            }
-        })
-        .unwrap();
+    let ended = job.run(|p| {
+        if p.files_done % TENTH == 0 {
+            tenths.push(since.elapsed());
+            since = Instant::now();
+        }
+    });
+    let summary = core.finish_upload(ended).unwrap();
     println!("each {TENTH} files: {tenths:?}");
     assert_eq!(summary.added.len(), SAMPLES);
     assert!(planning < BUDGET, "planning took {planning:?}");

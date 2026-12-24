@@ -344,11 +344,8 @@ fn progress_is_reported_after_each_file() {
     s.core.add_to_crate(s.kit, &ids(&[KICK, HAT])).unwrap();
     let mut seen = Vec::new();
 
-    s.core
-        .start_upload(s.kit)
-        .unwrap()
-        .run(|p| seen.push(p))
-        .unwrap();
+    let job = s.core.start_upload(s.kit).unwrap();
+    s.core.finish_upload(job.run(|p| seen.push(p))).unwrap();
 
     // The kick is 24-bit stereo (92 bytes), the hat 16-bit mono (60 bytes).
     assert_eq!(
@@ -500,12 +497,9 @@ fn a_cancelled_upload_keeps_what_it_copied_and_a_second_finishes_the_job() {
         .unwrap();
     let done = Cell::new(0);
 
-    let summary = s
-        .core
-        .start_upload(s.kit)
-        .unwrap()
-        .run_until(|p| done.set(p.files_done), || done.get() == 1)
-        .unwrap();
+    let job = s.core.start_upload(s.kit).unwrap();
+    let ended = job.run_until(|p| done.set(p.files_done), || done.get() == 1);
+    let summary = s.core.finish_upload(ended).unwrap();
 
     assert!(summary.cancelled);
     assert_eq!(

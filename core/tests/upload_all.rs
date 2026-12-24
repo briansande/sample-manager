@@ -67,6 +67,11 @@ impl Setup {
         id
     }
 
+    fn upload_all(&self) -> sample_library_core::Result<UploadSummary> {
+        let job = self.core.start_upload_all()?;
+        self.core.finish_upload(job.run(|_| {}))
+    }
+
     fn on_card(&self, card_path: &str) -> PathBuf {
         self.card.root().join(card_path.trim_start_matches('/'))
     }
@@ -128,7 +133,7 @@ fn it_puts_on_the_card_what_uploading_each_crate_in_turn_would() {
     let at_once = prepared();
     let in_turn = prepared();
 
-    let summary = at_once.core.upload_all().unwrap();
+    let summary = at_once.upload_all().unwrap();
     for c in in_turn.core.list_crates().unwrap() {
         in_turn.core.upload(c.id).unwrap();
     }
@@ -149,7 +154,7 @@ fn it_puts_on_the_card_what_uploading_each_crate_in_turn_would() {
     assert_eq!(at_once.managed(), in_turn.managed());
     assert_eq!(at_once.recorded(), in_turn.recorded());
 
-    let again = at_once.core.upload_all().unwrap();
+    let again = at_once.upload_all().unwrap();
     assert!(again.added.is_empty() && again.failed.is_empty());
 }
 
@@ -205,7 +210,7 @@ fn it_is_refused_before_writing_when_the_crates_do_not_all_fit() {
     }
     assert!(!s.core.preview_upload_all().unwrap().fits);
 
-    let result = s.core.upload_all();
+    let result = s.upload_all();
 
     assert!(
         matches!(result, Err(Error::CardFull { needed, free: f }) if needed == 23 * CLUSTER && f == free)
@@ -221,7 +226,7 @@ fn progress_covers_every_crate_and_names_the_one_being_copied() {
     let mut seen = Vec::new();
 
     let job = s.core.start_upload_all().unwrap();
-    job.run(|p| {
+    let ended = job.run(|p| {
         seen.push((
             p.crate_name,
             p.files_done,
@@ -229,8 +234,8 @@ fn progress_covers_every_crate_and_names_the_one_being_copied() {
             p.bytes_done,
             p.bytes_total,
         ))
-    })
-    .unwrap();
+    });
+    s.core.finish_upload(ended).unwrap();
 
     // The kick is 92 bytes, the hat 60.
     assert_eq!(
@@ -252,9 +257,8 @@ fn a_cancelled_upload_keeps_what_it_copied_and_a_second_copies_the_rest() {
     let done = Cell::new(0);
 
     let job = s.core.start_upload_all().unwrap();
-    let first = job
-        .run_until(|p| done.set(p.files_done), || done.get() == 3)
-        .unwrap();
+    let ended = job.run_until(|p| done.set(p.files_done), || done.get() == 3);
+    let first = s.core.finish_upload(ended).unwrap();
 
     assert!(first.cancelled);
     assert_eq!(
@@ -267,7 +271,7 @@ fn a_cancelled_upload_keeps_what_it_copied_and_a_second_copies_the_rest() {
     );
     assert_eq!(s.recorded().len(), 3);
 
-    let second = s.core.upload_all().unwrap();
+    let second = s.upload_all().unwrap();
     assert!(!second.cancelled);
     assert_eq!(
         paths(&second),
@@ -293,7 +297,7 @@ fn a_failure_is_reported_with_its_crate_and_the_rest_carry_on() {
     fs::create_dir_all(s.on_card("/LIB/Kit/KICK")).unwrap();
     fs::write(s.on_card("/LIB/Kit/KICK/808 Kick 01.wav"), b"mine").unwrap();
 
-    let summary = job.run(|_| {}).unwrap();
+    let summary = s.core.finish_upload(job.run(|_| {})).unwrap();
 
     assert_eq!(
         failed(&summary),
@@ -313,7 +317,7 @@ fn a_failure_is_reported_with_its_crate_and_the_rest_carry_on() {
 fn with_only_empty_crates_or_none_nothing_is_written() {
     let s = setup();
     for empty_crates in 0..2 {
-        let summary = s.core.upload_all().unwrap();
+        let summary = s.upload_all().unwrap();
         assert!(summary.added.is_empty() && summary.failed.is_empty());
         assert_eq!(s.core.preview_upload_all().unwrap().crates, 0);
         assert!(!s.on_card("/LIB").exists());

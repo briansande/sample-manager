@@ -161,7 +161,8 @@ const MOMENTS: [(&str, Interrupt); 7] = [
 /// Have the app tidy up without changing what is on the Card.
 fn settle(s: &Setup) {
     let job = s.core.start_upload(s.kit).unwrap();
-    assert!(job.run_until(|_| {}, || true).unwrap().cancelled);
+    let ended = job.run_until(|_| {}, || true);
+    assert!(s.core.finish_upload(ended).unwrap().cancelled);
     s.assert_tidy("settling");
 }
 
@@ -277,7 +278,7 @@ fn a_file_that_cannot_be_put_in_place_is_failed_and_not_recorded() {
     fs::create_dir_all(s.lib("Kit/KICK")).unwrap();
     fs::write(s.lib("Kit/KICK/808 Kick 01.wav"), b"mine").unwrap();
 
-    let summary = job.run(|_| {}).unwrap();
+    let summary = s.core.finish_upload(job.run(|_| {})).unwrap();
 
     let failed: Vec<_> = summary
         .failed
