@@ -229,7 +229,7 @@ fn a_selection_in_a_sorted_list_reaches_the_rows_shown_there() {
 }
 
 #[test]
-fn a_selected_multisample_reaches_only_its_matching_notes() {
+fn a_selected_multisample_takes_only_among_its_matching_notes() {
     let (_data, core) = scanned(&mixed());
 
     core.check_selected(&RowSelection {
@@ -244,10 +244,7 @@ fn a_selected_multisample_reaches_only_its_matching_notes() {
 
     assert_eq!(
         core.checked_samples().unwrap(),
-        [
-            "Vendor/Beta/WAV/Set/Pluck D3.wav",
-            "Vendor/Beta/WAV/Set/Pluck G3.wav"
-        ]
+        ["Vendor/Beta/WAV/Set/Pluck D3.wav"]
     );
 }
 
@@ -262,7 +259,7 @@ fn check_all_shown_checks_the_same_samples_whatever_the_sort() {
         })
         .unwrap();
 
-    assert_eq!(checked, 5);
+    assert_eq!(checked, 3);
 }
 
 #[test]

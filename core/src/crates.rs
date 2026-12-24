@@ -87,6 +87,13 @@ pub(crate) fn fix_folder(conn: &Connection, id: i64, folder: &str) -> Result<()>
     Ok(())
 }
 
+/// Identities of a Crate's Samples, in order, in the Library or not.
+pub(crate) fn member_ids(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id")?
+        .query_map([id], |r| r.get(0))?
+        .collect()
+}
+
 /// Every Sample identity in some Crate, in the Library or not.
 pub(crate) const CRATE_MEMBER_IDS: &str = "SELECT sample_id FROM crate_samples";
 
@@ -246,28 +253,28 @@ impl Core {
         Ok(())
     }
 
-    /// Add every Sample a Selection reaches to a Crate; ones already in it are
-    /// left as they are. Fails, adding none, if a named Sample is not in the
-    /// Catalog.
+    /// Add every Sample a Selection takes (see [`RowSelection`]) to a Crate;
+    /// ones already in it are left as they are. Fails, adding none, if a named
+    /// Sample is not in the Catalog.
     pub fn add_selected_to_crate(
         &self,
         id: i64,
         selection: &RowSelection,
     ) -> Result<CrateAddition> {
         self.ensure_crate(id)?;
-        let reached = self.count_selected(selection)?;
-        let (selected, mut values) = self.catalog.selected_sample_ids(selection)?;
+        let count = self.count_taken(selection)?;
+        let (taken, mut values) = self.catalog.taken_sample_ids(selection)?;
         values.insert(0, Value::Integer(id));
         let added = self.catalog.conn.execute(
             &format!(
                 "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
-                 SELECT ?, id FROM ({selected})"
+                 SELECT ?, id FROM ({taken})"
             ),
             params_from_iter(values.iter()),
         )?;
         Ok(CrateAddition {
             added,
-            already_in: reached - added,
+            already_in: count - added,
         })
     }
 
@@ -296,13 +303,8 @@ impl Core {
     /// last Rescan did not find it.
     pub fn crate_samples(&self, id: i64) -> Result<Vec<CrateSample>> {
         self.ensure_crate(id)?;
-        let mut stmt = self.catalog.conn.prepare(
-            "SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id",
-        )?;
-        let ids = stmt
-            .query_map([id], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids.into_iter()
+        member_ids(&self.catalog.conn, id)?
+            .into_iter()
             .map(|id| {
                 Ok(CrateSample {
                     sample: self.catalog.sample(&id)?,

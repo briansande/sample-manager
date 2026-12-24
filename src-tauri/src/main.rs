@@ -125,18 +125,14 @@ fn multisample_notes(
     with_core(&core, |c| c.multisample_notes(&multisample_id, &query))
 }
 
-/// The Samples a Selection of the Library view's rows reaches.
-#[tauri::command]
-fn selected_samples(
-    core: State<'_, SharedCore>,
-    selection: RowSelection,
-) -> Result<Vec<String>, String> {
-    with_core(&core, |c| c.selected_samples(&selection))
-}
-
 #[tauri::command]
 fn count_selected(core: State<'_, SharedCore>, selection: RowSelection) -> Result<usize, String> {
     with_core(&core, |c| c.count_selected(&selection))
+}
+
+#[tauri::command]
+fn count_taken(core: State<'_, SharedCore>, selection: RowSelection) -> Result<usize, String> {
+    with_core(&core, |c| c.count_taken(&selection))
 }
 
 #[tauri::command]
@@ -257,12 +253,6 @@ fn set_column_widths(
     with_core(&core, |c| c.set_column_widths(&widths))
 }
 
-/// `ids` are Sample identities, as listed by `list_samples`.
-#[tauri::command]
-fn check_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), String> {
-    with_core(&core, |c| c.check_samples(&ids))
-}
-
 #[tauri::command]
 fn library_position(
     core: State<'_, SharedCore>,
@@ -280,11 +270,6 @@ fn check_matching(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<us
 #[tauri::command]
 fn uncheck_matching(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<usize, String> {
     with_core(&core, |c| c.uncheck_matching(&query))
-}
-
-#[tauri::command]
-fn uncheck_samples(core: State<'_, SharedCore>, ids: Vec<String>) -> Result<(), String> {
-    with_core(&core, |c| c.uncheck_samples(&ids))
 }
 
 #[tauri::command]
@@ -745,10 +730,8 @@ fn main() {
             set_preview_volume,
             set_audio_cache_limit,
             set_column_widths,
-            check_samples,
             check_matching,
             uncheck_matching,
-            uncheck_samples,
             clear_checks,
             checked_samples,
             check_summary,
@@ -766,8 +749,8 @@ fn main() {
             query_library,
             library_position,
             multisample_notes,
-            selected_samples,
             count_selected,
+            count_taken,
             check_selected,
             uncheck_selected,
             library_filters,

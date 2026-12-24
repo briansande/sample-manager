@@ -221,6 +221,11 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         n
     };
 
+    // Those checks are in every Pack, the slowest case.
+    timed("Pack-groups, all partly checked", BUDGET * 4, &|| {
+        core.pack_groups().unwrap().len()
+    });
+    core.clear_checks().unwrap();
     let packs = timed("Pack-groups", BUDGET, &|| core.pack_groups().unwrap().len());
     assert_eq!(packs, PACKS + 1);
     let large = LibraryQuery {
@@ -272,13 +277,26 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     timed("uncheck all selected", BUDGET * 4, &|| {
         core.uncheck_selected(&everything).unwrap()
     });
+    // Each Multisample gives one note, its C2.
+    let all_but_one_taken = 160_150 - 1;
+    assert_eq!(
+        timed("count all taken", BUDGET * 4, &|| core
+            .count_taken(&everything)
+            .unwrap()),
+        all_but_one_taken
+    );
+    core.check_selected(&everything).unwrap();
+    timed("Pack-groups, all checked", BUDGET * 4, &|| {
+        core.pack_groups().unwrap().len()
+    });
+    core.clear_checks().unwrap();
     let kit = core.create_crate("Everything").unwrap();
     assert_eq!(
         timed("add all selected to a Crate", BUDGET * 4, &|| core
             .add_selected_to_crate(kit.id, &everything)
             .unwrap()
             .added),
-        all_but_one
+        all_but_one_taken
     );
     assert_eq!(
         timed("tag all selected", BUDGET * 12, &|| core

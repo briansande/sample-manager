@@ -59,7 +59,7 @@ The Version of a Sample that is previewed and Uploaded: the best one (highest bi
 _Avoid_: Default version, active version, selected version
 
 **Multisample**:
-A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
+A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. The row stands for every note that matches the search and filters when it is tagged, Unchecked or given a Sound Type, but Checking it or adding it to a Crate takes only the Cs from C1 to C5 among them, or if there are none the one note closest to C3 (named as the Packs do: C-2 is MIDI note 0, C3 is 60). In a Crate view it takes all the notes that Crate holds, as they were already chosen. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
 _Avoid_: Instrument, sample set, chromatic set
 
 **Tag**:
@@ -79,11 +79,11 @@ A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
-To mark a Sample in the Library as one to add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
+To mark a Sample in the Library as one to add to a Crate. Checking a Multisample's row, a whole Pack or every shown row takes only the C1 to C5 notes of each Multisample (see Multisample), and its box shows as checked once all of those are; Unchecking reaches every note. A single note can be Checked on its own whatever its pitch. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
 _Avoid_: Tick, mark, select
 
 **Selection**:
-Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for all its shown notes when Unchecking, tagging or changing the Sound Type, and for its C1 to C5 notes when Checking or dragging (all of them in a Crate view). A note highlighted by itself is always taken.
 _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:
@@ -137,7 +137,7 @@ Erasing files from the Managed Folder, done explicitly from the Card view: Sampl
 _Avoid_: Delete, unsync
 
 **Card view**:
-What is actually on the Card, read fresh each time: the Managed Folder grouped by its Crates' Sound Type folders, each file with its Library origin, then everything outside `/LIB`, shown read-only.
+What is actually on the Card, read fresh each time: each Crate's folder in the Managed Folder, named with its Crate where the two names differ, its Sound Type folders inside and then the files, each with its Library origin; then everything outside `/LIB`, shown read-only. A Sample in two Crates' folders is listed in both, and each file is Removed by itself. A file whose Sample was taken out of the Crate is labelled "No longer in this Crate" but stays until it is Removed; a Sample the last Rescan did not find is still in its Crate. A folder no Crate has any more is still shown.
 _Avoid_: Card browser, device view
 
 **Missing**:
