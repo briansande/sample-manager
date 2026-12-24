@@ -10,7 +10,7 @@ use crate::{
     PackGroup, Result, RowSelection, SortColumn, SoundTypeSummary, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Every Sample identity with a User Tag or a Sound Type override, in the
@@ -185,6 +185,7 @@ impl Catalog {
                 let mut row = self.library_row(&nearest.id)?;
                 row.size = notes.iter().map(|n| n.size).sum();
                 row.multisample = Some(MultisampleSummary {
+                    taken: self.taken_notes(query, &key)?,
                     id: key,
                     name: self.conn.query_row(
                         "SELECT multisample_name FROM multisample_notes WHERE sample_id = ?1",
@@ -367,6 +368,19 @@ impl Catalog {
         Ok(notes)
     }
 
+    /// The notes a Multisample's row takes in a list of `query`, ordered by id.
+    fn taken_notes(&self, query: &LibraryQuery, multisample_id: &str) -> Result<Vec<String>> {
+        let (filter, mut values) = filter(query);
+        values.push(Value::Text(multisample_id.to_string()));
+        let taken = taken_by_rows(query, &format!("{filter} AND s.list_key = ?"));
+        let ids = self
+            .conn
+            .prepare_cached(&format!("{taken} ORDER BY 1"))?
+            .query_map(params_from_iter(values.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+
     /// The notes of a Multisample matching `query`, lowest pitch first.
     pub fn multisample_notes(
         &self,
@@ -390,9 +404,16 @@ impl Catalog {
     }
 
     pub fn count_selected(&self, selection: &RowSelection) -> Result<usize> {
-        let (selected, values) = self.selected_sample_ids(selection)?;
+        self.count_ids(self.selected_sample_ids(selection)?)
+    }
+
+    pub fn count_taken(&self, selection: &RowSelection) -> Result<usize> {
+        self.count_ids(self.taken_sample_ids(selection)?)
+    }
+
+    fn count_ids(&self, (ids, values): (String, Vec<Value>)) -> Result<usize> {
         let count: i64 = self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM ({selected})"),
+            &format!("SELECT COUNT(*) FROM ({ids})"),
             params_from_iter(values.iter()),
             |r| r.get(0),
         )?;
@@ -412,20 +433,45 @@ impl Catalog {
         ))
     }
 
+    /// A SELECT of the identity of every Sample that Checking a Selection or
+    /// adding it to a Crate takes, each once, and its parameters. Its named
+    /// Samples are not looked up.
+    pub(crate) fn taken_sample_ids(
+        &self,
+        selection: &RowSelection,
+    ) -> Result<(String, Vec<Value>)> {
+        let (in_rows, mut values) = self.is_in_selected_rows(selection)?;
+        values.push(named_samples(selection));
+        let taken = taken_by_rows(&selection.query, &in_rows);
+        Ok((
+            format!(
+                "SELECT id FROM ({taken})
+                 UNION SELECT id FROM samples WHERE id IN (SELECT value FROM json_each(?))"
+            ),
+            values,
+        ))
+    }
+
     /// The condition that a Selection reaches Sample `s`, and its parameters.
     fn is_selected(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
+        let (in_rows, mut values) = self.is_in_selected_rows(selection)?;
+        values.push(named_samples(selection));
+        Ok((
+            format!("({in_rows} OR s.id IN (SELECT value FROM json_each(?)))"),
+            values,
+        ))
+    }
+
+    /// The condition that Sample `s` matches the query of a Selection in one of
+    /// its rows, and its parameters.
+    fn is_in_selected_rows(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
         let (filter, mut values) = filter(&selection.query);
         let (in_rows, row_values) = match selection.query.sort {
             Some(sort) => self.is_in_sorted_rows(selection, sort)?,
             None => self.is_in_folder_order_rows(selection)?,
         };
         values.extend(row_values);
-        values.push(Value::Text(
-            serde_json::to_string(&selection.samples).unwrap(),
-        ));
-        let sql =
-            format!("(({filter} AND ({in_rows})) OR s.id IN (SELECT value FROM json_each(?)))");
-        Ok((sql, values))
+        Ok((format!("({filter} AND ({in_rows}))"), values))
     }
 
     fn is_in_sorted_rows(
@@ -619,8 +665,26 @@ impl Catalog {
         ))
     }
 
+    /// The paths of the Pack-groups with some Sample checked, but not every one
+    /// that Checking the whole Pack-group takes.
+    fn partly_checked_pack_groups(&self) -> Result<HashSet<String>> {
+        let has_checks =
+            format!("s.pack_group IN (SELECT pack_group FROM samples WHERE id IN ({CHECKED_IDS}))");
+        let taken = taken_by_rows(&LibraryQuery::default(), &has_checks);
+        let paths = self
+            .conn
+            .prepare(&format!(
+                "SELECT DISTINCT pack_group FROM samples
+                 WHERE id IN (SELECT id FROM ({taken}) WHERE id NOT IN ({CHECKED_IDS}))"
+            ))?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(paths)
+    }
+
     /// Every Pack-group with Samples, by name (any case), then path.
     pub fn pack_groups(&self) -> Result<Vec<PackGroup>> {
+        let partly_checked = self.partly_checked_pack_groups()?;
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.pack_group, s.pack, COUNT(*), COUNT(DISTINCT s.list_key),
                 COUNT(k.sample_id)
@@ -631,13 +695,16 @@ impl Catalog {
         ))?;
         let mut packs = stmt
             .query_map([], |r| {
+                let path = r.get(0)?;
+                let checked_count = r.get(4)?;
                 Ok(PackGroup {
-                    path: r.get(0)?,
+                    fully_checked: checked_count > 0 && !partly_checked.contains(&path),
+                    path,
                     name: r.get(1)?,
                     shared_name_folder: None,
                     sample_count: r.get(2)?,
                     row_count: r.get(3)?,
-                    checked_count: r.get(4)?,
+                    checked_count,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -728,11 +795,46 @@ struct MatchingNote {
 /// nearest it).
 const MIDDLE_C: i32 = 60;
 
+/// The pitches of C1 to C5.
+const TAKEN_PITCHES: &str = "(36, 48, 60, 72, 84)";
+
+/// A SELECT of the identity of every Sample taken by the rows of a list of
+/// `query` when they are Checked or added to a Crate, where `condition` says
+/// which Samples `s` the rows stand for. Of each Multisample that is its Cs
+/// from C1 to C5, or without any the note nearest C3; in a Crate view it is
+/// every note, as they were chosen already.
+fn taken_by_rows(query: &LibraryQuery, condition: &str) -> String {
+    if query.crate_id.is_some() {
+        return format!("SELECT s.id FROM samples s WHERE {condition}");
+    }
+    format!(
+        "SELECT id FROM (
+            SELECT s.id, n.pitch, ROW_NUMBER() OVER (
+                PARTITION BY s.list_key
+                ORDER BY n.pitch IN {TAKEN_PITCHES} DESC, ABS(n.pitch - {MIDDLE_C}), n.pitch, s.id
+            ) AS place
+            FROM samples s LEFT JOIN multisample_notes n ON n.sample_id = s.id
+            WHERE {condition})
+         WHERE place = 1 OR pitch IN {TAKEN_PITCHES}"
+    )
+}
+
+fn named_samples(selection: &RowSelection) -> Value {
+    Value::Text(serde_json::to_string(&selection.samples).expect("strings serialise"))
+}
+
 /// A SELECT of the identity of every Sample matching `query`'s search and
 /// filters (each note of a Multisample on its own), and its parameters.
 pub(crate) fn matching_sample_ids(query: &LibraryQuery) -> (String, Vec<Value>) {
     let (filter, values) = filter(query);
     (format!("SELECT s.id FROM samples s WHERE {filter}"), values)
+}
+
+/// A SELECT of the identity of every Sample that Checking or adding all of
+/// `query`'s rows takes, and its parameters.
+pub(crate) fn taken_matching_sample_ids(query: &LibraryQuery) -> (String, Vec<Value>) {
+    let (filter, values) = filter(query);
+    (taken_by_rows(query, &filter), values)
 }
 
 /// The SQL condition on Sample `s` for every filter in `query` (`1` if none),

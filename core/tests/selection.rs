@@ -124,20 +124,14 @@ fn all_but_bell() -> RowSelection {
 }
 
 #[test]
-fn checking_a_selection_checks_every_sample_it_reaches() {
+fn checking_a_selection_checks_every_sample_it_takes() {
     let (_data, core) = scanned(&library());
 
     let newly = core.check_selected(&all_but_bell()).unwrap();
 
-    let all_but_bell = vec![
-        path("Arp.wav"),
-        path("Pluck C2.wav"),
-        path("Pluck D3.wav"),
-        path("Pluck G3.wav"),
-        path("Zap.wav"),
-    ];
-    assert_eq!(newly, 5);
-    assert_eq!(core.checked_samples().unwrap(), all_but_bell);
+    let taken = vec![path("Arp.wav"), path("Pluck C2.wav"), path("Zap.wav")];
+    assert_eq!(newly, 3);
+    assert_eq!(core.checked_samples().unwrap(), taken);
 }
 
 #[test]
@@ -151,7 +145,7 @@ fn unchecking_a_selection_leaves_the_rest_checked() {
 
     let unchecked = core.uncheck_selected(&all_but_bell()).unwrap();
 
-    assert_eq!(unchecked, 5);
+    assert_eq!(unchecked, 3);
     assert_eq!(core.checked_samples().unwrap(), vec![path("Bell.wav")]);
 }
 
@@ -234,13 +228,13 @@ fn adding_a_selection_to_a_crate_tells_new_samples_from_ones_already_in_it() {
     let first = core.add_selected_to_crate(kit.id, &all_but_bell()).unwrap();
     let again = core.add_selected_to_crate(kit.id, &all_but_bell()).unwrap();
 
-    assert_eq!((first.added, first.already_in), (4, 1));
-    assert_eq!((again.added, again.already_in), (0, 5));
-    assert_eq!(core.list_crates().unwrap()[0].sample_count, 6);
+    assert_eq!((first.added, first.already_in), (2, 1));
+    assert_eq!((again.added, again.already_in), (0, 3));
+    assert_eq!(core.list_crates().unwrap()[0].sample_count, 4);
 }
 
 #[test]
-fn adding_a_multisample_row_to_a_crate_adds_the_notes_matching_the_query() {
+fn adding_a_multisample_row_to_a_crate_takes_among_the_notes_matching_the_query() {
     let (_data, core) = scanned(&library());
     let kit = core.create_crate("Kit").unwrap();
 
@@ -263,7 +257,7 @@ fn adding_a_multisample_row_to_a_crate_adds_the_notes_matching_the_query() {
         .into_iter()
         .map(|s| s.id)
         .collect();
-    assert_eq!(members, vec![path("Pluck D3.wav"), path("Pluck G3.wav")]);
+    assert_eq!(members, vec![path("Pluck D3.wav")]);
 }
 
 #[test]

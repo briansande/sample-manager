@@ -285,13 +285,18 @@ pub enum SortColumn {
 }
 
 /// Rows of the Library view picked together: a Selection.
+///
+/// It *reaches* every note of a Multisample's row that matches the query: those
+/// are Unchecked, tagged and given a Sound Type. Checking it or adding it to a
+/// Crate *takes* only the Cs from C1 to C5 among them, or without any the one
+/// nearest C3; in a Crate view all of them. A Sample named in `samples` is
+/// always both reached and taken.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct RowSelection {
     /// What the list showed when the rows were picked; offset and limit are ignored.
     pub query: LibraryQuery,
-    /// Ranges of the query's rows by index in list order, end excluded. A
-    /// Multisample's row stands for every note of it that matches the query.
+    /// Ranges of the query's rows by index in list order, end excluded.
     pub rows: Vec<std::ops::Range<usize>>,
     /// Single Samples by identity, such as notes under an expanded Multisample.
     pub samples: Vec<String>,
@@ -358,6 +363,9 @@ pub struct MultisampleSummary {
     pub name: String,
     /// How many of its notes match the query.
     pub note_count: usize,
+    /// The notes its row takes when Checked (see [`RowSelection`]), by Sample
+    /// identity.
+    pub taken: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -389,6 +397,8 @@ pub struct PackGroup {
     /// is one row.
     pub row_count: usize,
     pub checked_count: usize,
+    /// Whether every Sample that Checking the whole Pack-group takes is checked.
+    pub fully_checked: bool,
 }
 
 /// The choices offered by the Library view's filters.
@@ -663,6 +673,13 @@ impl Core {
     pub fn count_selected(&self, selection: &RowSelection) -> Result<usize> {
         self.known_samples(&selection.samples)?;
         self.catalog.count_selected(selection)
+    }
+
+    /// How many Samples Checking a Selection or adding it to a Crate takes.
+    /// Fails if a named Sample is not in the Catalog.
+    pub fn count_taken(&self, selection: &RowSelection) -> Result<usize> {
+        self.known_samples(&selection.samples)?;
+        self.catalog.count_taken(selection)
     }
 
     /// Every Pack-group with Samples, alphabetically by name. Samples loose in

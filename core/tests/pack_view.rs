@@ -1,6 +1,6 @@
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, PackGroup, TagTarget};
+use sample_library_core::{Core, LibraryQuery, PackGroup, RowSelection, TagTarget};
 use std::collections::HashMap;
 use support::{CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
@@ -185,13 +185,22 @@ fn unchecking_a_pack_reaches_every_note_and_no_other_pack() {
     let library = LibraryFixture::typical().with_multisample_sets();
     let (_data, core) = scanned(&library);
     let synth = pack_query("Vendor/Synth From Mars");
-    core.check_matching(&LibraryQuery::default()).unwrap();
-    assert_eq!(core.check_summary().unwrap().count, 16);
+    let everything = RowSelection {
+        samples: core
+            .list_samples()
+            .unwrap()
+            .into_iter()
+            .map(|s| s.id)
+            .collect(),
+        ..RowSelection::default()
+    };
+    assert_eq!(core.check_selected(&everything).unwrap(), 16);
 
     assert_eq!(core.uncheck_matching(&synth).unwrap(), 11);
 
     assert_eq!(core.check_summary().unwrap().count, 5);
-    assert_eq!(core.check_matching(&synth).unwrap(), 11);
+    // The four Samples beside the Multisample, and its one C from C1 to C5.
+    assert_eq!(core.check_matching(&synth).unwrap(), 5);
 }
 
 #[test]

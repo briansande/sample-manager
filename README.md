@@ -11,7 +11,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **One row per sound.** A Rescan walks your Library Root and lists every Sample once, even when a Pack ships it twice (say a 24-bit Pack and its "- 16bit" sibling). Those copies become **Versions** of one Sample. The best one is used unless you pick another.
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
 - **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags, and click the Name, Pack or Size header to sort.
-- **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows).
+- **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows). Checking the row, or dragging it onto a Crate, takes only its Cs from C1 to C5: five files instead of up to 128. Any other note can be added on its own from the expanded row.
 - **Packs at a glance.** The Pack view shows every Pack as a card. Check a whole Pack with one click to add it to a Crate, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.
 - **Upload to the M8.** A Crate's Samples are copied into `/LIB/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. A running Upload can be cancelled; Uploading again copies the rest.
@@ -49,7 +49,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | --- | --- |
 | Up / Down | Move through the list and play |
 | Space | Replay or stop |
-| C | Check or Uncheck the playing row (a Multisample's row stands for its notes) |
+| C | Check or Uncheck the playing row (for a Multisample's row, its Cs from C1 to C5) |
 | Right / Left | Expand or collapse a Multisample |
 | Shift+Up / Shift+Down | Extend the highlight |
 | Enter | Open the highlighted Pack (in the Pack view) |

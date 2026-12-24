@@ -2,7 +2,7 @@
 //! add to a Crate. Checks are kept in the Catalog, keyed by Sample
 //! identity, so they survive restarts and Rescans.
 
-use crate::catalog::matching_sample_ids;
+use crate::catalog::{matching_sample_ids, taken_matching_sample_ids};
 use crate::{Core, Error, LibraryQuery, Result, RowSelection};
 use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
@@ -68,18 +68,19 @@ impl Core {
         Ok(())
     }
 
-    /// Check every Sample matching `query`'s search and filters, on every page
-    /// (its offset and limit are ignored); returns how many were not checked yet.
+    /// Check what every row matching `query`'s search and filters takes (see
+    /// [`RowSelection`]), on every page (its offset and limit are ignored);
+    /// returns how many Samples were not checked yet.
     pub fn check_matching(&self, query: &LibraryQuery) -> Result<usize> {
-        let (ids, values) = matching_sample_ids(query);
+        let (ids, values) = taken_matching_sample_ids(query);
         Ok(self.catalog.conn.execute(
             &format!("INSERT OR IGNORE INTO checks (sample_id) {ids}"),
             params_from_iter(values.iter()),
         )?)
     }
 
-    /// Uncheck every Sample matching `query`, as [`Core::check_matching`] checks
-    /// them; returns how many were checked.
+    /// Uncheck every Sample matching `query`, every note of a Multisample
+    /// included; returns how many were checked.
     pub fn uncheck_matching(&self, query: &LibraryQuery) -> Result<usize> {
         let (ids, values) = matching_sample_ids(query);
         Ok(self.catalog.conn.execute(
@@ -88,13 +89,13 @@ impl Core {
         )?)
     }
 
-    /// Check every Sample a Selection reaches; returns how many were not
-    /// checked yet. Fails, checking none, if a named Sample is not in the Catalog.
+    /// Check every Sample a Selection takes (see [`RowSelection`]); returns how
+    /// many were not checked yet. Fails, checking none, if a named Sample is not in the Catalog.
     pub fn check_selected(&self, selection: &RowSelection) -> Result<usize> {
         self.known_samples(&selection.samples)?;
-        let (selected, values) = self.catalog.selected_sample_ids(selection)?;
+        let (taken, values) = self.catalog.taken_sample_ids(selection)?;
         Ok(self.catalog.conn.execute(
-            &format!("INSERT OR IGNORE INTO checks (sample_id) SELECT id FROM ({selected})"),
+            &format!("INSERT OR IGNORE INTO checks (sample_id) SELECT id FROM ({taken})"),
             params_from_iter(values.iter()),
         )?)
     }

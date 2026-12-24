@@ -386,7 +386,8 @@ fn a_whole_pack_checked_into_a_crate_is_uploaded_and_no_other_pack() {
 
     let summary = s.core.upload(s.kit).unwrap();
 
-    assert_eq!(summary.added.len(), 11);
+    // Four Samples and the one C from C1 to C5 of the Multisample.
+    assert_eq!(summary.added.len(), 5);
     assert!(summary
         .added
         .iter()

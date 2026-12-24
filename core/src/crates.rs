@@ -194,28 +194,28 @@ impl Core {
         Ok(())
     }
 
-    /// Add every Sample a Selection reaches to a Crate; ones already in it are
-    /// left as they are. Fails, adding none, if a named Sample is not in the
-    /// Catalog.
+    /// Add every Sample a Selection takes (see [`RowSelection`]) to a Crate;
+    /// ones already in it are left as they are. Fails, adding none, if a named
+    /// Sample is not in the Catalog.
     pub fn add_selected_to_crate(
         &self,
         id: i64,
         selection: &RowSelection,
     ) -> Result<CrateAddition> {
         self.ensure_crate(id)?;
-        let reached = self.count_selected(selection)?;
-        let (selected, mut values) = self.catalog.selected_sample_ids(selection)?;
+        let count = self.count_taken(selection)?;
+        let (taken, mut values) = self.catalog.taken_sample_ids(selection)?;
         values.insert(0, Value::Integer(id));
         let added = self.catalog.conn.execute(
             &format!(
                 "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
-                 SELECT ?, id FROM ({selected})"
+                 SELECT ?, id FROM ({taken})"
             ),
             params_from_iter(values.iter()),
         )?;
         Ok(CrateAddition {
             added,
-            already_in: reached - added,
+            already_in: count - added,
         })
     }
 

@@ -4,7 +4,7 @@ mod library_query;
 
 pub(crate) use library_query::{
     all_sound_type_overrides, all_user_tags, matching_sample_ids, replace_sound_type_overrides,
-    replace_user_tags, USER_TAG_AND_OVERRIDE_IDS,
+    replace_user_tags, taken_matching_sample_ids, USER_TAG_AND_OVERRIDE_IDS,
 };
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
