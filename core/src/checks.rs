@@ -1,4 +1,4 @@
-//! Checking: the set of Samples the user has ticked in the Library view, to
+//! Checking: the set of Samples the user has Checked in the Library view, to
 //! add to a Crate. Checks are kept in the Catalog, keyed by Sample
 //! identity, so they survive restarts and Rescans.
 

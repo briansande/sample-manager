@@ -357,7 +357,7 @@ function rowElement(v, pos, row) {
     const badge = document.createElement("span");
     badge.className = "badge";
     badge.textContent = `Multisample, ${ms.note_count} ${ms.note_count === 1 ? "note" : "notes"}`;
-    name.append(toggle, ms.name, badge);
+    name.append(toggle, ms.name, badge, ...onCardMarker(ms.taken));
     name.title = ms.name;
     tr.append(checkCell(pos, row), name);
   } else {
@@ -376,13 +376,7 @@ function rowElement(v, pos, row) {
       badge.textContent = `${row.version_count} Versions`;
       name.append(badge);
     }
-    if (onCardIn === currentCrate && onCard.has(row.id)) {
-      const marker = document.createElement("span");
-      marker.className = "badge on-card";
-      marker.textContent = "on Card";
-      if (currentCrate != null) marker.title = "In this Crate's folder on the Card";
-      name.append(marker);
-    }
+    name.append(...onCardMarker([row.id]));
     tr.append(checkCell(pos, row), name);
   }
   const soundType = document.createElement("td");
@@ -1459,6 +1453,17 @@ function takenBy(row) {
   return row.multisample?.taken ?? [row.id];
 }
 
+/** The marker of a row that takes the Samples `ids`, as a list: empty if none of them is on the Card. */
+function onCardMarker(ids) {
+  const there = onCardIn === currentCrate ? ids.filter((id) => onCard.has(id)).length : 0;
+  if (there === 0) return [];
+  const marker = document.createElement("span");
+  marker.className = "badge on-card";
+  marker.textContent = there === ids.length ? "on Card" : `${there} of ${ids.length} on Card`;
+  if (currentCrate != null) marker.title = "In this Crate's folder on the Card";
+  return [marker];
+}
+
 /** The checkbox cell at the start of the row at `pos`. */
 function checkCell(pos, row) {
   const td = document.createElement("td");
@@ -2411,7 +2416,7 @@ function showPackTotal() {
   const already = included.reduce((n, t) => n + t.already_in, 0);
   const toAdd = included.reduce((n, t) => n + t.samples, 0) - already;
   packCrateOkBtn.disabled = toAdd === 0;
-  if (included.length === 0) packCrateTotalEl.textContent = "Nothing to add: tick a Sound Type.";
+  if (included.length === 0) packCrateTotalEl.textContent = "Nothing to add: choose a Sound Type.";
   else if (toAdd === 0) packCrateTotalEl.textContent = "Nothing to add: every one of these Samples is already in this Crate.";
   else
     packCrateTotalEl.textContent = `${plural(toAdd, "Sample")} will be added${already > 0 ? ` (${already.toLocaleString()} already in this Crate)` : ""}`;
@@ -2554,6 +2559,7 @@ const uploadOkBtn = document.getElementById("upload-ok");
 const uploadReasonEl = document.getElementById("upload-reason");
 const uploadTotalsEl = document.getElementById("upload-totals");
 const uploadCratesEl = document.getElementById("upload-crates");
+const uploadNotInLibraryEl = document.getElementById("upload-not-in-library");
 const uploadFolderEl = document.getElementById("upload-folder");
 let previewAsked = 0;
 
@@ -2594,6 +2600,8 @@ async function previewUpload(crateId, name) {
   uploadCratesEl.textContent = `${preview.crates}${empty > 0 ? ` (${empty} more with nothing to Upload)` : ""}`;
   document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "file");
   document.getElementById("upload-skipped").textContent = plural(preview.skipped, "file");
+  uploadNotInLibraryEl.textContent = plural(preview.not_in_library, "Sample");
+  document.getElementById("upload-not-in-library-label").hidden = uploadNotInLibraryEl.hidden = preview.not_in_library === 0;
   document.getElementById("upload-needed").textContent = formatSize(preview.bytes_needed);
   document.getElementById("upload-free").textContent = formatSize(preview.free_bytes);
   uploadReasonEl.textContent = whyNoUpload(preview, crateId == null ? "your Crates" : "this Crate");

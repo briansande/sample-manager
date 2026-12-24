@@ -23,7 +23,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 
 1. **Choose…** a Library Root and press **Rescan**. Later Rescans only read what changed.
 2. Browse, search and filter. Click a row to hear it.
-3. Build a Crate: drag rows onto it, tick the box on the rows you want and press **Add** next to **Add checked to**, or press **Add to Crate…** on a Pack.
+3. Build a Crate: drag rows onto it, Check the rows you want and press **Add** next to **Add checked to**, or press **Add to Crate…** on a Pack.
 4. Under **M8 Card**, press **Choose…** and pick the SD card's drive. The app recognises it by its volume, so it is found again whatever drive letter Windows gives it next time.
 5. Open the Crate and press **Upload this Crate to Card**. It shows how many Samples it would copy and the space they need before anything is written. **Upload all Crates…**, under the Crate list, does the same for every Crate at once.
 

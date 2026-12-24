@@ -70,6 +70,7 @@ impl UploadPlan {
             crates: self.crates.iter().filter(|c| c.uses_folder()).count(),
             to_copy: self.files().count(),
             skipped: self.crates.iter().map(|c| c.skipped.len()).sum(),
+            not_in_library: self.crates.iter().map(|c| c.not_in_library.len()).sum(),
             bytes_needed: self.bytes_needed,
             free_bytes: self.free_bytes,
             fits: self.fits(),
@@ -88,6 +89,9 @@ pub struct UploadPreview {
     pub to_copy: usize,
     /// Files already in their Crate's folder, counted the same way.
     pub skipped: usize,
+    /// Crate members the last Rescan did not find, which cannot be copied,
+    /// counted the same way.
+    pub not_in_library: usize,
     pub bytes_needed: u64,
     pub free_bytes: u64,
     pub fits: bool,

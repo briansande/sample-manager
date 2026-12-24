@@ -180,6 +180,7 @@ fn the_preview_counts_a_shared_sample_once_for_each_crate() {
             crates: 3,
             to_copy: 9,
             skipped: 0,
+            not_in_library: 0,
             // Nine files, LIB, three Crate folders with two Sound Types each,
             // and the Record file and its additions: nine entries of 512 bytes
             // take two clusters in each.
@@ -197,6 +198,20 @@ fn the_preview_counts_a_shared_sample_once_for_each_crate() {
         (preview.crates, preview.to_copy, preview.skipped),
         (3, 6, 3)
     );
+}
+
+#[test]
+fn the_preview_counts_members_not_in_the_library_even_with_nothing_to_copy() {
+    let s = setup();
+    let kit = s.crate_of("Kit", &[KICK, KICK_2]);
+    s.crate_of("Gone", &[KICK_2]);
+    fs::remove_file(s.library.root().join(KICK_2)).unwrap();
+    s.core.rescan().unwrap();
+    s.core.upload(kit).unwrap();
+    let counts = |p: UploadPreview| (p.to_copy, p.skipped, p.not_in_library);
+
+    assert_eq!(counts(s.core.preview_upload(kit).unwrap()), (0, 1, 1));
+    assert_eq!(counts(s.core.preview_upload_all().unwrap()), (0, 1, 2));
 }
 
 #[test]

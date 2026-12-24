@@ -457,6 +457,7 @@ fn the_preview_matches_what_is_then_copied() {
             crates: 1,
             to_copy: 2,
             skipped: 1,
+            not_in_library: 0,
             // Two files, the KICK and TOM folders, the Record file and the
             // list of additions beside it.
             bytes_needed: 6 * CLUSTER,
