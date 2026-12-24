@@ -39,7 +39,7 @@ Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-c
 
 ### The Card view
 
-![The M8 Card view: files grouped by Sound Type folder, each with its Library origin, plus one unrecognised and one missing file](docs/images/card.png)
+![The M8 Card view: each Crate's folder with its Sound Type folders and files, each file with its Library origin, plus an old folder no Crate has, holding one unrecognised and one missing file](docs/images/card.png)
 
 Remove from here is the only way the app takes anything off the Card. It asks first. Check single files, a whole Crate's folder, or every file no longer in its Crate; a copy of the same Sample in another Crate's folder stays.
 
