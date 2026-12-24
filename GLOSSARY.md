@@ -137,7 +137,7 @@ Erasing files from the Managed Folder, done explicitly from the Card view: Sampl
 _Avoid_: Delete, unsync
 
 **Card view**:
-What is actually on the Card, read fresh each time: each Crate's folder in the Managed Folder, named with its Crate where the two names differ, its Sound Type folders inside and then the files, each with its Library origin; then everything outside `/LIB`, shown read-only. A Sample in two Crates' folders is listed in both, and each file is Removed by itself. A file whose Sample was taken out of the Crate is labelled "No longer in this Crate" but stays until it is Removed; a Sample the last Rescan did not find is still in its Crate. A folder no Crate has any more is still shown.
+What is actually on the Card, read fresh each time: each Crate's folder in the Managed Folder, named with its Crate where the two names differ, its Sound Type folders inside and then the files, each with its Library origin; then everything outside `/LIB`, shown read-only. A Sample in two Crates' folders is listed in both, and each file is Removed by itself. A file whose Sample was taken out of the Crate is labelled "No longer in this Crate" but stays until it is Removed; a Sample the last Rescan did not find is still in its Crate. A folder no Crate has any more is still shown, as no Crate's even if a new Crate has the old one's name, until an Upload of that Crate carries on in it.
 _Avoid_: Card browser, device view
 
 **Missing**:

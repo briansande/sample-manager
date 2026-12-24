@@ -482,22 +482,24 @@ fn a_deleted_crates_folder_is_still_listed_and_can_be_removed() {
     assert_eq!(recorded_ids(&s), [KICK]);
 }
 
-/// Neither has been Uploaded, and either would get the folder if it were first.
 #[test]
-fn a_folder_two_crates_could_get_belongs_to_neither() {
+fn a_deleted_crates_folder_is_not_a_new_crates_until_that_is_uploaded() {
     let s = setup();
-    let old = s.upload_crate("A-B", &[KICK]);
-    s.core.delete_crate(old).unwrap();
-    s.core.create_crate("A/B").unwrap();
+    s.upload(&[KICK, HAT]);
+    s.core.delete_crate(s.kit).unwrap();
+    let new = s.core.create_crate("Kit").unwrap().id;
+
+    assert_eq!(owners(&s.core.card_contents().unwrap()), [("Kit", None)]);
+    assert_eq!(left(&s), Vec::<String>::new());
+
+    s.core.add_to_crate(new, &paths(&[KICK])).unwrap();
+    s.core.upload(new).unwrap();
+
     assert_eq!(
         owners(&s.core.card_contents().unwrap()),
-        [("A-B", Some("A/B"))]
+        [("Kit", Some("Kit"))]
     );
-
-    s.core.create_crate("A:B").unwrap();
-
-    assert_eq!(owners(&s.core.card_contents().unwrap()), [("A-B", None)]);
-    assert_eq!(left(&s), Vec::<String>::new());
+    assert_eq!(left(&s), ["/LIB/Kit/HAT/808 CH 01.wav"]);
 }
 
 #[test]

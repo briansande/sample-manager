@@ -124,7 +124,7 @@ impl Core {
         }));
 
         let mut managed = by_crate_folder(files);
-        self.match_to_crates(&mut managed, &card.root)?;
+        self.match_to_crates(&mut managed)?;
         Ok(CardContents {
             managed,
             outside: outside_files(&card.root),
@@ -134,18 +134,17 @@ impl Core {
         })
     }
 
-    /// Fill in what the Crates say about their folders.
-    fn match_to_crates(&self, folders: &mut [CrateFolder], card_root: &Path) -> Result<()> {
+    /// Fill in what the Crates say about their folders. A Crate not yet Uploaded
+    /// has none, even where its first Upload would carry on in one of these.
+    fn match_to_crates(&self, folders: &mut [CrateFolder]) -> Result<()> {
         let _reads = self.catalog.conn.unchecked_transaction()?;
-        let mut claims: HashMap<String, Vec<Crate>> = HashMap::new();
-        for c in self.list_crates()? {
-            let folder = self.crate_folder(c.id, card_root)?;
-            claims.entry(folder_key(&folder)).or_default().push(c);
-        }
+        let owners: HashMap<String, Crate> = self
+            .list_crates()?
+            .into_iter()
+            .filter_map(|c| Some((folder_key(c.folder.as_deref()?), c)))
+            .collect();
         for folder in folders {
-            // Crates not yet Uploaded can claim the same folder: it is still
-            // open which will get it, so it is no one's.
-            let Some([owner]) = claims.get(&folder_key(&folder.name)).map(Vec::as_slice) else {
+            let Some(owner) = owners.get(&folder_key(&folder.name)) else {
                 continue;
             };
             folder.crate_name = Some(owner.name.clone());
