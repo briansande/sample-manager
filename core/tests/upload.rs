@@ -395,7 +395,7 @@ fn a_whole_pack_checked_into_a_crate_is_uploaded_and_no_other_pack() {
     s.core.check_matching(&pack).unwrap();
     s.core.add_checked_to_crate(s.kit).unwrap();
     let checks_before = s.core.checked_samples().unwrap();
-    let crates_before = s.core.list_crates().unwrap();
+    let mut crates = s.core.list_crates().unwrap();
 
     let summary = s.core.upload(s.kit).unwrap();
 
@@ -408,7 +408,8 @@ fn a_whole_pack_checked_into_a_crate_is_uploaded_and_no_other_pack() {
             && f.card_path.starts_with("/LIB/Kit/SYNTH/")));
     assert!(!s.card.root().join("LIB/Kit/TOM").exists());
     assert_eq!(s.core.checked_samples().unwrap(), checks_before);
-    assert_eq!(s.core.list_crates().unwrap(), crates_before);
+    crates[0].folder = Some("Kit".to_string()); // all an Upload changes
+    assert_eq!(s.core.list_crates().unwrap(), crates);
 }
 
 #[test]
@@ -453,6 +454,7 @@ fn the_preview_matches_what_is_then_copied() {
     assert_eq!(
         preview,
         UploadPreview {
+            folder: "Kit".to_string(),
             to_copy: 2,
             skipped: 1,
             // Two files, the KICK and TOM folders, the Record file and the
