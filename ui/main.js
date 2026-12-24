@@ -1505,7 +1505,6 @@ async function refreshChecks() {
       ? "Nothing checked"
       : `${summary.count.toLocaleString()} checked, ${formatSize(summary.total_size)}`;
   clearChecksBtn.disabled = summary.count === 0;
-  uploadCheckedBtn.disabled = summary.count === 0 || uploading;
   addToCrateBtn.disabled = summary.count === 0 || crates.length === 0;
   removeFromCrateBtn.disabled = summary.count === 0;
   if (packView) await refreshPackChecks();
@@ -2233,13 +2232,7 @@ function packCard(pack) {
   box.setAttribute("aria-label", `Check every Sample of ${pack.name}`);
   showPackCheck(box, pack);
   box.addEventListener("change", () => checkPack(pack.path, box.checked).catch(showError));
-  const uploadBtn = document.createElement("button");
-  uploadBtn.type = "button";
-  uploadBtn.textContent = "Upload…";
-  uploadBtn.title = `Upload every Sample of ${pack.name} to the Card`;
-  uploadBtn.disabled = uploading;
-  uploadBtn.addEventListener("click", () => uploadPack(pack).catch(showError));
-  foot.append(uploadBtn, box);
+  foot.append(box);
   li.append(name, folder, counts, onCardEl, foot);
   return li;
 }
@@ -2300,7 +2293,7 @@ function highlightPack(event) {
 packCardsEl.addEventListener("click", highlightPack);
 packCardsEl.addEventListener("focusin", highlightPack);
 packCardsEl.addEventListener("dblclick", (event) => {
-  if (event.target.closest(".pack-card") && !event.target.matches("input, button")) openHighlightedPack();
+  if (event.target.closest(".pack-card") && !event.target.matches("input")) openHighlightedPack();
 });
 showPacksBtn.addEventListener("click", () => {
   showPacksBtn.blur(); // so Enter opens the highlighted Pack
@@ -2318,9 +2311,7 @@ const chooseCardBtn = document.getElementById("choose-card");
 const drivePickerEl = document.getElementById("drive-picker");
 const useDriveBtn = document.getElementById("use-drive");
 const uploadStatusEl = document.getElementById("upload-status");
-const uploadCheckedBtn = document.getElementById("upload-checked");
 const uploadCrateBtn = document.getElementById("upload-crate");
-const uploadPackBtn = document.getElementById("upload-pack");
 const cancelUploadBtn = document.getElementById("cancel-upload");
 let uploading = false;
 
@@ -2378,19 +2369,16 @@ function describeUpload(summary) {
 
 function setUploading(on) {
   uploading = on;
-  for (const btn of [uploadCheckedBtn, uploadCrateBtn, uploadPackBtn, ...packCardsEl.querySelectorAll("button")]) {
-    btn.disabled = on;
-  }
+  uploadCrateBtn.disabled = on;
   cancelUploadBtn.hidden = !on;
   cancelUploadBtn.disabled = false;
 }
 
-/** Upload `source` (an `UploadSource` of the core, such as `{ kind: "checked" }`) to the Card. */
-async function upload(source) {
+async function upload(crateId) {
   setUploading(true);
   uploadStatusEl.textContent = "Uploading…";
   try {
-    uploadStatusEl.textContent = describeUpload(await invoke("upload", { source }));
+    uploadStatusEl.textContent = describeUpload(await invoke("upload", { crateId }));
   } catch (err) {
     uploadStatusEl.textContent = `Upload refused: ${err}`;
   } finally {
@@ -2402,48 +2390,43 @@ async function upload(source) {
   }
 }
 
-// --- Confirming a Pack's Upload ---------------------------------------------------
+// --- Confirming a Crate's Upload --------------------------------------------------
 
 const uploadDialogEl = document.getElementById("upload-dialog");
 const uploadOkBtn = document.getElementById("upload-ok");
-const uploadTypesEl = document.getElementById("upload-sound-types");
 const uploadReasonEl = document.getElementById("upload-reason");
-// The Pack the dialog is about, as an `UploadSource`.
-let packSource = null;
+const uploadTotalsEl = document.getElementById("upload-totals");
 let previewAsked = 0;
 
-async function uploadPack(pack) {
-  packSource = { kind: "pack", pack_group: pack.path, leave_out: [] };
-  document.getElementById("upload-title").textContent = `Upload ${pack.name} to the Card`;
-  document.getElementById("upload-folder").textContent = packFolder(pack);
-  uploadTypesEl.hidden = document.getElementById("upload-totals").hidden = true;
-  uploadTypesEl.querySelectorAll("label").forEach((label) => label.remove());
+async function confirmUpload(crateId) {
+  const { name } = crates.find((c) => c.id === crateId);
+  document.getElementById("upload-title").textContent = `Upload “${name}” to the Card`;
+  uploadTotalsEl.hidden = true;
   uploadDialogEl.returnValue = "";
   uploadDialogEl.showModal();
   const closed = new Promise((resolve) => uploadDialogEl.addEventListener("close", resolve, { once: true }));
-  previewPackUpload().then(() => {
+  previewUpload(crateId).then(() => {
     if (!uploadOkBtn.disabled) uploadOkBtn.focus();
   });
   await closed;
   previewAsked++; // drops an answer still on its way
-  if (uploadDialogEl.returnValue === "ok") await upload(packSource);
+  if (uploadDialogEl.returnValue === "ok") await upload(crateId);
 }
 
 /** Show what the Upload would do now; it can be started only once that is known. */
-async function previewPackUpload() {
+async function previewUpload(crateId) {
   const asked = ++previewAsked;
   uploadOkBtn.disabled = true;
-  if (uploadTypesEl.hidden) uploadReasonEl.textContent = "Reading the Card…";
+  uploadReasonEl.textContent = "Reading the Card…";
   let preview;
   try {
-    preview = await invoke("preview_upload", { source: packSource });
+    preview = await invoke("preview_upload", { crateId });
   } catch (err) {
     if (asked === previewAsked) uploadReasonEl.textContent = `Can't Upload: ${err}`;
     return;
   }
   if (asked !== previewAsked) return;
-  if (uploadTypesEl.hidden) uploadTypesEl.append(...preview.sound_types.map(uploadTypeLabel));
-  uploadTypesEl.hidden = document.getElementById("upload-totals").hidden = false;
+  uploadTotalsEl.hidden = false;
   document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "Sample");
   document.getElementById("upload-skipped").textContent = plural(preview.skipped, "Sample");
   document.getElementById("upload-needed").textContent = formatSize(preview.bytes_needed);
@@ -2455,27 +2438,8 @@ async function previewPackUpload() {
 function whyNoUpload(preview) {
   if (!preview.fits) return `Not enough room: it needs ${formatSize(preview.bytes_needed - preview.free_bytes)} more.`;
   if (preview.to_copy > 0) return "";
-  if (preview.sound_types.some((t) => t.to_copy > 0)) return "Nothing to copy: tick a Sound Type.";
-  return "Nothing to copy: every Sample of this Pack is already on the Card.";
-}
-
-function uploadTypeLabel({ sound_type, to_copy }) {
-  const label = document.createElement("label");
-  label.classList.toggle("none", to_copy === 0);
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  box.checked = true;
-  box.disabled = to_copy === 0;
-  box.addEventListener("change", () => {
-    const others = packSource.leave_out.filter((t) => t !== sound_type);
-    packSource.leave_out = box.checked ? others : [...others, sound_type];
-    previewPackUpload();
-  });
-  const count = document.createElement("span");
-  count.className = "count";
-  count.textContent = to_copy.toLocaleString();
-  label.append(box, sound_type, count);
-  return label;
+  if (preview.skipped === 0) return "Nothing to copy: no Sample of this Crate is in the Library.";
+  return "Nothing to copy: every Sample of this Crate in the Library is already on the Card.";
 }
 
 document.getElementById("upload-cancel").addEventListener("click", () => uploadDialogEl.close());
@@ -2487,14 +2451,12 @@ window.__TAURI__.event.listen("upload-progress", ({ payload: p }) => {
 
 chooseCardBtn.addEventListener("click", () => pickDrive().catch(showError));
 useDriveBtn.addEventListener("click", () => useDrive().catch(showError));
-uploadCheckedBtn.addEventListener("click", () => upload({ kind: "checked" }).catch(showError));
-uploadPackBtn.addEventListener("click", () => uploadPack(openedPack).catch(showError));
 cancelUploadBtn.addEventListener("click", () => {
   cancelUploadBtn.disabled = true;
   uploadStatusEl.textContent = "Cancelling…";
   invoke("cancel_upload").catch(showError);
 });
-uploadCrateBtn.addEventListener("click", () => upload({ kind: "crate", crate_id: currentCrate }).catch(showError));
+uploadCrateBtn.addEventListener("click", () => confirmUpload(currentCrate).catch(showError));
 window.addEventListener("focus", () =>
   Promise.all([refreshCard(), refreshOnCard(), cardView ? showCardContents() : null]).catch(showError),
 );
@@ -2583,7 +2545,7 @@ async function showCardContents() {
   document.getElementById("card-space").textContent =
     `${formatSize(contents.used_bytes)} used, ${formatSize(contents.free_bytes)} free of ${formatSize(contents.total_bytes)}`;
   cardMessageEl.hidden = files.length > 0;
-  cardMessageEl.textContent = "Nothing in /LIB yet. Check Samples in the Library and Upload them.";
+  cardMessageEl.textContent = "Nothing in /LIB yet. Add Samples to a Crate and Upload it.";
   cardManagedEl.replaceChildren(...contents.managed.map(cardFolderElement));
   showOutside(contents.outside);
   updateRemoveButton();

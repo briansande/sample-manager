@@ -1,10 +1,10 @@
-//! An Upload the size of the real Library's biggest Pack costs the same per
+//! Uploading a Crate the size of the real Library's biggest Pack costs the same per
 //! Sample from start to end. Slow, so it runs only when asked:
 //! `cargo test --release -p sample_library_core --test upload_scale -- --ignored --nocapture`
 
 mod support;
 
-use sample_library_core::{Core, UploadSource};
+use sample_library_core::{Core, LibraryQuery};
 use std::time::{Duration, Instant};
 use support::{wav_bytes, CardFixture, FakeDrives, WavFormat, GB};
 
@@ -36,13 +36,12 @@ fn a_large_upload_does_not_slow_down_as_it_goes() {
     core.set_library_root(library.path()).unwrap();
     core.rescan().unwrap();
     core.choose_card("M8").unwrap();
-    let pack = UploadSource::Pack {
-        pack_group: "Vendor/Large Pack From Mars".into(),
-        leave_out: Vec::new(),
-    };
+    core.check_matching(&LibraryQuery::default()).unwrap();
+    let kit = core.create_crate("Kit").unwrap().id;
+    core.add_checked_to_crate(kit).unwrap();
 
     let started = Instant::now();
-    let job = core.start_upload(&pack).unwrap();
+    let job = core.start_upload(kit).unwrap();
     let planning = started.elapsed();
     println!("plan: {planning:?}");
 
@@ -67,7 +66,7 @@ fn a_large_upload_does_not_slow_down_as_it_goes() {
     );
 
     let started = Instant::now();
-    assert_eq!(core.preview_upload(&pack).unwrap().skipped, SAMPLES);
+    assert_eq!(core.preview_upload(kit).unwrap().skipped, SAMPLES);
     let again = started.elapsed();
     let started = Instant::now();
     let on_card = core.packs_on_card().unwrap();

@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 pub use upload::{
-    FailedUpload, PlannedFile, SoundTypeCount, UploadJob, UploadPlan, UploadPreview,
-    UploadProgress, UploadSource, UploadSummary, UploadedFile,
+    FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadPreview, UploadProgress, UploadSummary,
+    UploadedFile,
 };
 pub use user_tags::{TagTarget, UserTagCount};
 
@@ -46,8 +46,6 @@ pub enum Error {
     Catalog(#[from] rusqlite::Error),
     #[error("no Sample at {0:?} in the Catalog")]
     UnknownSample(String),
-    #[error("no Pack at {0:?} in the Catalog; Rescan and try again")]
-    UnknownPack(String),
     #[error("{path:?} is not a Version of the Sample {sample:?}")]
     UnknownVersion { sample: String, path: String },
     #[error("{0:?} is not a folder inside the Library Root")]
@@ -795,15 +793,6 @@ impl Core {
             self.known_sample(id)?;
         }
         Ok(())
-    }
-
-    /// Every Sample of the Pack-group at this path, by identity, in order.
-    pub(crate) fn pack_group_samples(&self, pack_group: &str) -> Result<Vec<String>> {
-        let ids = self.catalog.pack_group_samples(pack_group)?;
-        if ids.is_empty() {
-            return Err(Error::UnknownPack(pack_group.to_string()));
-        }
-        Ok(ids)
     }
 
     /// The full path on the PC of a Library-relative path.

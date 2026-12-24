@@ -1,8 +1,7 @@
-//! Upload: copying chosen Samples (the checked ones, a whole Crate or a whole
-//! Pack-group) into the Managed Folder on the Card, `/LIB/<SOUND TYPE>/`, under
-//! short Card names, and recording each file in the Record file. Upload only
-//! ever adds: it never overwrites, moves or erases a file, and writes nothing
-//! outside `/LIB`.
+//! Upload: copying a Crate's Samples into the Managed Folder on the Card,
+//! `/LIB/<SOUND TYPE>/`, under short Card names, and recording each file in the
+//! Record file. Upload only ever adds: it never overwrites, moves or erases a
+//! file, and writes nothing outside `/LIB`.
 //!
 //! A Sample's Card path is decided here, once (ADR 0001): a Sample already on
 //! the Card is skipped, and one recorded but missing goes back to its recorded
@@ -11,28 +10,10 @@
 use crate::card_namer::FolderNames;
 use crate::card_record::{on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER};
 use crate::card_view::managed_files;
-use crate::{Core, Error, Result, SoundType};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::{Core, CrateSample, Error, Result, SoundType};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
-/// Which Samples an Upload takes.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum UploadSource {
-    /// The checked Samples.
-    Checked,
-    /// Every Sample in a Crate.
-    Crate { crate_id: i64 },
-    /// Every Sample of the Pack-group at this path (see
-    /// [`PackGroup::path`](crate::PackGroup::path)), but those of the Sound
-    /// Types to leave out.
-    Pack {
-        pack_group: String,
-        #[serde(default)]
-        leave_out: Vec<SoundType>,
-    },
-}
 
 /// What an Upload will do, worked out before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,23 +30,12 @@ pub struct UploadPlan {
     pub bytes_needed: u64,
     /// Free space on the Card now.
     pub free_bytes: u64,
-    /// Every Sound Type among the Samples asked for, in the fixed list's order,
-    /// those left out included.
-    pub sound_types: Vec<SoundTypeCount>,
 }
 
 impl UploadPlan {
     fn fits(&self) -> bool {
         self.bytes_needed <= self.free_bytes
     }
-}
-
-/// How many Samples of a Sound Type an Upload would copy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SoundTypeCount {
-    pub sound_type: SoundType,
-    /// Not counting those already on the Card.
-    pub to_copy: usize,
 }
 
 /// An [`UploadPlan`] in figures, for the user to confirm.
@@ -77,7 +47,6 @@ pub struct UploadPreview {
     pub bytes_needed: u64,
     pub free_bytes: u64,
     pub fits: bool,
-    pub sound_types: Vec<SoundTypeCount>,
 }
 
 /// One file an Upload will copy.
@@ -148,30 +117,29 @@ pub struct UploadJob {
 }
 
 impl Core {
-    /// Work out an Upload without writing anything: which Samples are copied
-    /// where, which are already on the Card, and the space it takes. The Card
-    /// must be chosen and plugged in.
-    pub fn plan_upload(&self, source: &UploadSource) -> Result<UploadPlan> {
-        Ok(self.upload_job(source)?.plan)
+    /// Work out a Crate's Upload without writing anything: which Samples are
+    /// copied where, which are already on the Card, and the space it takes. The
+    /// Card must be chosen and plugged in.
+    pub fn plan_upload(&self, crate_id: i64) -> Result<UploadPlan> {
+        Ok(self.upload_job(crate_id)?.plan)
     }
 
     /// [`Core::plan_upload`] in figures.
-    pub fn preview_upload(&self, source: &UploadSource) -> Result<UploadPreview> {
-        let plan = self.plan_upload(source)?;
+    pub fn preview_upload(&self, crate_id: i64) -> Result<UploadPreview> {
+        let plan = self.plan_upload(crate_id)?;
         Ok(UploadPreview {
             to_copy: plan.files.len(),
             skipped: plan.skipped.len(),
             bytes_needed: plan.bytes_needed,
             free_bytes: plan.free_bytes,
             fits: plan.fits(),
-            sound_types: plan.sound_types,
         })
     }
 
     /// Plan an Upload and make sure it fits. Refused, before anything is
     /// written, if the Card has too little free space.
-    pub fn start_upload(&self, source: &UploadSource) -> Result<UploadJob> {
-        let job = self.upload_job(source)?;
+    pub fn start_upload(&self, crate_id: i64) -> Result<UploadJob> {
+        let job = self.upload_job(crate_id)?;
         if !job.plan.fits() {
             return Err(Error::CardFull {
                 needed: job.plan.bytes_needed,
@@ -181,36 +149,16 @@ impl Core {
         Ok(job)
     }
 
-    /// Upload the Samples of `source` to the Card: [`Core::start_upload`], then run it.
-    pub fn upload(&self, source: &UploadSource) -> Result<UploadSummary> {
-        self.start_upload(source)?.run(|_| {})
+    /// Upload a Crate to the Card: [`Core::start_upload`], then run it.
+    pub fn upload(&self, crate_id: i64) -> Result<UploadSummary> {
+        self.start_upload(crate_id)?.run(|_| {})
     }
 
-    fn upload_job(&self, source: &UploadSource) -> Result<UploadJob> {
+    fn upload_job(&self, crate_id: i64) -> Result<UploadJob> {
         let card = self.plugged_in_card()?;
         // One transaction for all the reads below; each on its own locks the file anew.
         let _reads = self.catalog.conn.unchecked_transaction()?;
-        let mut leave_out: &[SoundType] = &[];
-        let (sample_ids, not_in_library) = match source {
-            UploadSource::Checked => (self.checked_samples()?, Vec::new()),
-            UploadSource::Crate { crate_id } => {
-                let (found, missing): (Vec<_>, Vec<_>) = self
-                    .crate_samples(*crate_id)?
-                    .into_iter()
-                    .partition(|m| m.sample.is_some());
-                (
-                    found.into_iter().map(|m| m.id).collect(),
-                    missing.into_iter().map(|m| m.id).collect(),
-                )
-            }
-            UploadSource::Pack {
-                pack_group,
-                leave_out: types,
-            } => {
-                leave_out = types;
-                (self.pack_group_samples(pack_group)?, Vec::new())
-            }
-        };
+        let members = self.crate_samples(crate_id)?;
         let on_disk = managed_files(&card.root)?;
         let record = CardRecord::read(&card.root)?;
         let recorded = record.by_sample();
@@ -219,27 +167,27 @@ impl Core {
         let mut files = Vec::new();
         let mut sources = Vec::new();
         let mut skipped = Vec::new();
-        let mut to_copy: BTreeMap<SoundType, usize> = BTreeMap::new();
+        let mut not_in_library = Vec::new();
         let taken = record.files.iter().map(|f| f.card_path.to_lowercase());
         let mut names = CardNames::new(on_disk.keys().cloned().chain(taken));
-        for id in sample_ids {
-            let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
-            let sound_type = chosen.unwrap_or(inferred);
+        for CrateSample { id, sample } in members {
+            let Some(row) = sample else {
+                not_in_library.push(id);
+                continue;
+            };
             let recorded = recorded.get(id.as_str());
             let on_card =
                 recorded.is_some_and(|f| on_disk.contains_key(&f.card_path.to_lowercase()));
-            *to_copy.entry(sound_type).or_default() += usize::from(!on_card);
-            if leave_out.contains(&sound_type) {
-                continue;
-            }
             if on_card {
                 skipped.push(id);
                 continue;
             }
-            let row = self.known_sample(&id)?;
             let card_path = match recorded {
                 Some(missing) => missing.card_path.clone(),
-                None => names.claim(sound_type, &row.pack, &row.name),
+                None => {
+                    let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
+                    names.claim(chosen.unwrap_or(inferred), &row.pack, &row.name)
+                }
             };
             sources.push(self.original_path(&row.path)?);
             files.push(PlannedFile {
@@ -257,13 +205,6 @@ impl Core {
             (clusters + new_folders(&card.root, &files) as u64) * cluster
                 + CardRecord::space_to_add(&card.root, files.len(), cluster)
         };
-        let sound_types = to_copy
-            .into_iter()
-            .map(|(sound_type, to_copy)| SoundTypeCount {
-                sound_type,
-                to_copy,
-            })
-            .collect();
         Ok(UploadJob {
             plan: UploadPlan {
                 files,
@@ -271,7 +212,6 @@ impl Core {
                 not_in_library,
                 bytes_needed,
                 free_bytes: card.free_bytes,
-                sound_types,
             },
             card_root: card.root,
             sources,

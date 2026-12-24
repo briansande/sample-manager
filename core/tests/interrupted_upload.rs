@@ -3,7 +3,7 @@
 
 mod support;
 
-use sample_library_core::{CardFileState, Core, Error, UploadSource};
+use sample_library_core::{CardFileState, Core, Error};
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -25,11 +25,13 @@ const LEAD_FILE: &str = "SYNTH/SID Lead 01.wav";
 struct Setup {
     card: CardFixture,
     core: Core,
+    kit: i64,
     _library: LibraryFixture,
     _data: TempDir,
 }
 
-/// A Card with the hat on it from an earlier Upload, and the kicks and the lead checked.
+/// A Card with the hat on it from an earlier Upload, in a Crate with the
+/// kicks and the lead still to Upload.
 fn setup() -> Setup {
     let library = LibraryFixture::typical();
     let card = CardFixture::used();
@@ -40,12 +42,14 @@ fn setup() -> Setup {
     core.set_library_root(library.root()).unwrap();
     core.rescan().unwrap();
     core.choose_card(M8).unwrap();
-    core.check_samples(&ids(&[HAT])).unwrap();
-    core.upload(&UploadSource::Checked).unwrap();
-    core.check_samples(&ids(&[KICK, KICK_2, LEAD])).unwrap();
+    let kit = core.create_crate("Kit").unwrap().id;
+    core.add_to_crate(kit, &ids(&[HAT])).unwrap();
+    core.upload(kit).unwrap();
+    core.add_to_crate(kit, &ids(&[KICK, KICK_2, LEAD])).unwrap();
     Setup {
         card,
         core,
+        kit,
         _library: library,
         _data: data,
     }
@@ -60,9 +64,9 @@ impl Setup {
         self.card.root().join("LIB").join(rel)
     }
 
-    /// Upload the checked Samples and crash once `files` are copied.
+    /// Upload the Crate and crash once `files` are copied.
     fn crash_after(&self, files: usize) {
-        let job = self.core.start_upload(&UploadSource::Checked).unwrap();
+        let job = self.core.start_upload(self.kit).unwrap();
         let crashed = catch_unwind(AssertUnwindSafe(|| {
             job.run(|p| assert!(p.files_done < files, "the simulated crash"))
         }));
@@ -155,7 +159,7 @@ const MOMENTS: [(&str, Interrupt); 7] = [
 
 /// Have the app tidy up without changing what is on the Card.
 fn settle(s: &Setup) {
-    let job = s.core.start_upload(&UploadSource::Checked).unwrap();
+    let job = s.core.start_upload(s.kit).unwrap();
     assert!(job.run_until(|_| {}, || true).unwrap().cancelled);
     s.assert_tidy("settling");
 }
@@ -173,7 +177,7 @@ fn whatever_the_moment_the_files_copied_are_recognised() {
             ids(&[HAT, KICK, KICK_2]),
             "{moment}"
         );
-        let preview = s.core.preview_upload(&UploadSource::Checked).unwrap();
+        let preview = s.core.preview_upload(s.kit).unwrap();
         assert_eq!((preview.to_copy, preview.skipped), (1, 3), "{moment}");
         assert_eq!(tree_hash(s.card.root()), card_before, "{moment}");
     }
@@ -185,7 +189,7 @@ fn whatever_the_moment_a_second_upload_finishes_the_job() {
         let s = setup();
         interrupt(&s);
 
-        let summary = s.core.upload(&UploadSource::Checked).unwrap();
+        let summary = s.core.upload(s.kit).unwrap();
 
         let added: Vec<_> = summary.added.iter().map(|f| f.card_path.as_str()).collect();
         assert_eq!(added, ["/LIB/SYNTH/SID Lead 01.wav"], "{moment}");
@@ -244,7 +248,7 @@ fn additions_damaged_in_the_middle_are_refused_and_left_alone() {
     fs::write(s.lib(ADDITIONS), additions.replacen('{', "?", 1)).unwrap();
     let card_before = tree_hash(s.card.root());
 
-    let upload = s.core.upload(&UploadSource::Checked);
+    let upload = s.core.upload(s.kit);
     let remove = s
         .core
         .remove_from_card(&ids(&["/LIB/KICK/808 Kick 01.wav"]));
@@ -267,7 +271,7 @@ fn the_apps_own_files_cannot_be_removed() {
 #[test]
 fn a_file_that_cannot_be_put_in_place_is_failed_and_not_recorded() {
     let s = setup();
-    let job = s.core.start_upload(&UploadSource::Checked).unwrap();
+    let job = s.core.start_upload(s.kit).unwrap();
     // Made by hand after the Upload was planned.
     fs::create_dir_all(s.lib("KICK")).unwrap();
     fs::write(s.lib("KICK/808 Kick 01.wav"), b"mine").unwrap();

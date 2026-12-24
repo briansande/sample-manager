@@ -35,7 +35,7 @@ A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" 
 _Avoid_: Pack family, product
 
 **Pack view**:
-Every Pack-group in the Library as a card, to Check or Upload whole, or open. An opened Pack is the Library list narrowed to that Pack-group.
+Every Pack-group in the Library as a card, to Check whole or open. An opened Pack is the Library list narrowed to that Pack-group.
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
 
 **Sound Type**:
@@ -79,7 +79,7 @@ A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
-To mark a Sample in the Library as one to Upload or add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
+To mark a Sample in the Library as one to add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
 _Avoid_: Tick, mark, select
 
 **Selection**:
@@ -129,7 +129,7 @@ The app's list, kept inside the Managed Folder, of every file an Upload put ther
 _Avoid_: Manifest, index, sync state
 
 **Upload**:
-Copying chosen Samples (individually checked, a whole Crate, or a whole Pack-group with any of its Sound Types left out) into the Managed Folder. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
+Copying a Crate's Samples into the Managed Folder. A Crate is the only thing that can be Uploaded. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
 _Avoid_: Sync, send, push, export
 
 **Remove**:

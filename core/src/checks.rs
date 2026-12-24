@@ -1,5 +1,5 @@
 //! Checking: the set of Samples the user has ticked in the Library view, to
-//! add to a Crate or to Upload. Checks are kept in the Catalog, keyed by Sample
+//! add to a Crate. Checks are kept in the Catalog, keyed by Sample
 //! identity, so they survive restarts and Rescans.
 
 use crate::catalog::matching_sample_ids;
@@ -12,8 +12,7 @@ use serde::Serialize;
 pub struct CheckSummary {
     /// How many checked Samples are in the Library.
     pub count: usize,
-    /// Bytes of the chosen Version of every checked Sample: what an Upload of
-    /// them would copy.
+    /// Bytes of the chosen Version of every checked Sample.
     pub total_size: u64,
 }
 

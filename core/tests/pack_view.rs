@@ -1,6 +1,6 @@
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, PackGroup, TagTarget, UploadSource};
+use sample_library_core::{Core, LibraryQuery, PackGroup, TagTarget};
 use std::collections::HashMap;
 use support::{CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
@@ -235,12 +235,11 @@ fn each_pack_counts_its_samples_on_the_card() {
         counts.iter().map(|(p, n)| (p.to_string(), *n)).collect()
     };
     for path in ["Vendor/Drums", "Other/drums"] {
-        let pack = UploadSource::Pack {
-            pack_group: path.to_string(),
-            leave_out: Vec::new(),
-        };
-        core.upload(&pack).unwrap();
+        core.check_matching(&pack_query(path)).unwrap();
     }
+    let kit = core.create_crate("Kit").unwrap().id;
+    core.add_checked_to_crate(kit).unwrap();
+    core.upload(kit).unwrap();
 
     assert_eq!(
         core.packs_on_card().unwrap(),

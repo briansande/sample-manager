@@ -1,6 +1,6 @@
 mod support;
 
-use sample_library_core::{Core, PackChangeImpact, SoundType, TagTarget, UploadSource};
+use sample_library_core::{Core, PackChangeImpact, SoundType, TagTarget};
 use std::collections::HashMap;
 use std::path::Path;
 use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
@@ -216,8 +216,9 @@ fn an_uploaded_sample_whose_identity_would_change_is_counted_while_the_card_is_p
     core.rescan().unwrap();
     core.choose_card("M8").unwrap();
     core.choose_version(KICK_24, KICK_16).unwrap();
-    core.check_samples(&[KICK_24.to_string()]).unwrap();
-    core.upload(&UploadSource::Checked).unwrap();
+    let kit = core.create_crate("Kit").unwrap().id;
+    core.add_to_crate(kit, &[KICK_24.to_string()]).unwrap();
+    core.upload(kit).unwrap();
     core.mark_pack(Path::new("Vendor/808 From Mars/WAV"))
         .unwrap();
     let sibling = Path::new("Vendor/808 From Mars - 16bit/WAV");
@@ -276,8 +277,9 @@ fn an_uploaded_file_missing_from_the_card_is_not_counted() {
     core.rescan().unwrap();
     core.choose_card("M8").unwrap();
     core.choose_version(KICK_24, KICK_16).unwrap();
-    core.check_samples(&[KICK_24.to_string()]).unwrap();
-    let uploaded = core.upload(&UploadSource::Checked).unwrap().added;
+    let kit = core.create_crate("Kit").unwrap().id;
+    core.add_to_crate(kit, &[KICK_24.to_string()]).unwrap();
+    let uploaded = core.upload(kit).unwrap().added;
     std::fs::remove_file(
         card.root()
             .join(uploaded[0].card_path.trim_start_matches('/')),

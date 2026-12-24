@@ -7,7 +7,7 @@ use sample_library_core::{
     Drives, ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime,
     Multisample, PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail,
     SampleRow, ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives, TagTarget,
-    UploadPreview, UploadSource, UploadSummary, UserTagCount, Waveform,
+    UploadPreview, UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -511,14 +511,14 @@ fn card(core: State<'_, SharedCore>) -> Result<Option<Drive>, String> {
     with_core(&core, |c| c.card())
 }
 
-/// What an Upload would do, without writing anything.
+/// What Uploading a Crate would do, without writing anything.
 #[tauri::command]
 async fn preview_upload(
     core: State<'_, SharedCore>,
-    source: UploadSource,
+    crate_id: i64,
 ) -> Result<UploadPreview, String> {
     let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.preview_upload(&source)))
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, |c| c.preview_upload(crate_id)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -544,7 +544,7 @@ impl Drop for UploadingGuard {
 async fn upload(
     app: AppHandle,
     core: State<'_, SharedCore>,
-    source: UploadSource,
+    crate_id: i64,
 ) -> Result<UploadSummary, String> {
     if UPLOADING.swap(true, Ordering::SeqCst) {
         return Err("an Upload is already running".into());
@@ -554,7 +554,7 @@ async fn upload(
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let job = with_core(&core, |c| c.start_upload(&source))?;
+        let job = with_core(&core, |c| c.start_upload(crate_id))?;
         job.run_until(
             |progress| {
                 let _ = app.emit("upload-progress", progress);

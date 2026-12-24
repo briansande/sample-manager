@@ -94,7 +94,6 @@
           <select id="add-to-crate-target"></select>
         </label>
         <button id="add-to-crate" type="button" disabled>Add</button>
-        <button id="upload-checked" type="button" class="primary" disabled>Upload checked to Card</button>
       </section>
       <form id="bulk-tag" class="bulk-tag" aria-label="User Tags in bulk">
         <label>User Tag
@@ -113,7 +112,6 @@
         <button id="back-to-packs" type="button">← Packs</button>
         <h2 id="opened-pack-name"></h2>
         <span id="opened-pack-folder" class="hint"></span>
-        <button id="upload-pack" type="button" class="primary">Upload this Pack to Card</button>
       </section>
       <section id="pack-view" class="pack-view" aria-label="Packs" hidden>
         <ul id="pack-cards" class="pack-cards"></ul>
@@ -217,10 +215,6 @@
   <dialog id="upload-dialog" class="confirm-dialog upload-dialog" aria-labelledby="upload-title">
     <form method="dialog">
       <p id="upload-title" class="confirm-title"></p>
-      <p id="upload-folder" class="hint"></p>
-      <fieldset id="upload-sound-types">
-        <legend>Sound Types to copy</legend>
-      </fieldset>
       <dl id="upload-totals">
         <dt>To copy</dt><dd id="upload-to-copy"></dd>
         <dt>Already on the Card, skipped</dt><dd id="upload-skipped"></dd>

@@ -655,17 +655,6 @@ impl Catalog {
         Ok(packs)
     }
 
-    /// Identities of every Sample of a Pack-group, in order.
-    pub fn pack_group_samples(&self, pack_group: &str) -> Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM samples WHERE pack_group = ?1 ORDER BY id")?;
-        let ids = stmt
-            .query_map([pack_group], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(ids)
-    }
-
     /// How many of these Samples each Pack-group has, by its path. Those not in
     /// the Library are not counted.
     pub fn count_by_pack_group(&self, sample_ids: &[String]) -> Result<HashMap<String, usize>> {

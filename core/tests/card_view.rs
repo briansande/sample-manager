@@ -1,7 +1,7 @@
 mod support;
 
 use sample_library_core::{
-    CardFile, CardFileState, CardFolder, Core, Error, OutsideFile, SoundType, UploadSource,
+    CardFile, CardFileState, CardFolder, Core, Error, OutsideFile, SoundType,
 };
 use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, GB};
 use tempfile::TempDir;
@@ -16,6 +16,7 @@ struct Setup {
     card: CardFixture,
     drives: FakeDrives,
     core: Core,
+    kit: i64,
     library: LibraryFixture,
     _data: TempDir,
 }
@@ -30,21 +31,23 @@ fn setup() -> Setup {
     core.set_library_root(library.root()).unwrap();
     core.rescan().unwrap();
     core.choose_card(M8).unwrap();
+    let kit = core.create_crate("Kit").unwrap().id;
     Setup {
         card,
         drives,
         core,
+        kit,
         library,
         _data: data,
     }
 }
 
 impl Setup {
+    /// Add these Samples to the Crate and Upload it.
     fn upload(&self, sample_ids: &[&str]) {
-        self.core.clear_checks().unwrap();
         let ids: Vec<String> = sample_ids.iter().map(|s| s.to_string()).collect();
-        self.core.check_samples(&ids).unwrap();
-        let summary = self.core.upload(&UploadSource::Checked).unwrap();
+        self.core.add_to_crate(self.kit, &ids).unwrap();
+        let summary = self.core.upload(self.kit).unwrap();
         assert!(summary.failed.is_empty(), "{:?}", summary.failed);
     }
 }
