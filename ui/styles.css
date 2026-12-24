@@ -335,6 +335,7 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 #check-summary { color: var(--text-muted); font-variant-numeric: tabular-nums; min-width: 9em; }
 .bulk-tag input { width: 9em; }
 .crate-view { background: var(--surface); }
+#crate-folder, #upload-folder { overflow-wrap: anywhere; }
 .crate-view h2 { font-size: var(--font-size-heading); margin: 0 var(--space-2) 0 0; }
 .rename-crate { display: flex; gap: var(--space-1); }
 .crate-missing { flex-basis: 100%; }

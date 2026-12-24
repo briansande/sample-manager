@@ -75,7 +75,7 @@ A Tag the user applied, or that an Import file added on the user's behalf. The u
 _Avoid_: Manual tag, custom tag
 
 **Crate**:
-A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates.
+A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates. Its folder on the Card is fixed at its first Upload: renaming the Crate after that changes only its name in the app, and later Uploads go to the same folder.
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
@@ -113,7 +113,7 @@ What tells one Drive from another whatever drive letter Windows gives it, so the
 _Avoid_: Drive letter, serial, drive ID
 
 **Managed Folder**:
-The single folder on the Card that the app owns: `/LIB`, with one folder per Uploaded Crate and in it one subfolder per Sound Type (e.g. `/LIB/Techno Kit/KICK`). A Crate's folder has the Crate's name, changed where the Card can't hold it or another Crate's folder has it, and holds every Sample Uploaded in that Crate, so a Sample in two Crates is on the Card twice. Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
+The single folder on the Card that the app owns: `/LIB`, with one folder per Uploaded Crate and in it one subfolder per Sound Type (e.g. `/LIB/Techno Kit/KICK`). A Crate's folder has the name the Crate had at its first Upload, changed where the Card can't hold it or another Crate's folder has it, and holds every Sample Uploaded in that Crate, so a Sample in two Crates is on the Card twice. Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
 _Avoid_: Sync folder, output folder
 
 **Card name**:

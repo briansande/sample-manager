@@ -1738,9 +1738,21 @@ async function afterRescan() {
   await refreshChecks();
 }
 
+/** Say which folder on the Card a Crate uses, when that isn't its name. */
+function showFolder(el, name, folder) {
+  el.hidden = folder == null || folder === name;
+  el.textContent = el.hidden ? "" : `Folder on the Card: /LIB/${folder}`;
+}
+
+function showCrateFolder() {
+  const crate = crates.find((c) => c.id === currentCrate);
+  showFolder(document.getElementById("crate-folder"), crate?.name, crate?.folder);
+}
+
 /** Reload the Crate list in the side panel and the "Add checked to" picker. */
 async function refreshCrates() {
   crates = await invoke("list_crates");
+  showCrateFolder();
   showLibraryBtn.classList.toggle("current", currentCrate == null && !cardView && !packView && !openedPack);
   showPacksBtn.classList.toggle("current", packView || openedPack != null);
   showCardBtn.classList.toggle("current", cardView);
@@ -1807,6 +1819,7 @@ async function showCrate(id, returningTo) {
   currentCrate = id;
   crateViewEl.hidden = false;
   document.getElementById("crate-name").textContent = crate?.name ?? "";
+  showCrateFolder();
   document.getElementById("rename-crate-name").value = crate?.name ?? "";
   resetDeleteButton();
   const missing = members.filter((m) => !m.sample);
@@ -2392,6 +2405,7 @@ async function upload(crateId) {
     uploadStatusEl.textContent = `Upload refused: ${err}`;
   } finally {
     setUploading(false);
+    await refreshCrates(); // a first Upload fixes the Crate's folder
     await refreshChecks();
     await refreshCard();
     await refreshOnCard();
@@ -2407,17 +2421,20 @@ const uploadOkBtn = document.getElementById("upload-ok");
 const uploadReasonEl = document.getElementById("upload-reason");
 const uploadTotalsEl = document.getElementById("upload-totals");
 const uploadCratesEl = document.getElementById("upload-crates");
+const uploadFolderEl = document.getElementById("upload-folder");
 let previewAsked = 0;
 
 async function confirmUpload(crateId) {
-  const what = crateId == null ? "all Crates" : `“${crates.find((c) => c.id === crateId).name}”`;
+  const name = crates.find((c) => c.id === crateId)?.name;
+  const what = crateId == null ? "all Crates" : `“${name}”`;
   document.getElementById("upload-title").textContent = `Upload ${what} to the Card`;
   document.getElementById("upload-crates-label").hidden = uploadCratesEl.hidden = crateId != null;
   uploadTotalsEl.hidden = true;
+  uploadFolderEl.hidden = true;
   uploadDialogEl.returnValue = "";
   uploadDialogEl.showModal();
   const closed = new Promise((resolve) => uploadDialogEl.addEventListener("close", resolve, { once: true }));
-  previewUpload(crateId).then(() => {
+  previewUpload(crateId, name).then(() => {
     if (!uploadOkBtn.disabled) uploadOkBtn.focus();
   });
   await closed;
@@ -2426,7 +2443,7 @@ async function confirmUpload(crateId) {
 }
 
 /** Show what the Upload would do now; it can be started only once that is known. */
-async function previewUpload(crateId) {
+async function previewUpload(crateId, name) {
   const asked = ++previewAsked;
   uploadOkBtn.disabled = true;
   uploadReasonEl.textContent = "Reading the Card…";
@@ -2439,6 +2456,7 @@ async function previewUpload(crateId) {
   }
   if (asked !== previewAsked) return;
   uploadTotalsEl.hidden = false;
+  showFolder(uploadFolderEl, name, preview.folder);
   const empty = crates.length - preview.crates;
   uploadCratesEl.textContent = `${preview.crates}${empty > 0 ? ` (${empty} more with nothing to Upload)` : ""}`;
   document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "file");

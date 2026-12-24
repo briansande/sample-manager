@@ -76,6 +76,12 @@ impl Setup {
         files
     }
 
+    /// The folder the Crate list gives for the Crate of this name.
+    fn listed_folder(&self, name: &str) -> Option<String> {
+        let crates = self.core.list_crates().unwrap();
+        crates.into_iter().find(|c| c.name == name).unwrap().folder
+    }
+
     /// The folder a new Crate of this name is Uploaded into.
     fn folder_for(&self, name: &str) -> String {
         let id = self.crate_of(name, &[KICK]);
@@ -411,6 +417,93 @@ fn a_backup_with_a_folder_no_upload_could_have_made_is_refused() {
         fs::write(&backup, edited).unwrap();
         assert!(s.core.restore(&backup, &now).is_err(), "{folder:?}");
     }
+}
+
+#[test]
+fn a_renamed_crate_keeps_uploading_into_its_first_folder() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK]);
+    s.core.upload(kit).unwrap();
+    s.core.rename_crate(kit, "Techno Kit").unwrap();
+    s.core.add_to_crate(kit, &ids(&[KICK_2])).unwrap();
+
+    let summary = s.core.upload(kit).unwrap();
+
+    assert_eq!(paths(&summary), ["/LIB/Kit/KICK/808 Kick 02.wav"]);
+    assert_eq!(summary.skipped, ids(&[KICK]));
+    assert!(!s.on_card("/LIB/Techno Kit").exists());
+}
+
+#[test]
+fn a_crate_renamed_before_its_first_upload_gets_a_folder_of_its_new_name() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Kit", &[KICK]);
+    s.core.preview_upload(kit).unwrap();
+    s.core.rename_crate(kit, "Techno Kit").unwrap();
+
+    let summary = s.core.upload(kit).unwrap();
+
+    assert_eq!(paths(&summary), ["/LIB/Techno Kit/KICK/808 Kick 01.wav"]);
+}
+
+#[test]
+fn a_new_crate_with_a_renamed_crates_old_name_gets_another_folder() {
+    let s = setup(LibraryFixture::typical());
+    let first = s.crate_of("Kit", &[KICK]);
+    s.core.upload(first).unwrap();
+    s.core.rename_crate(first, "Techno Kit").unwrap();
+
+    assert_eq!(s.folder_for("Kit"), "Kit-2");
+}
+
+#[test]
+fn a_crate_is_listed_with_its_folder_once_uploaded() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Drums/Live", &[KICK]);
+    assert_eq!(s.listed_folder("Drums/Live"), None);
+
+    s.core.upload(kit).unwrap();
+    assert_eq!(s.listed_folder("Drums/Live").unwrap(), "Drums-Live");
+
+    s.core.rename_crate(kit, "Techno Kit").unwrap();
+    assert_eq!(s.listed_folder("Techno Kit").unwrap(), "Drums-Live");
+}
+
+#[test]
+fn an_upload_preview_names_the_folder_before_and_after_a_rename() {
+    let s = setup(LibraryFixture::typical());
+    let kit = s.crate_of("Drums/Live", &[KICK]);
+    let folder = || s.core.preview_upload(kit).unwrap().folder.unwrap();
+    assert_eq!(folder(), "Drums-Live");
+
+    s.core.upload(kit).unwrap();
+    s.core.rename_crate(kit, "Techno Kit").unwrap();
+
+    assert_eq!(folder(), "Drums-Live");
+}
+
+#[test]
+fn a_backup_keeps_a_renamed_crates_folder() {
+    let s = setup(LibraryFixture::typical());
+    let backups = tempfile::tempdir().unwrap();
+    s.core.set_backup_folder(backups.path()).unwrap();
+    let kit = s.crate_of("Kit", &[KICK]);
+    s.core.upload(kit).unwrap();
+    s.core.rename_crate(kit, "Techno Kit").unwrap();
+    let now = LocalTime::parse("2026-07-01 09:00:00").unwrap();
+    let backup = s.core.back_up_now(&now).unwrap();
+    s.core.delete_crate(kit).unwrap();
+
+    s.core.restore(&backup, &now).unwrap();
+    assert_eq!(s.listed_folder("Techno Kit").unwrap(), "Kit");
+
+    let mut from_before: serde_json::Value =
+        serde_json::from_slice(&fs::read(&backup).unwrap()).unwrap();
+    let saved = from_before["choices"]["crates"][0].as_object_mut().unwrap();
+    assert_eq!(saved.remove("folder").unwrap(), "Kit");
+    fs::write(&backup, from_before.to_string()).unwrap();
+    s.core.restore(&backup, &now).unwrap();
+    assert_eq!(s.listed_folder("Techno Kit"), None);
 }
 
 /// The names of the note Samples of a Multisample, Uploaded in one Crate.

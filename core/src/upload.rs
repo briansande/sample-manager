@@ -63,11 +63,25 @@ impl UploadPlan {
     fn files(&self) -> impl Iterator<Item = &PlannedFile> {
         self.crates.iter().flat_map(|c| &c.files)
     }
+
+    fn preview(&self) -> UploadPreview {
+        UploadPreview {
+            folder: None,
+            crates: self.crates.iter().filter(|c| c.uses_folder()).count(),
+            to_copy: self.files().count(),
+            skipped: self.crates.iter().map(|c| c.skipped.len()).sum(),
+            bytes_needed: self.bytes_needed,
+            free_bytes: self.free_bytes,
+            fits: self.fits(),
+        }
+    }
 }
 
 /// An [`UploadPlan`] in figures, for the user to confirm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadPreview {
+    /// The Crate's folder inside the Managed Folder; `None` for every Crate at once.
+    pub folder: Option<String>,
     /// Crates with Samples in the Library to put on the Card, or there already.
     pub crates: usize,
     /// Files to copy: a Sample counts once for each Crate's folder it goes in.
@@ -172,24 +186,16 @@ impl Core {
 
     /// [`Core::plan_upload`] in figures.
     pub fn preview_upload(&self, crate_id: i64) -> Result<UploadPreview> {
-        self.preview(&[crate_id])
+        let plan = self.plan_upload(crate_id)?;
+        Ok(UploadPreview {
+            folder: Some(plan.crates[0].folder.clone()),
+            ..plan.preview()
+        })
     }
 
     /// [`Core::preview_upload`] for every Crate at once.
     pub fn preview_upload_all(&self) -> Result<UploadPreview> {
-        self.preview(&self.every_crate()?)
-    }
-
-    fn preview(&self, crate_ids: &[i64]) -> Result<UploadPreview> {
-        let plan = self.upload_job(crate_ids)?.plan;
-        Ok(UploadPreview {
-            crates: plan.crates.iter().filter(|c| c.uses_folder()).count(),
-            to_copy: plan.files().count(),
-            skipped: plan.crates.iter().map(|c| c.skipped.len()).sum(),
-            bytes_needed: plan.bytes_needed,
-            free_bytes: plan.free_bytes,
-            fits: plan.fits(),
-        })
+        Ok(self.upload_job(&self.every_crate()?)?.plan.preview())
     }
 
     /// Plan an Upload, make sure it fits, and settle the Crate's folder for good.

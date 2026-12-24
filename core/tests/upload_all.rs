@@ -171,6 +171,7 @@ fn the_preview_counts_a_shared_sample_once_for_each_crate() {
     assert_eq!(
         preview,
         UploadPreview {
+            folder: None,
             crates: 3,
             to_copy: 9,
             skipped: 0,
