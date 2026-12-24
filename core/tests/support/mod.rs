@@ -210,9 +210,8 @@ impl LibraryFixture {
 }
 
 impl LibraryFixture {
-    /// Adds a Multisample laid out like real chromatic sets: one folder of
-    /// note files with MIDI-number prefixes, sharps and negative octaves, here
-    /// in a Pack with a "- 16bit" sibling; next to it a near-miss of files that
+    /// Adds a Multisample laid out like real ones: one folder of note files
+    /// with MIDI-number prefixes, sharps and negative octaves, here in a Pack with a "- 16bit" sibling; next to it a near-miss of files that
     /// share a prefix but are no note series. Opt-in, so tests that list every
     /// Sample of [`LibraryFixture::typical`] keep their listings.
     pub fn with_multisample_sets(self) -> Self {

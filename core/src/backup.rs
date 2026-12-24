@@ -2,7 +2,8 @@
 //! costs only a Rescan. Everything is kept by Sample identity, whether or not
 //! the Sample is in the Library now.
 
-use crate::card_namer::{crate_folder_name, folder_key};
+use crate::card_namer::crate_folder_name;
+use crate::card_record::card_key;
 use crate::catalog::{
     all_sound_type_overrides, all_user_tags, replace_sound_type_overrides, replace_user_tags,
     Catalog, ChosenSettings,
@@ -123,8 +124,8 @@ impl Choices {
                 return Some(format!("a Crate cannot have the folder {folder:?}"));
             }
             let shares = |other: &CrateContents| {
-                let theirs = other.folder.as_deref().map(folder_key);
-                theirs == Some(folder_key(folder))
+                let theirs = other.folder.as_deref().map(card_key);
+                theirs == Some(card_key(folder))
             };
             if self.crates[..i].iter().any(shares) {
                 return Some(format!("two Crates have the folder {folder:?}"));

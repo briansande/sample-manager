@@ -24,7 +24,7 @@ fn plucks<'a>(notes: impl IntoIterator<Item = &'a str>) -> (LibraryFixture, Temp
     (library, data_dir, core)
 }
 
-/// Every note from C-2 to G8, as real chromatic sets have.
+/// Every note from C-2 to G8, as real Multisamples have.
 fn full_set() -> (LibraryFixture, TempDir, Core) {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B",

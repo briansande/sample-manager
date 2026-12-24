@@ -3,6 +3,7 @@
 //! a name on the Card is never recomputed (ADR 0001). It also names each Crate's
 //! folder.
 
+use crate::card_record::card_key;
 use crate::multisample;
 use std::collections::{HashMap, HashSet};
 
@@ -55,16 +56,10 @@ fn is_reserved(name: &str) -> bool {
     numbered || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&device.as_str())
 }
 
-/// What two folder names have in common when the Card's file system, which
-/// ignores case, takes them for the same one.
-pub(crate) fn folder_key(folder: &str) -> String {
-    folder.to_uppercase()
-}
-
 /// The file names used in one Sound Type folder, and the claiming of new ones.
 #[derive(Default)]
 pub(crate) struct FolderNames {
-    /// Lower-cased, since the Card's file system ignores case.
+    /// By [`card_key`].
     taken: HashSet<String>,
     /// For a shortened name and a number of digits, the lowest numeric suffix
     /// not tried yet, so that thousands of alike names don't each try them all.
@@ -73,7 +68,7 @@ pub(crate) struct FolderNames {
 
 impl FolderNames {
     pub fn take(&mut self, file_name: &str) {
-        self.taken.insert(file_name.to_lowercase());
+        self.taken.insert(card_key(file_name));
     }
 
     /// The Card file name for a Sample: a short Pack prefix, then the Sample's
@@ -88,7 +83,7 @@ impl FolderNames {
             None => stem(pack, sample_name, None),
         };
         let first = format!("{}.wav", shorten(&stem, STEM_MAX));
-        if self.taken.insert(first.to_lowercase()) {
+        if self.taken.insert(card_key(&first)) {
             return first;
         }
         (1..)
@@ -100,12 +95,12 @@ impl FolderNames {
         let short = shorten(stem, STEM_MAX - 1 - digits as usize);
         let next = self
             .next_suffix
-            .entry((short.to_lowercase(), digits))
+            .entry((card_key(&short), digits))
             .or_insert(10usize.pow(digits - 1).max(2));
         while *next < 10usize.pow(digits) {
             let name = format!("{short}-{next}.wav");
             *next += 1;
-            if self.taken.insert(name.to_lowercase()) {
+            if self.taken.insert(card_key(&name)) {
                 return Some(name);
             }
         }

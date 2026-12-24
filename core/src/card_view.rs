@@ -1,8 +1,9 @@
 //! The Card view: what is actually on the Card, read fresh each time and
 //! reconciled with the record file.
 
-use crate::card_namer::folder_key;
-use crate::card_record::{is_record_file, on_card, CardRecord, RecordedFile, MANAGED_FOLDER};
+use crate::card_record::{
+    card_key, is_record_file, on_card, CardRecord, RecordedFile, MANAGED_FOLDER,
+};
 use crate::crates::member_ids;
 use crate::{Core, Crate, Error, Result, SoundType};
 use serde::Serialize;
@@ -91,7 +92,7 @@ impl Core {
             .files
             .iter()
             .map(|file| {
-                let found = match on_disk.remove(&file.card_path.to_lowercase()) {
+                let found = match on_disk.remove(&card_key(&file.card_path)) {
                     Some((_, size)) => Some(size),
                     // A running Upload may have put it there since the listing.
                     None => std::fs::metadata(on_card(&card.root, &file.card_path))
@@ -141,10 +142,10 @@ impl Core {
         let owners: HashMap<String, Crate> = self
             .list_crates()?
             .into_iter()
-            .filter_map(|c| Some((folder_key(c.folder.as_deref()?), c)))
+            .filter_map(|c| Some((card_key(c.folder.as_deref()?), c)))
             .collect();
         for folder in folders {
-            let Some(owner) = owners.get(&folder_key(&folder.name)) else {
+            let Some(owner) = owners.get(&card_key(&folder.name)) else {
                 continue;
             };
             folder.crate_name = Some(owner.name.clone());
@@ -200,7 +201,7 @@ impl Core {
         let card = self.plugged_in_card()?;
         let on_disk = managed_files(&card.root)?;
         let (found, _) = on_disk
-            .get(&card_path.to_lowercase())
+            .get(&card_key(card_path))
             .ok_or_else(|| Error::NotInManagedFolder(card_path.to_string()))?;
         Ok(on_card(&card.root, found))
     }
@@ -216,10 +217,10 @@ impl Core {
         let recorded: HashSet<String> = record
             .files
             .iter()
-            .map(|f| f.card_path.to_lowercase())
+            .map(|f| card_key(&f.card_path))
             .collect();
         if let Some(stranger) = card_paths.iter().find(|path| {
-            let key = path.to_lowercase();
+            let key = card_key(path);
             !on_disk.contains_key(&key) && !recorded.contains(&key)
         }) {
             return Err(Error::NotInManagedFolder(stranger.clone()));
@@ -229,7 +230,7 @@ impl Core {
         let record = CardRecord::settle(&card.root)?;
         let mut gone = Vec::new();
         for path in card_paths {
-            if let Some((found, _)) = on_disk.get(&path.to_lowercase()) {
+            if let Some((found, _)) = on_disk.get(&card_key(path)) {
                 if let Err(e) = std::fs::remove_file(on_card(&card.root, found)) {
                     // What was erased must leave the record even so.
                     record.forget(&gone, &card.root)?;
@@ -250,14 +251,14 @@ fn present_samples<'a>(
 ) -> Vec<String> {
     let present: BTreeSet<&str> = recorded
         .into_iter()
-        .filter(|f| on_disk.contains_key(&f.card_path.to_lowercase()))
+        .filter(|f| on_disk.contains_key(&card_key(&f.card_path)))
         .map(|f| f.sample_id.as_str())
         .collect();
     present.into_iter().map(str::to_string).collect()
 }
 
-/// Every file in the Managed Folder but the app's own, keyed by its Card
-/// path lower-cased (the Card's file system ignores case): its Card path and size.
+/// Every file in the Managed Folder but the app's own, by the [`card_key`] of
+/// its Card path: that path and its size.
 pub(crate) fn managed_files(card_root: &Path) -> Result<HashMap<String, (String, u64)>> {
     let mut found = HashMap::new();
     let managed = card_root.join(MANAGED_FOLDER);
@@ -274,7 +275,7 @@ pub(crate) fn managed_files(card_root: &Path) -> Result<HashMap<String, (String,
             if metadata.is_dir() {
                 folders.push((entry.path(), card_path));
             } else if !is_record_file(&card_path) {
-                found.insert(card_path.to_lowercase(), (card_path, metadata.len()));
+                found.insert(card_key(&card_path), (card_path, metadata.len()));
             }
         }
     }
@@ -336,7 +337,7 @@ fn by_crate_folder(files: Vec<CardFile>) -> Vec<CrateFolder> {
     for file in files {
         let (crate_folder, folder) = folders_of(&file.card_path);
         let (_, folders) = crate_folders
-            .entry(folder_key(crate_folder))
+            .entry(card_key(crate_folder))
             .or_insert_with(|| (crate_folder.to_string(), BTreeMap::new()));
         folders
             .entry(sound_type_order(folder))
@@ -364,7 +365,7 @@ fn by_crate_folder(files: Vec<CardFile>) -> Vec<CrateFolder> {
 }
 
 fn sound_type_order(folder: &str) -> (usize, String) {
-    let key = folder_key(folder);
+    let key = card_key(folder);
     let position = SoundType::ALL
         .iter()
         .position(|t| t.as_str() == key)

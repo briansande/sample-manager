@@ -90,7 +90,8 @@ impl Core {
     }
 
     /// Check every Sample a Selection takes (see [`RowSelection`]); returns how
-    /// many were not checked yet. Fails, checking none, if a named Sample is not in the Catalog.
+    /// many were not checked yet. Fails, checking none, if a named Sample is not
+    /// in the Catalog.
     pub fn check_selected(&self, selection: &RowSelection) -> Result<usize> {
         self.known_samples(&selection.samples)?;
         let (taken, values) = self.catalog.taken_sample_ids(selection)?;

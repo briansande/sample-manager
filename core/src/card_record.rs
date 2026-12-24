@@ -10,8 +10,9 @@
 //! ```
 //!
 //! `card_path` is from the Card root, starting with the folder of the Crate it
-//! was Uploaded in; a Sample has one entry for each Crate folder that holds it; `version_path` is the Library-relative
-//! path of the Version copied; `uploaded_at` is in seconds since 1970 (UTC).
+//! was Uploaded in; a Sample has one entry for each Crate folder that holds it;
+//! `version_path` is the Library-relative path of the Version copied;
+//! `uploaded_at` is in seconds since 1970 (UTC).
 //!
 //! Writing the whole list after each file would make a big Upload slower and
 //! slower, so a running Upload ([`RecordWriter`]) appends one line per file to
@@ -90,12 +91,9 @@ impl CardRecord {
 
     /// Record files, replacing any earlier record at the same Card paths.
     fn add(&mut self, additions: Vec<RecordedFile>) {
-        let again: HashSet<String> = additions
-            .iter()
-            .map(|f| f.card_path.to_lowercase())
-            .collect();
+        let again: HashSet<String> = additions.iter().map(|f| card_key(&f.card_path)).collect();
         self.files
-            .retain(|f| !again.contains(&f.card_path.to_lowercase()));
+            .retain(|f| !again.contains(&card_key(&f.card_path)));
         self.files.extend(additions);
     }
 
@@ -143,10 +141,10 @@ impl CardRecord {
     /// system ignores it) and write the Record file. The record must be
     /// [settled](CardRecord::settle), or its additions would come back.
     pub fn forget(mut self, card_paths: &[String], card_root: &Path) -> Result<()> {
-        let forgotten: HashSet<String> = card_paths.iter().map(|p| p.to_lowercase()).collect();
+        let forgotten: HashSet<String> = card_paths.iter().map(|p| card_key(p)).collect();
         let before = self.files.len();
         self.files
-            .retain(|f| !forgotten.contains(&f.card_path.to_lowercase()));
+            .retain(|f| !forgotten.contains(&card_key(&f.card_path)));
         if self.files.len() == before {
             return Ok(());
         }
@@ -155,10 +153,10 @@ impl CardRecord {
 
     /// Each file recorded in a Crate's folder, by the identity of the Sample it holds.
     pub fn in_crate_folder(&self, folder: &str) -> HashMap<&str, &RecordedFile> {
-        let inside = format!("/{MANAGED_FOLDER}/{folder}/").to_lowercase();
+        let inside = card_key(&format!("/{MANAGED_FOLDER}/{folder}/"));
         self.files
             .iter()
-            .filter(|f| f.card_path.to_lowercase().starts_with(&inside))
+            .filter(|f| card_key(&f.card_path).starts_with(&inside))
             .map(|f| (f.sample_id.as_str(), f))
             .collect()
     }
@@ -267,14 +265,29 @@ fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
 /// Whether a Card path is one of the app's own files: the Record file, or what
 /// a running or interrupted Upload keeps beside it.
 pub(crate) fn is_record_file(card_path: &str) -> bool {
-    let path = card_path.to_lowercase();
+    let path = card_key(card_path);
     [RECORD_FILE, PARTIAL_FILE, ADDITIONS_FILE, COPYING_FILE]
         .iter()
-        .any(|name| path == format!("/{MANAGED_FOLDER}/{name}").to_lowercase())
+        .any(|name| path == card_key(&format!("/{MANAGED_FOLDER}/{name}")))
 }
 
 fn in_managed_folder(card_root: &Path, name: &str) -> PathBuf {
     card_root.join(MANAGED_FOLDER).join(name)
+}
+
+/// What two Card paths, or names in one, have in common when the Card's file
+/// system, which ignores case, takes them for the same one. That compares one
+/// character at a time, so `ß` is not `SS`.
+pub(crate) fn card_key(path: &str) -> String {
+    path.chars()
+        .map(|c| {
+            let mut upper = c.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(one), None) => one,
+                _ => c,
+            }
+        })
+        .collect()
 }
 
 /// The full path on the PC of a Card path such as `/LIB/Techno Kit/KICK/808 Kick 01.wav`.

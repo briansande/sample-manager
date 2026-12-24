@@ -3,7 +3,7 @@
 //! Samples new identities leaves their choices behind under the old ones, where
 //! they come back only if the change is undone.
 
-use crate::card_record::CardRecord;
+use crate::card_record::{card_key, CardRecord};
 use crate::card_view::managed_files;
 use crate::catalog::{CHOSEN_VERSION_IDS, USER_TAG_AND_OVERRIDE_IDS};
 use crate::checks::CHECKED_IDS;
@@ -20,10 +20,10 @@ pub struct PackChangeImpact {
     /// Sound Type override, one of whose Versions would belong to a Sample of
     /// another identity.
     pub samples_with_choices: usize,
-    /// Samples on the Card, in however many Crates' folders (listed in the Record file and present) whose
-    /// Uploaded Version would belong to a Sample of another identity, which
-    /// Upload would copy again. `None` while the Card is not plugged in or
-    /// cannot be read, so that it never blocks a Pack change.
+    /// Samples on the Card (listed in the Record file and present), in however
+    /// many Crates' folders, whose Uploaded Version would belong to a Sample of
+    /// another identity, which Upload would copy again. `None` while the Card
+    /// is not plugged in or cannot be read, so that it never blocks a Pack change.
     pub samples_on_card: Option<usize>,
 }
 
@@ -92,7 +92,7 @@ impl Core {
                 record
                     .files
                     .iter()
-                    .filter(|f| on_disk.contains_key(&f.card_path.to_lowercase()))
+                    .filter(|f| on_disk.contains_key(&card_key(&f.card_path)))
                     .filter(|f| versions.contains_key(&f.version_path))
                     .filter(|f| identity_changes(&f.version_path, &f.sample_id))
                     .map(|f| f.sample_id.as_str())

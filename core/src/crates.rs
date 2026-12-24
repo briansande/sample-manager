@@ -179,19 +179,14 @@ pub(crate) struct CrateContents {
 
 /// Every Crate with its Samples, oldest Crate first.
 pub(crate) fn all_crates(conn: &Connection) -> rusqlite::Result<Vec<CrateContents>> {
-    let mut members =
-        conn.prepare("SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id")?;
     conn.prepare("SELECT id, name, folder FROM crates ORDER BY id")?
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?)))?
         .map(|row| {
             let (id, name, folder) = row?;
-            let samples = members
-                .query_map([id], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
             Ok(CrateContents {
                 name,
                 folder,
-                samples,
+                samples: member_ids(conn, id)?,
             })
         })
         .collect()

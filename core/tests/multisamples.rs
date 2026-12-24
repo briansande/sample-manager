@@ -36,7 +36,7 @@ fn grouped(multisamples: &[Multisample]) -> Vec<(&str, Vec<&str>)> {
 }
 
 #[test]
-fn a_chromatic_note_set_in_one_folder_is_one_multisample() {
+fn a_note_set_in_one_folder_is_one_multisample() {
     let library = folder_of(&[
         "Pluck C3.wav",
         "Pluck C#3.wav",
@@ -268,7 +268,7 @@ fn the_library_is_unchanged_by_grouping() {
 }
 
 #[test]
-fn the_typical_library_with_a_chromatic_set_lists_one_multisample() {
+fn the_typical_library_with_a_note_set_lists_one_multisample() {
     let library = LibraryFixture::typical().with_multisample_sets();
     let (_data, core) = scanned(&library);
 

@@ -1,20 +1,20 @@
-//! Upload: copying the Samples of a Crate, or of every Crate, into the Managed Folder on the Card,
-//! `/LIB/<Crate>/<SOUND TYPE>/`, under short Card names, and recording each file
-//! in the Record file. Upload only ever adds: it never overwrites, moves or erases a
-//! file, and writes nothing outside `/LIB`.
+//! Upload: copying the Samples of a Crate, or of every Crate, into the Managed
+//! Folder on the Card, `/LIB/<Crate>/<SOUND TYPE>/`, under short Card names, and
+//! recording each file in the Record file. Upload only ever adds: it never
+//! overwrites, moves or erases a file, and writes nothing outside `/LIB`.
 //!
 //! Each Crate's folder is complete by itself, so what is already there is asked
 //! of that folder alone. A Sample's path in it is decided here, once (ADR 0001):
 //! a Sample the folder holds is skipped, and one recorded there but missing goes
 //! back to its recorded path.
 
-use crate::card_namer::{crate_folder_name, folder_key, FolderNames};
+use crate::card_namer::{crate_folder_name, FolderNames};
 use crate::card_record::{
-    is_record_file, on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER,
+    card_key, is_record_file, on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER,
 };
 use crate::card_view::managed_files;
 use crate::crates::{fix_folders, folders_in_use, name_and_folder, release_new_folders};
-use crate::{Core, CrateSample, Error, Result};
+use crate::{Core, CrateSample, Error, Result, SampleRow, SoundType};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -278,11 +278,11 @@ impl Core {
         let in_use: HashSet<String> = folders_in_use(&self.catalog.conn)?
             .iter()
             .chain(planned)
-            .map(|f| folder_key(f))
+            .map(|f| card_key(f))
             .collect();
         let free = |folder: &String| {
             let path = format!("/{MANAGED_FOLDER}/{folder}");
-            !in_use.contains(&folder_key(folder))
+            !in_use.contains(&card_key(folder))
                 && !is_record_file(&path)
                 && !on_card(card_root, &path).is_file()
         };
@@ -298,7 +298,7 @@ impl Core {
         let _reads = self.catalog.conn.unchecked_transaction()?;
         let on_disk = managed_files(&card.root)?;
         let record = CardRecord::read(&card.root)?;
-        let taken = record.files.iter().map(|f| f.card_path.to_lowercase());
+        let taken = record.files.iter().map(|f| card_key(&f.card_path));
         let mut planning = Planning {
             names: CardNames::new(on_disk.keys().cloned().chain(taken)),
             card_root: card.root,
@@ -345,8 +345,8 @@ impl Core {
                 continue;
             };
             let recorded = recorded.get(id.as_str());
-            let in_folder = recorded
-                .is_some_and(|f| planning.on_disk.contains_key(&f.card_path.to_lowercase()));
+            let in_folder =
+                recorded.is_some_and(|f| planning.on_disk.contains_key(&card_key(&f.card_path)));
             if in_folder {
                 skipped.push(id);
                 continue;
@@ -355,11 +355,9 @@ impl Core {
                 Some(missing) => missing.card_path.clone(),
                 None => {
                     let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
-                    let sound_type = chosen.unwrap_or(inferred).as_str();
-                    let note = self.catalog.is_note(&id)?;
-                    planning
-                        .names
-                        .claim(&folder, sound_type, &row.pack, &row.name, note)
+                    let is_note = self.catalog.is_note(&id)?;
+                    let names = &mut planning.names;
+                    names.claim(&folder, chosen.unwrap_or(inferred), &row, is_note)
                 }
             };
             planning.sources.push(self.original_path(&row.path)?);
@@ -498,7 +496,7 @@ impl UploadJob {
 /// The file names in use in each folder of the Managed Folder: on the Card,
 /// recorded, or claimed by this Upload.
 struct CardNames {
-    /// By the folder's Card path, lower-cased.
+    /// By the [`card_key`] of the folder's Card path.
     folders: HashMap<String, FolderNames>,
 }
 
@@ -513,28 +511,26 @@ impl CardNames {
         CardNames { folders }
     }
 
-    /// A free Card path in a Crate's folder for `sound_type`, claimed for a Sample.
+    /// A free Card path in a Crate's folder for `sound_type`, claimed for `sample`.
     fn claim(
         &mut self,
         crate_folder: &str,
-        sound_type: &str,
-        pack: &str,
-        sample_name: &str,
+        sound_type: SoundType,
+        sample: &SampleRow,
         is_note: bool,
     ) -> String {
-        let folder = format!("/{MANAGED_FOLDER}/{crate_folder}/{sound_type}");
-        let names = self.folders.entry(folder.to_lowercase()).or_default();
-        let name = names.claim(pack, sample_name, is_note);
+        let folder = format!("/{MANAGED_FOLDER}/{crate_folder}/{}", sound_type.as_str());
+        let names = self.folders.entry(card_key(&folder)).or_default();
+        let name = names.claim(&sample.pack, &sample.name, is_note);
         format!("{folder}/{name}")
     }
 }
 
 /// How many folders the planned files need that are not on the Card yet.
 fn new_folders<'a>(card_root: &Path, files: impl Iterator<Item = &'a PlannedFile>) -> usize {
-    // Lower-cased, since the Card's file system ignores case.
     let holding: HashSet<String> = files
         .filter_map(|f| f.card_path.rsplit_once('/'))
-        .map(|(folder, _)| folder.to_lowercase())
+        .map(|(folder, _)| card_key(folder))
         .collect();
     let mut new: HashSet<PathBuf> = HashSet::new();
     for card_folder in holding {

@@ -195,6 +195,27 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
     );
 }
 
+/// Upper-cased as text, the two names would be the same.
+#[test]
+fn files_the_card_keeps_apart_are_listed_and_removed_apart() {
+    let s = setup();
+    let folder = s.card.root().join("LIB/Mine");
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["Straße.wav", "STRASSE.wav"] {
+        std::fs::write(folder.join(name), b"mine").unwrap();
+    }
+    assert_eq!(listed(&s.core.card_contents().unwrap()).len(), 2);
+
+    s.core
+        .remove_from_card(&paths(&["/LIB/Mine/strasse.wav"]))
+        .unwrap();
+
+    assert_eq!(
+        listed(&s.core.card_contents().unwrap()),
+        [("Mine", "", "Straße.wav")]
+    );
+}
+
 #[test]
 fn everything_outside_the_managed_folder_is_listed_with_sizes_and_the_space_shown() {
     let s = setup();
