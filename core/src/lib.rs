@@ -26,7 +26,7 @@ pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, OutsideFi
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use choice_impact::PackChangeImpact;
-pub use crates::{Crate, CrateAddition, CrateSample};
+pub use crates::{Crate, CrateAddition, CrateSample, PackSoundType};
 pub use import::{ImportSummary, Unmatched};
 use preview::PreviewCache;
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("no Crate with id {0}")]
     UnknownCrate(i64),
+    #[error("no Pack at {0:?} in the Library")]
+    UnknownPack(String),
     #[error("a Crate named {0:?} already exists")]
     CrateNameTaken(String),
     #[error("a Crate needs a name")]

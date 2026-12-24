@@ -4,9 +4,11 @@
 //! user removes it. The folder an Upload gives a Crate on the Card is kept here too.
 //! Crates never touch the Library or the Card.
 
-use crate::{Core, Error, Result, RowSelection, SampleRow};
+use crate::catalog::taken_from_pack;
+use crate::{Core, Error, Result, RowSelection, SampleRow, SoundType};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// A Crate as listed in the Crate panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,6 +37,15 @@ pub struct CrateSample {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CrateAddition {
     pub added: usize,
+    pub already_in: usize,
+}
+
+/// The Samples of one Sound Type that adding a whole Pack-group to a Crate takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PackSoundType {
+    pub sound_type: SoundType,
+    pub samples: usize,
+    /// How many of those the Crate asked about holds.
     pub already_in: usize,
 }
 
@@ -255,20 +266,85 @@ impl Core {
         selection: &RowSelection,
     ) -> Result<CrateAddition> {
         self.ensure_crate(id)?;
-        let count = self.count_taken(selection)?;
-        let (taken, mut values) = self.catalog.taken_sample_ids(selection)?;
-        values.insert(0, Value::Integer(id));
-        let added = self.catalog.conn.execute(
-            &format!(
-                "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
-                 SELECT ?, id FROM ({taken})"
-            ),
-            params_from_iter(values.iter()),
-        )?;
-        Ok(CrateAddition {
-            added,
-            already_in: count - added,
-        })
+        self.known_samples(&selection.samples)?;
+        self.add_ids(id, self.catalog.taken_sample_ids(selection)?)
+    }
+
+    /// What adding a whole Pack-group, by its path, to a Crate would take, by
+    /// Sound Type in their fixed order; `into` is the Crate, or `None` for a new one.
+    pub fn pack_sound_types(
+        &self,
+        pack_group: &str,
+        into: Option<i64>,
+    ) -> Result<Vec<PackSoundType>> {
+        self.ensure_pack(pack_group)?;
+        if let Some(id) = into {
+            self.ensure_crate(id)?;
+        }
+        let (taken, mut values) = taken_from_pack(pack_group);
+        values.push(into.map_or(Value::Null, Value::Integer));
+        let counts: HashMap<String, (usize, usize)> = self
+            .catalog
+            .conn
+            .prepare(&format!(
+                "SELECT sound_type, COUNT(*), COUNT(m.sample_id) FROM ({taken}) t
+                 LEFT JOIN crate_samples m ON m.sample_id = t.id AND m.crate_id = ?
+                 GROUP BY sound_type"
+            ))?
+            .query_map(params_from_iter(values.iter()), |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(SoundType::ALL
+            .into_iter()
+            .filter_map(|sound_type| {
+                let (samples, already_in) = *counts.get(sound_type.as_str())?;
+                Some(PackSoundType {
+                    sound_type,
+                    samples,
+                    already_in,
+                })
+            })
+            .collect())
+    }
+
+    /// Create a Crate holding a whole Pack-group, by its path, but for the
+    /// Sound Types in `leave_out`. Of each Multisample it takes what its row
+    /// does (see [`RowSelection`]); leaving one of those notes out never brings
+    /// in another in its place. Creates none if the name is refused.
+    pub fn create_crate_from_pack(
+        &self,
+        name: &str,
+        pack_group: &str,
+        leave_out: &[SoundType],
+    ) -> Result<Crate> {
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        let mut created = self.create_crate(name)?;
+        created.sample_count = self
+            .add_pack_to_crate(created.id, pack_group, leave_out)?
+            .added;
+        tx.commit()?;
+        Ok(created)
+    }
+
+    /// Add to a Crate what [`Core::create_crate_from_pack`] would put in a new
+    /// one; Samples already in it are left as they are.
+    pub fn add_pack_to_crate(
+        &self,
+        id: i64,
+        pack_group: &str,
+        leave_out: &[SoundType],
+    ) -> Result<CrateAddition> {
+        self.ensure_crate(id)?;
+        self.ensure_pack(pack_group)?;
+        let (taken, mut values) = taken_from_pack(pack_group);
+        let leave_out = serde_json::to_string(leave_out).expect("Sound Types serialise");
+        values.push(Value::Text(leave_out));
+        let included = format!(
+            "SELECT id FROM ({taken})
+             WHERE sound_type NOT IN (SELECT value FROM json_each(?))"
+        );
+        self.add_ids(id, (included, values))
     }
 
     /// Add the checked Samples to a Crate. The checks stay as they are.
@@ -310,6 +386,35 @@ impl Core {
                 })
             })
             .collect()
+    }
+
+    /// Add every Sample a SELECT of identities gives, with its parameters.
+    fn add_ids(&self, id: i64, (ids, mut values): (String, Vec<Value>)) -> Result<CrateAddition> {
+        let conn = &self.catalog.conn;
+        let count: usize = conn.query_row(
+            &format!("SELECT COUNT(*) FROM ({ids})"),
+            params_from_iter(values.iter()),
+            |r| r.get(0),
+        )?;
+        values.insert(0, Value::Integer(id));
+        let added = conn.execute(
+            &format!(
+                "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
+                 SELECT ?, id FROM ({ids})"
+            ),
+            params_from_iter(values.iter()),
+        )?;
+        Ok(CrateAddition {
+            added,
+            already_in: count - added,
+        })
+    }
+
+    fn ensure_pack(&self, pack_group: &str) -> Result<()> {
+        if !self.catalog.has_pack_group(pack_group)? {
+            return Err(Error::UnknownPack(pack_group.to_string()));
+        }
+        Ok(())
     }
 
     fn ensure_crate(&self, id: i64) -> Result<()> {

@@ -722,6 +722,14 @@ impl Catalog {
         Ok(packs)
     }
 
+    pub fn has_pack_group(&self, path: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM samples WHERE pack_group = ?1 AND pack_group <> '')",
+            [path],
+            |r| r.get(0),
+        )?)
+    }
+
     /// How many of these Samples each Pack-group has, by its path. Those not in
     /// the Library are not counted.
     pub fn count_by_pack_group(&self, sample_ids: &[String]) -> Result<HashMap<String, usize>> {
@@ -835,6 +843,19 @@ pub(crate) fn matching_sample_ids(query: &LibraryQuery) -> (String, Vec<Value>) 
 pub(crate) fn taken_matching_sample_ids(query: &LibraryQuery) -> (String, Vec<Value>) {
     let (filter, values) = filter(query);
     (taken_by_rows(query, &filter), values)
+}
+
+/// A SELECT of the `id` and `sound_type` of every Sample that adding a whole
+/// Pack-group to a Crate takes, and its parameters.
+pub(crate) fn taken_from_pack(pack_group: &str) -> (String, Vec<Value>) {
+    let (taken, values) = taken_matching_sample_ids(&LibraryQuery {
+        pack_group: Some(pack_group.to_string()),
+        ..LibraryQuery::default()
+    });
+    (
+        format!("SELECT s.id, {SOUND_TYPE} AS sound_type FROM ({taken}) s {SOUND_TYPES}"),
+        values,
+    )
 }
 
 /// The SQL condition on Sample `s` for every filter in `query` (`1` if none),

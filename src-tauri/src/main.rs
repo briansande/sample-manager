@@ -5,9 +5,9 @@
 use sample_library_core::{
     BackupDescription, CardContents, CheckSummary, Core, Crate, CrateAddition, CrateSample, Drive,
     Drives, ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime,
-    Multisample, PackChangeImpact, PackGroup, RestoreSummary, RowSelection, SampleDetail,
-    SampleRow, ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives, TagTarget,
-    UploadPreview, UploadSummary, UserTagCount, Waveform,
+    Multisample, PackChangeImpact, PackGroup, PackSoundType, RestoreSummary, RowSelection,
+    SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives,
+    TagTarget, UploadPreview, UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -328,6 +328,40 @@ fn add_selected_to_crate(
 #[tauri::command]
 fn add_checked_to_crate(core: State<'_, SharedCore>, crate_id: i64) -> Result<(), String> {
     with_core(&core, |c| c.add_checked_to_crate(crate_id))
+}
+
+/// What adding a whole Pack to a Crate, or to a new one, would take by Sound Type.
+#[tauri::command]
+fn pack_sound_types(
+    core: State<'_, SharedCore>,
+    pack_group: String,
+    into: Option<i64>,
+) -> Result<Vec<PackSoundType>, String> {
+    with_core(&core, |c| c.pack_sound_types(&pack_group, into))
+}
+
+#[tauri::command]
+fn create_crate_from_pack(
+    core: State<'_, SharedCore>,
+    name: String,
+    pack_group: String,
+    leave_out: Vec<SoundType>,
+) -> Result<Crate, String> {
+    with_core(&core, |c| {
+        c.create_crate_from_pack(&name, &pack_group, &leave_out)
+    })
+}
+
+#[tauri::command]
+fn add_pack_to_crate(
+    core: State<'_, SharedCore>,
+    crate_id: i64,
+    pack_group: String,
+    leave_out: Vec<SoundType>,
+) -> Result<CrateAddition, String> {
+    with_core(&core, |c| {
+        c.add_pack_to_crate(crate_id, &pack_group, &leave_out)
+    })
 }
 
 #[tauri::command]
@@ -719,6 +753,9 @@ fn main() {
             add_to_crate,
             add_selected_to_crate,
             add_checked_to_crate,
+            pack_sound_types,
+            create_crate_from_pack,
+            add_pack_to_crate,
             remove_from_crate,
             crate_samples,
             set_skip_list,

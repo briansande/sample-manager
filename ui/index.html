@@ -112,6 +112,7 @@
         <button id="back-to-packs" type="button">← Packs</button>
         <h2 id="opened-pack-name"></h2>
         <span id="opened-pack-folder" class="hint"></span>
+        <button id="add-pack-to-crate" type="button">Add to Crate…</button>
       </section>
       <section id="pack-view" class="pack-view" aria-label="Packs" hidden>
         <ul id="pack-cards" class="pack-cards"></ul>
@@ -227,6 +228,28 @@
       <div class="confirm-buttons">
         <button id="upload-cancel" type="button">Cancel</button>
         <button id="upload-ok" value="ok" type="submit" class="primary">Upload</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="pack-crate-dialog" class="confirm-dialog pack-crate-dialog" aria-labelledby="pack-crate-title">
+    <form id="pack-crate-form">
+      <p id="pack-crate-title" class="confirm-title"></p>
+      <p id="pack-crate-folder" class="hint"></p>
+      <div class="pack-crate-target">
+        <label><input id="pack-crate-new" type="radio" name="pack-crate-target"> New Crate</label>
+        <input id="pack-crate-name" type="text" autocomplete="off" aria-label="New Crate's name">
+        <label><input id="pack-crate-existing" type="radio" name="pack-crate-target"> Existing Crate</label>
+        <select id="pack-crate-pick" aria-label="Existing Crate"></select>
+      </div>
+      <fieldset id="pack-crate-types">
+        <legend>Sound Types to add</legend>
+      </fieldset>
+      <p class="hint">A Multisample gives only its Cs from C1 to C5, or if it has none the one note closest to C3.</p>
+      <p id="pack-crate-total" role="status"></p>
+      <p id="pack-crate-error" class="warning" role="alert"></p>
+      <div class="confirm-buttons">
+        <button id="pack-crate-cancel" type="button">Cancel</button>
+        <button id="pack-crate-ok" type="submit" class="primary">Add</button>
       </div>
     </form>
   </dialog>

@@ -2126,13 +2126,14 @@ async function dropOnCrate(crateId, drag) {
     return;
   }
   const name = crates.find((c) => c.id === crateId)?.name;
-  const { added, already_in: already } = await invoke("add_selected_to_crate", { crateId, selection: drag.selection });
+  const addition = await invoke("add_selected_to_crate", { crateId, selection: drag.selection });
   await refreshCrates();
-  if (added > 0) {
-    statusEl.textContent = `Added ${plural(added, "Sample")} to ${name}${already > 0 ? ` (${already.toLocaleString()} already in it)` : ""}`;
-  } else {
-    statusEl.textContent = already === 1 ? `That Sample is already in ${name}` : `All ${plural(already, "Sample")} are already in ${name}`;
-  }
+  statusEl.textContent = describeAddition(addition, name);
+}
+
+function describeAddition({ added, already_in: already }, name) {
+  if (added > 0) return `Added ${plural(added, "Sample")} to ${name}${already > 0 ? ` (${already.toLocaleString()} already in it)` : ""}`;
+  return already === 1 ? `That Sample is already in ${name}` : `All ${plural(already, "Sample")} are already in ${name}`;
 }
 
 // --- Pack view -------------------------------------------------------------------
@@ -2256,7 +2257,11 @@ function packCard(pack) {
   box.setAttribute("aria-label", `Check ${pack.name}`);
   showPackCheck(box, pack);
   box.addEventListener("change", () => checkPack(pack.path, box.checked).catch(showError));
-  foot.append(box);
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.textContent = "Add to Crate…";
+  addBtn.addEventListener("click", () => showPackToCrate(pack));
+  foot.append(addBtn, box);
   li.append(name, folder, counts, onCardEl, foot);
   return li;
 }
@@ -2317,13 +2322,133 @@ function highlightPack(event) {
 packCardsEl.addEventListener("click", highlightPack);
 packCardsEl.addEventListener("focusin", highlightPack);
 packCardsEl.addEventListener("dblclick", (event) => {
-  if (event.target.closest(".pack-card") && !event.target.matches("input")) openHighlightedPack();
+  if (event.target.closest(".pack-card") && !event.target.matches("input, button")) openHighlightedPack();
 });
 showPacksBtn.addEventListener("click", () => {
   showPacksBtn.blur(); // so Enter opens the highlighted Pack
   showPacks().catch(showError);
 });
 document.getElementById("back-to-packs").addEventListener("click", () => showPacks().catch(showError));
+
+// --- Adding a whole Pack to a Crate ------------------------------------------------
+
+const packCrateDialogEl = document.getElementById("pack-crate-dialog");
+const packCrateNewEl = document.getElementById("pack-crate-new");
+const packCrateExistingEl = document.getElementById("pack-crate-existing");
+const packCrateNameEl = document.getElementById("pack-crate-name");
+const packCratePickEl = document.getElementById("pack-crate-pick");
+const packCrateTypesEl = document.getElementById("pack-crate-types");
+const packCrateTotalEl = document.getElementById("pack-crate-total");
+const packCrateErrorEl = document.getElementById("pack-crate-error");
+const packCrateOkBtn = document.getElementById("pack-crate-ok");
+let packToAdd = null;
+let packLeaveOut = new Set(); // Sound Types
+// What the Pack would add to the Crate picked, by Sound Type.
+let packCounts = [];
+let packCountsAsked = 0;
+
+function showPackToCrate(pack) {
+  packToAdd = pack;
+  packLeaveOut = new Set();
+  packCounts = [];
+  document.getElementById("pack-crate-title").textContent = `Add ${pack.name} to a Crate`;
+  document.getElementById("pack-crate-folder").textContent = packFolder(pack);
+  packCrateNewEl.checked = true;
+  packCrateNameEl.value = pack.name;
+  packCrateExistingEl.disabled = crates.length === 0;
+  packCratePickEl.replaceChildren(...crates.map((c) => new Option(c.name, c.id)));
+  packCrateTypesEl.hidden = true;
+  packCrateDialogEl.showModal();
+  packCrateNameEl.select();
+  countPack();
+}
+
+/** Count what would be added to the Crate now picked; it can be confirmed only once that is known. */
+async function countPack() {
+  const asked = ++packCountsAsked;
+  packCrateNameEl.disabled = !packCrateNewEl.checked;
+  packCratePickEl.disabled = packCrateNewEl.checked;
+  packCrateOkBtn.disabled = true;
+  packCrateErrorEl.textContent = "";
+  packCrateTotalEl.textContent = "Counting…";
+  const into = packCrateNewEl.checked ? null : Number(packCratePickEl.value);
+  try {
+    const counts = await invoke("pack_sound_types", { packGroup: packToAdd.path, into });
+    if (asked !== packCountsAsked) return;
+    packCounts = counts;
+  } catch (err) {
+    if (asked !== packCountsAsked) return;
+    packCrateTotalEl.textContent = "";
+    packCrateErrorEl.textContent = `Can't add: ${err}`;
+    return;
+  }
+  packCrateTypesEl.querySelectorAll("label").forEach((label) => label.remove());
+  packCrateTypesEl.append(...packCounts.map(packTypeLabel));
+  packCrateTypesEl.hidden = false;
+  showPackTotal();
+}
+
+function packTypeLabel({ sound_type, samples }) {
+  const label = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = !packLeaveOut.has(sound_type);
+  box.addEventListener("change", () => {
+    if (box.checked) packLeaveOut.delete(sound_type);
+    else packLeaveOut.add(sound_type);
+    showPackTotal();
+  });
+  const count = document.createElement("span");
+  count.className = "count";
+  count.textContent = samples.toLocaleString();
+  label.append(box, sound_type, count);
+  return label;
+}
+
+function showPackTotal() {
+  const included = packCounts.filter((t) => !packLeaveOut.has(t.sound_type));
+  const already = included.reduce((n, t) => n + t.already_in, 0);
+  const toAdd = included.reduce((n, t) => n + t.samples, 0) - already;
+  packCrateOkBtn.disabled = toAdd === 0;
+  if (included.length === 0) packCrateTotalEl.textContent = "Nothing to add: tick a Sound Type.";
+  else if (toAdd === 0) packCrateTotalEl.textContent = "Nothing to add: every one of these Samples is already in this Crate.";
+  else
+    packCrateTotalEl.textContent = `${plural(toAdd, "Sample")} will be added${already > 0 ? ` (${already.toLocaleString()} already in this Crate)` : ""}`;
+}
+
+async function addPackToCrate() {
+  const pack = { packGroup: packToAdd.path, leaveOut: [...packLeaveOut] };
+  packCrateOkBtn.disabled = true;
+  packCrateErrorEl.textContent = "";
+  let done;
+  try {
+    if (packCrateNewEl.checked) {
+      const { name, sample_count } = await invoke("create_crate_from_pack", { name: packCrateNameEl.value, ...pack });
+      done = `Created the Crate ${name} with ${plural(sample_count, "Sample")}`;
+    } else {
+      const crateId = Number(packCratePickEl.value);
+      const name = crates.find((c) => c.id === crateId)?.name;
+      done = describeAddition(await invoke("add_pack_to_crate", { crateId, ...pack }), name);
+    }
+  } catch (err) {
+    packCrateErrorEl.textContent = `Can't add: ${err}`;
+    packCrateOkBtn.disabled = false;
+    return;
+  }
+  packCrateDialogEl.close();
+  await refreshCrates();
+  statusEl.textContent = done;
+}
+
+document.getElementById("pack-crate-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  addPackToCrate().catch(showError);
+});
+for (const el of [packCrateNewEl, packCrateExistingEl, packCratePickEl]) el.addEventListener("change", countPack);
+packCrateNameEl.addEventListener("input", () => (packCrateErrorEl.textContent = ""));
+packCrateDialogEl.addEventListener("close", () => packCountsAsked++); // drops an answer still on its way
+document.getElementById("pack-crate-cancel").addEventListener("click", () => packCrateDialogEl.close());
+document.getElementById("add-pack-to-crate").addEventListener("click", () => showPackToCrate(openedPack));
 
 // --- M8 Card and Upload ----------------------------------------------------------
 // The Card is chosen once and found again by its volume identity, whatever

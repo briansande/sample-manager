@@ -484,9 +484,10 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .pack-card.selected { background: var(--selected-bg); border-color: var(--accent); }
 .pack-card h3 { margin: 0; font-size: var(--font-size-heading); overflow-wrap: anywhere; }
 .pack-card .folder { margin-top: var(--space-1); overflow-wrap: anywhere; }
-.pack-card .foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: var(--space-2); }
+.pack-card .foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-2); }
 .pack-card .counts { color: var(--text-muted); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 .pack-card .on-card { color: var(--accent-soft-text); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
+.pack-card .foot button { padding: 0 var(--space-2); }
 .pack-card input[type="checkbox"] { width: 20px; height: 20px; }
 
 /* --- Card view ------------------------------------------------------------------- */
@@ -601,6 +602,26 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .upload-dialog dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .upload-dialog p { margin: 0 0 var(--space-3); }
 .upload-dialog p:empty { display: none; }
+
+/* Adding a whole Pack to a Crate */
+.pack-crate-dialog { width: 34rem; border-color: var(--accent); }
+.pack-crate-dialog .confirm-title { color: var(--accent); overflow-wrap: anywhere; }
+.pack-crate-target { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+.pack-crate-target > input, .pack-crate-target > select { min-width: 0; }
+.pack-crate-dialog fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+}
+.pack-crate-dialog legend { padding: 0 var(--space-1); color: var(--text-muted); font-size: var(--font-size-small); }
+.pack-crate-dialog label { display: flex; align-items: center; gap: var(--space-2); }
+.pack-crate-dialog label .count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.pack-crate-dialog p { margin: 0 0 var(--space-3); }
+.pack-crate-dialog p:empty { display: none; }
+
 button.warning { background: var(--warning-soft); border-color: var(--warning); color: var(--warning); }
 
 /* --- Dragging Samples to a Crate --------------------------------------------------- */

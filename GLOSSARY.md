@@ -35,7 +35,7 @@ A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" 
 _Avoid_: Pack family, product
 
 **Pack view**:
-Every Pack-group in the Library as a card, to Check whole or open. An opened Pack is the Library list narrowed to that Pack-group.
+Every Pack-group in the Library as a card, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes only the C1 to C5 notes of each Multisample (see Multisample), and neither uses nor changes the Checks.
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
 
 **Sound Type**:

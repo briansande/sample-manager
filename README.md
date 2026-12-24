@@ -12,7 +12,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
 - **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags, and click the Name, Pack or Size header to sort.
 - **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows). Checking the row, or dragging it onto a Crate, takes only its Cs from C1 to C5: five files instead of up to 128. Any other note can be added on its own from the expanded row.
-- **Packs at a glance.** The Pack view shows every Pack as a card. Check a whole Pack with one click to add it to a Crate, or double-click to open it. Each card also says how much of the Pack is on the Card.
+- **Packs at a glance.** The Pack view shows every Pack as a card. **Add to Crate…** puts a whole Pack into a new or existing Crate, leaving out any Sound Types you don't want. You can also Check a whole Pack with one click, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.
 - **Upload to the M8.** A Crate's Samples are copied into `/LIB/<Crate>/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). A Crate keeps the folder its first Upload gave it, even if you rename it. Each Crate's folder is complete by itself, so a Sample in two Crates is copied into both. Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. A running Upload can be cancelled; Uploading again copies the rest.
 - **See what is on the Card.** The Card view reads the Card fresh and shows where each file came from. It flags files that were deleted on the M8 (*missing*) or put there by hand (*unrecognised*).
@@ -23,7 +23,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 
 1. **Choose…** a Library Root and press **Rescan**. Later Rescans only read what changed.
 2. Browse, search and filter. Click a row to hear it.
-3. Build a Crate: drag rows onto it, or tick the box on the rows (or whole Packs) you want and press **Add** next to **Add checked to**.
+3. Build a Crate: drag rows onto it, tick the box on the rows you want and press **Add** next to **Add checked to**, or press **Add to Crate…** on a Pack.
 4. Under **M8 Card**, press **Choose…** and pick the SD card's drive. The app recognises it by its volume, so it is found again whatever drive letter Windows gives it next time.
 5. Open the Crate and press **Upload this Crate to Card**. It shows how many Samples it would copy and the space they need before anything is written.
 
