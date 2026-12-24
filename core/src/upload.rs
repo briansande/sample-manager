@@ -19,6 +19,11 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// How many files are copied before they are recorded and put in their folders
+/// together. More is faster on a slow Card, but an Upload cut short has to copy
+/// the unfinished batch again.
+const BATCH: usize = 25;
+
 /// What an Upload will do, worked out before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadPlan {
@@ -167,6 +172,7 @@ pub struct UploadJob {
     card_root: PathBuf,
     /// The full path on the PC of each planned file's Version, in plan order.
     sources: Vec<PathBuf>,
+    batch: usize,
 }
 
 /// An Upload that has stopped copying, for [`Core::finish_upload`].
@@ -328,6 +334,7 @@ impl Core {
             plan,
             card_root: planning.card_root,
             sources: planning.sources,
+            batch: BATCH,
         })
     }
 
@@ -387,6 +394,12 @@ impl UploadJob {
     /// What this Upload will do.
     pub fn plan(&self) -> &UploadPlan {
         &self.plan
+    }
+
+    /// Put files in their folders this many at a time.
+    pub fn in_batches_of(mut self, files: usize) -> Self {
+        self.batch = files;
+        self
     }
 
     /// Copy each planned file byte-for-byte, recording it on the Card as it
@@ -451,6 +464,26 @@ impl UploadJob {
         }
         let mut writer = RecordWriter::start(&self.card_root)?;
         let mut files = files.into_iter().zip(&self.sources).peekable();
+        // The files copied but not in their folders yet.
+        let mut waiting: Vec<(i64, String, UploadedFile)> = Vec::new();
+        let mut put_in_place = |writer: &mut RecordWriter,
+                                waiting: &mut Vec<(i64, String, UploadedFile)>,
+                                summary: &mut UploadSummary| {
+            let results = writer.put_in_place();
+            for ((crate_id, crate_name, file), result) in waiting.drain(..).zip(results) {
+                match result {
+                    Ok(()) => {
+                        nothing_there.remove(&crate_id);
+                        summary.added.push(file);
+                    }
+                    Err(e) => summary.failed.push(FailedUpload {
+                        crate_name,
+                        sample_id: file.sample_id,
+                        reason: e.to_string(),
+                    }),
+                }
+            }
+        };
         while let Some(((crate_id, crate_name, file), source)) = files.next() {
             if cancelled() {
                 summary.cancelled = true;
@@ -470,13 +503,13 @@ impl UploadJob {
                 Some(((_, next, _), _)) => next.clone(),
                 None => crate_name.clone(),
             };
-            match writer.add(source, recorded) {
+            match writer.copy(source, recorded) {
                 Ok(()) => {
-                    nothing_there.remove(&crate_id);
-                    summary.added.push(UploadedFile {
+                    let uploaded = UploadedFile {
                         sample_id: file.sample_id,
                         card_path: file.card_path,
-                    });
+                    };
+                    waiting.push((crate_id, crate_name, uploaded));
                 }
                 Err(e) => summary.failed.push(FailedUpload {
                     crate_name,
@@ -484,10 +517,14 @@ impl UploadJob {
                     reason: e.to_string(),
                 }),
             }
+            if writer.waiting() >= self.batch || files.peek().is_none() {
+                put_in_place(&mut writer, &mut waiting, &mut summary);
+            }
             done.files_done += 1;
             done.bytes_done += size;
             progress(done.clone());
         }
+        put_in_place(&mut writer, &mut waiting, &mut summary);
         writer.finish();
         Ok(summary)
     }

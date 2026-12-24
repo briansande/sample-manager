@@ -19,14 +19,17 @@ const LEAD: &str = "Vendor/SID From Mars/WAV/Leads/Lead 01.wav";
 const RECORD: &str = "sample-library.json";
 const PARTIAL: &str = "sample-library.json.partial";
 const ADDITIONS: &str = "sample-library.additions";
-const COPYING: &str = "sample-library.copying";
+/// What the lead, third to be copied, is copied to.
+const COPYING: &str = "sample-library.copying-2";
+const KICK_FILE: &str = "Kit/KICK/808 Kick 01.wav";
+const KICK_2_FILE: &str = "Kit/KICK/808 Kick 02.wav";
 const LEAD_FILE: &str = "Kit/SYNTH/SID Lead 01.wav";
 
 struct Setup {
     card: CardFixture,
     core: Core,
     kit: i64,
-    _library: LibraryFixture,
+    library: LibraryFixture,
     _data: TempDir,
 }
 
@@ -50,7 +53,7 @@ fn setup() -> Setup {
         card,
         core,
         kit,
-        _library: library,
+        library,
         _data: data,
     }
 }
@@ -66,11 +69,29 @@ impl Setup {
 
     /// Upload the Crate and crash once `files` are copied.
     fn crash_after(&self, files: usize) {
+        let job = self.core.start_upload(self.kit).unwrap().in_batches_of(1);
+        let crashed = catch_unwind(AssertUnwindSafe(|| {
+            job.run(|p| assert!(p.files_done < files, "the simulated crash"))
+        }));
+        assert!(crashed.is_err());
+    }
+
+    /// Upload the Crate as one batch and crash once `files` are copied.
+    fn crash_in_batch(&self, files: usize) {
         let job = self.core.start_upload(self.kit).unwrap();
         let crashed = catch_unwind(AssertUnwindSafe(|| {
             job.run(|p| assert!(p.files_done < files, "the simulated crash"))
         }));
         assert!(crashed.is_err());
+    }
+
+    /// Take files, listed in the order they were copied, back out of their
+    /// folders, as if they never got there; "" leaves that one.
+    fn back_to_copying(&self, files: &[&str]) {
+        for (n, file) in files.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
+            let copying = self.lib(&format!("sample-library.copying-{n}"));
+            fs::rename(self.lib(file), copying).unwrap();
+        }
     }
 
     /// Identity and state of every file of the Managed Folder in the Card view.
@@ -104,8 +125,10 @@ impl Setup {
     }
 
     fn assert_tidy(&self, moment: &str) {
-        for left_over in [PARTIAL, ADDITIONS, COPYING] {
-            assert!(!self.lib(left_over).exists(), "{moment}: {left_over}");
+        for entry in fs::read_dir(self.card.root().join("LIB")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let left_over = name.starts_with("sample-library.") && name != RECORD;
+            assert!(!left_over, "{moment}: {name}");
         }
     }
 }
@@ -219,6 +242,83 @@ fn whatever_the_moment_removed_files_do_not_come_back_into_the_record() {
         assert_eq!(s.recorded(), ids(&[KICK_2]), "{moment}");
         s.assert_tidy(moment);
     }
+}
+
+/// Every moment an Upload can be cut short while the kicks and the lead are
+/// one batch, and which of them had got into their folders.
+const BATCH_MOMENTS: [(&str, Interrupt, &[&str]); 4] = [
+    ("before the batch is recorded", |s| s.crash_in_batch(2), &[]),
+    (
+        "while recording the batch",
+        |s| {
+            s.crash_after(3);
+            s.back_to_copying(&[KICK_FILE, KICK_2_FILE, LEAD_FILE]);
+            let additions = fs::read(s.lib(ADDITIONS)).unwrap();
+            fs::write(s.lib(ADDITIONS), &additions[..additions.len() - 30]).unwrap();
+        },
+        &[],
+    ),
+    (
+        "with the batch recorded but none of it in its folder",
+        |s| {
+            s.crash_after(3);
+            s.back_to_copying(&[KICK_FILE, KICK_2_FILE, LEAD_FILE]);
+        },
+        &[],
+    ),
+    (
+        "with only the first of the batch in its folder",
+        |s| {
+            s.crash_after(3);
+            s.back_to_copying(&["", KICK_2_FILE, LEAD_FILE]);
+        },
+        &[KICK],
+    ),
+];
+
+#[test]
+fn a_batch_cut_short_counts_only_what_got_into_its_folder() {
+    for (moment, interrupt, in_place) in BATCH_MOMENTS {
+        let s = setup();
+        interrupt(&s);
+        let card_before = tree_hash(s.card.root());
+        let there = [&[HAT], in_place].concat();
+        assert_eq!(s.shown(), present(&there), "{moment}");
+        assert_eq!(tree_hash(s.card.root()), card_before, "{moment}");
+
+        let summary = s.core.upload(s.kit).unwrap();
+
+        assert_eq!(summary.added.len(), 4 - there.len(), "{moment}");
+        assert_eq!(s.shown(), present(&[HAT, KICK, KICK_2, LEAD]), "{moment}");
+        assert_eq!(s.recorded(), ids(&[HAT, KICK, KICK_2, LEAD]), "{moment}");
+        s.assert_tidy(moment);
+        for (file, id) in [(KICK_FILE, KICK), (KICK_2_FILE, KICK_2), (LEAD_FILE, LEAD)] {
+            let original = fs::read(s.library.root().join(id)).unwrap();
+            assert_eq!(fs::read(s.lib(file)).unwrap(), original, "{moment}: {file}");
+        }
+    }
+}
+
+#[test]
+fn a_file_blocked_after_it_was_copied_fails_alone() {
+    let s = setup();
+    let job = s.core.start_upload(s.kit).unwrap();
+    let blocked = s.lib(KICK_FILE);
+
+    // Made by hand while the batch is being copied.
+    let ended = job.run(|p| {
+        if p.files_done == 1 {
+            fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+            fs::write(&blocked, b"mine").unwrap();
+        }
+    });
+    let summary = s.core.finish_upload(ended).unwrap();
+
+    assert_eq!(summary.failed.len(), 1);
+    assert_eq!(summary.failed[0].sample_id, KICK);
+    assert_eq!(fs::read(&blocked).unwrap(), b"mine");
+    assert_eq!(s.recorded(), ids(&[HAT, KICK_2, LEAD]));
+    s.assert_tidy("after a blocked file");
 }
 
 #[test]

@@ -132,7 +132,7 @@ fn both_files_stay_recorded_when_the_second_upload_is_interrupted() {
     let kit = s.crate_of("Kit", &[KICK]);
     let live = s.crate_of("Live", &[KICK, KICK_2]);
     s.core.upload(kit).unwrap();
-    let job = s.core.start_upload(live).unwrap();
+    let job = s.core.start_upload(live).unwrap().in_batches_of(1);
     let crash = AssertUnwindSafe(|| job.run(|_| panic!("the simulated crash")));
     assert!(catch_unwind(crash).is_err());
 
@@ -557,7 +557,7 @@ fn a_crate_renamed_during_its_first_upload_keeps_the_folder_its_files_are_in() {
 fn a_crash_during_its_first_upload_leaves_the_crate_its_folder() {
     let s = setup(LibraryFixture::typical());
     let kit = s.crate_of("Kit", &[KICK, KICK_2]);
-    let job = s.core.start_upload(kit).unwrap();
+    let job = s.core.start_upload(kit).unwrap().in_batches_of(1);
     let crash = AssertUnwindSafe(|| job.run(|_| panic!("the simulated crash")));
     assert!(catch_unwind(crash).is_err());
 
