@@ -200,8 +200,15 @@ function toggleInSelection(pos) {
   renderRows();
 }
 
-/** Positions as the core's `RowSelection`: runs of query rows, and notes of expanded Multisamples by id. */
+/**
+ * Positions as the core's `RowSelection`: runs of query rows, and notes of
+ * expanded Multisamples by id. Notes all highlighted along with their
+ * Multisample's row are left to that row, so they don't count as picked by hand.
+ */
 function rowSelection(positions) {
+  const inBlock = new Map(expansions.map((e) => [e.top, 0]));
+  for (const { top } of positions) if (inBlock.has(top)) inBlock.set(top, inBlock.get(top) + 1);
+  const wholeTops = new Set(expansions.filter((e) => inBlock.get(e.top) === e.notes.length + 1).map((e) => e.top));
   const tops = positions.filter((p) => p.note < 0).map((p) => p.top).sort((a, b) => a - b);
   const rows = [];
   for (const top of tops) {
@@ -209,8 +216,16 @@ function rowSelection(positions) {
     if (last && last.end === top) last.end += 1;
     else rows.push({ start: top, end: top + 1 });
   }
-  const samples = positions.filter((p) => p.note >= 0).map((p) => rowOf(p)?.id).filter((id) => id != null);
+  const samples = positions
+    .filter((p) => p.note >= 0 && !wholeTops.has(p.top))
+    .map((p) => rowOf(p)?.id)
+    .filter((id) => id != null);
   return { query: currentQuery(), rows, samples };
+}
+
+/** The row at `pos` alone as a `RowSelection`. */
+function onlyRow(pos, row) {
+  return row.multisample ? rowSelection([pos]) : { samples: [row.id] };
 }
 
 function currentQuery() {
@@ -334,7 +349,6 @@ function rowElement(v, pos, row) {
   }
   const name = document.createElement("td");
   if (row.multisample) {
-    // A collapsed Multisample: its notes are checked one by one, so no box.
     const ms = row.multisample;
     tr.classList.add("multisample");
     tr.setAttribute("aria-expanded", expansions.some((e) => e.top === pos.top));
@@ -345,9 +359,7 @@ function rowElement(v, pos, row) {
     badge.textContent = `Multisample, ${ms.note_count} ${ms.note_count === 1 ? "note" : "notes"}`;
     name.append(toggle, ms.name, badge);
     name.title = ms.name;
-    const check = document.createElement("td");
-    check.className = "check";
-    tr.append(check, name);
+    tr.append(checkCell(pos, row), name);
   } else {
     if (pos.note >= 0) {
       tr.classList.add("note");
@@ -371,7 +383,7 @@ function rowElement(v, pos, row) {
       if (currentCrate != null) marker.title = "In this Crate's folder on the Card";
       name.append(marker);
     }
-    tr.append(checkCell(row.id), name);
+    tr.append(checkCell(pos, row), name);
   }
   const soundType = document.createElement("td");
   const pack = document.createElement("td");
@@ -1442,54 +1454,61 @@ const clearChecksBtn = document.getElementById("clear-checks");
 const checkShownBtn = document.getElementById("check-shown");
 let checked = new Set();
 
-/** The checkbox cell at the start of a Sample row. */
-function checkCell(id) {
+/** The Samples a row takes when Checked. */
+function takenBy(row) {
+  return row.multisample?.taken ?? [row.id];
+}
+
+/** The checkbox cell at the start of the row at `pos`. */
+function checkCell(pos, row) {
   const td = document.createElement("td");
   td.className = "check";
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.dataset.id = id;
-  box.checked = checked.has(id);
+  box.taken = takenBy(row);
+  showCheck(box);
   box.setAttribute("aria-label", "Check");
   box.addEventListener("change", () => {
     box.blur(); // so the arrow keys go back to moving through the list
-    setChecked([id], box.checked).catch(showError);
+    setChecked(onlyRow(pos, row), box.checked).catch(showError);
   });
   td.append(box);
   return td;
 }
 
-async function setChecked(ids, on) {
-  await invoke(on ? "check_samples" : "uncheck_samples", { ids });
+function showCheck(box) {
+  box.checked = box.taken.every((id) => checked.has(id));
+  box.indeterminate = !box.checked && box.taken.some((id) => checked.has(id));
+}
+
+/** Check what a `RowSelection` takes, or Uncheck all it reaches; answers what to say about it. */
+async function setChecked(picked, on) {
+  const count = on ? await invoke("count_taken", { selection: picked }) : null;
+  const changed = await invoke(on ? "check_selected" : "uncheck_selected", { selection: picked });
   await refreshChecks();
+  return `${on ? "Checked" : "Unchecked"} ${plural(count ?? changed, "Sample")}`;
 }
 
-/** The Samples the row at `pos` stands for: its own, or a Multisample's notes that the filters show. */
-async function rowSampleIds(pos, row) {
-  return row.multisample ? invoke("selected_samples", { selection: rowSelection([pos]) }) : [row.id];
-}
-
-/** The playing row's Samples, or none if the list changed while the row was loading. */
-async function currentSampleIds() {
+/** The playing row and the Samples it takes, or null if the list changed while it was loading. */
+async function currentRowToCheck() {
   const pos = selected;
-  if (pos == null) return [];
+  if (pos == null) return null;
   const asked = generation;
   const row = await ensureRow(pos);
-  return row && asked === generation ? rowSampleIds(pos, row) : [];
+  return row && asked === generation ? { picked: onlyRow(pos, row), taken: takenBy(row) } : null;
 }
 
 // One toggle at a time, so a quick second press sees what the first one did.
 let toggling = Promise.resolve();
 
-/** C: Check the playing row, or Uncheck it if all its Samples are checked. */
+/** C: Check the playing row, or Uncheck it if all the Samples it takes are checked. */
 function toggleCurrentCheck() {
-  const pressedOn = currentSampleIds();
+  const pressedOn = currentRowToCheck();
   toggling = Promise.all([pressedOn, toggling])
-    .then(async ([ids]) => {
-      if (ids.length === 0) return;
-      const on = !ids.every((id) => checked.has(id));
-      await setChecked(ids, on);
-      statusEl.textContent = `${on ? "Checked" : "Unchecked"} ${plural(ids.length, "Sample")}`;
+    .then(async ([row]) => {
+      if (!row) return;
+      const on = !row.taken.every((id) => checked.has(id));
+      statusEl.textContent = await setChecked(row.picked, on);
     })
     .catch(showError);
 }
@@ -1497,9 +1516,7 @@ function toggleCurrentCheck() {
 /** Reload the checks from the core and redraw the boxes and the summary. */
 async function refreshChecks() {
   checked = new Set(await invoke("checked_samples"));
-  for (const box of samplesEl.querySelectorAll("input[type=checkbox]")) {
-    box.checked = checked.has(box.dataset.id);
-  }
+  samplesEl.querySelectorAll("input[type=checkbox]").forEach(showCheck);
   const summary = await invoke("check_summary");
   checkSummaryEl.textContent =
     summary.count === 0
@@ -1537,9 +1554,8 @@ const rowMenuCheckBtn = document.getElementById("row-menu-check");
 const rowMenuUncheckBtn = document.getElementById("row-menu-uncheck");
 const rowMenuTagEl = document.getElementById("row-menu-tag");
 const rowMenuSuggestionsEl = document.getElementById("row-menu-suggestions");
-// What the open menu acts on: `{ title, target, count, ids }`; `ids` for a
-// few Samples, or `selection` for a Selection (perhaps every shown row), neither
-// for the checked Samples.
+// What the open menu acts on: `{ title, target, selection }`, without
+// `selection` for the checked Samples.
 let rowMenuFor = null;
 // Adding a User Tag: the box suggests existing User Tags as you type.
 let rowMenuTagNames = [];
@@ -1548,17 +1564,16 @@ let rowMenuSuggestionAt = -1; // the suggestion picked with the arrow keys, or -
 
 /** What a right-click on the row at `pos` acts on. */
 async function rowMenuSubject(pos, row) {
+  const onSelection = (title, picked) => ({ title, target: { kind: "selection", selection: picked }, selection: picked });
   if (selection.size > 1 && inSelection(pos)) {
     const picked = rowSelection([...selection.values()]);
-    const count = await invoke("count_selected", { selection: picked });
-    return { title: plural(count, "selected Sample"), target: { kind: "selection", selection: picked }, count, selection: picked };
+    return onSelection(plural(await invoke("count_selected", { selection: picked }), "selected Sample"), picked);
   }
   if (!row.multisample && checked.has(row.id)) {
     return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
   }
-  const ids = await rowSampleIds(pos, row);
-  const title = row.multisample ? `${row.multisample.name}, ${plural(ids.length, "note")}` : row.name;
-  return { title, target: { kind: "samples", ids }, count: ids.length, ids };
+  const title = row.multisample ? `${row.multisample.name}, ${plural(row.multisample.note_count, "note")}` : row.name;
+  return onSelection(title, onlyRow(pos, row));
 }
 
 samplesEl.addEventListener("contextmenu", async (event) => {
@@ -1586,7 +1601,7 @@ function showRowMenu(x, y, subject, tags, userTagNames) {
   const { target } = subject;
   rowMenuTitleEl.textContent = subject.title;
   rowMenuTitleEl.title = subject.title;
-  rowMenuCheckBtn.hidden = rowMenuUncheckBtn.hidden = subject.ids == null && subject.selection == null;
+  rowMenuCheckBtn.hidden = rowMenuUncheckBtn.hidden = subject.selection == null;
   rowMenuTagsEl.replaceChildren(
     ...(tags.length === 0
       ? [Object.assign(document.createElement("li"), { className: "none", textContent: "No User Tags" })]
@@ -1622,14 +1637,7 @@ function hideRowMenu() {
 
 async function checkFromMenu(on) {
   hideRowMenu();
-  const { ids, selection: picked, count } = rowMenuFor;
-  if (picked) {
-    await invoke(on ? "check_selected" : "uncheck_selected", { selection: picked });
-    await refreshChecks();
-  } else {
-    await setChecked(ids, on);
-  }
-  statusEl.textContent = `${on ? "Checked" : "Unchecked"} ${plural(count, "Sample")}`;
+  statusEl.textContent = await setChecked(rowMenuFor.selection, on);
 }
 
 rowMenuCheckBtn.addEventListener("click", () => checkFromMenu(true).catch(showError));
@@ -1738,9 +1746,21 @@ async function afterRescan() {
   await refreshChecks();
 }
 
+/** Say which folder on the Card a Crate uses, when that isn't its name. */
+function showFolder(el, name, folder) {
+  el.hidden = folder == null || folder === name;
+  el.textContent = el.hidden ? "" : `Folder on the Card: /LIB/${folder}`;
+}
+
+function showCrateFolder() {
+  const crate = crates.find((c) => c.id === currentCrate);
+  showFolder(document.getElementById("crate-folder"), crate?.name, crate?.folder);
+}
+
 /** Reload the Crate list in the side panel and the "Add checked to" picker. */
 async function refreshCrates() {
   crates = await invoke("list_crates");
+  showCrateFolder();
   showLibraryBtn.classList.toggle("current", currentCrate == null && !cardView && !packView && !openedPack);
   showPacksBtn.classList.toggle("current", packView || openedPack != null);
   showCardBtn.classList.toggle("current", cardView);
@@ -1806,6 +1826,7 @@ async function showCrate(id, returningTo) {
   currentCrate = id;
   crateViewEl.hidden = false;
   document.getElementById("crate-name").textContent = crate?.name ?? "";
+  showCrateFolder();
   document.getElementById("rename-crate-name").value = crate?.name ?? "";
   resetDeleteButton();
   const missing = members.filter((m) => !m.sample);
@@ -2058,7 +2079,7 @@ function startRowDrag() {
   dragLabelEl.textContent = whole ? "Selection" : (row.multisample?.name ?? row.name);
   dragLabelEl.hidden = false;
   if (whole || row.multisample) {
-    invoke("count_selected", { selection: drag.selection })
+    invoke("count_taken", { selection: drag.selection })
       .then((count) => rowDrag === drag && (dragLabelEl.textContent = plural(count, "Sample")))
       .catch(showError);
   }
@@ -2232,7 +2253,7 @@ function packCard(pack) {
   counts.textContent = `${plural(pack.sample_count, "Sample")} · ${plural(pack.row_count, "row")}`;
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.setAttribute("aria-label", `Check every Sample of ${pack.name}`);
+  box.setAttribute("aria-label", `Check ${pack.name}`);
   showPackCheck(box, pack);
   box.addEventListener("change", () => checkPack(pack.path, box.checked).catch(showError));
   foot.append(box);
@@ -2241,7 +2262,7 @@ function packCard(pack) {
 }
 
 function showPackCheck(box, pack) {
-  box.checked = pack.checked_count === pack.sample_count;
+  box.checked = pack.fully_checked;
   box.indeterminate = pack.checked_count > 0 && !box.checked;
 }
 
@@ -2386,6 +2407,7 @@ async function upload(crateId) {
     uploadStatusEl.textContent = `Upload refused: ${err}`;
   } finally {
     setUploading(false);
+    await refreshCrates(); // a first Upload fixes the Crate's folder
     await refreshChecks();
     await refreshCard();
     await refreshOnCard();
@@ -2399,16 +2421,18 @@ const uploadDialogEl = document.getElementById("upload-dialog");
 const uploadOkBtn = document.getElementById("upload-ok");
 const uploadReasonEl = document.getElementById("upload-reason");
 const uploadTotalsEl = document.getElementById("upload-totals");
+const uploadFolderEl = document.getElementById("upload-folder");
 let previewAsked = 0;
 
 async function confirmUpload(crateId) {
   const { name } = crates.find((c) => c.id === crateId);
   document.getElementById("upload-title").textContent = `Upload “${name}” to the Card`;
   uploadTotalsEl.hidden = true;
+  uploadFolderEl.hidden = true;
   uploadDialogEl.returnValue = "";
   uploadDialogEl.showModal();
   const closed = new Promise((resolve) => uploadDialogEl.addEventListener("close", resolve, { once: true }));
-  previewUpload(crateId).then(() => {
+  previewUpload(crateId, name).then(() => {
     if (!uploadOkBtn.disabled) uploadOkBtn.focus();
   });
   await closed;
@@ -2417,7 +2441,7 @@ async function confirmUpload(crateId) {
 }
 
 /** Show what the Upload would do now; it can be started only once that is known. */
-async function previewUpload(crateId) {
+async function previewUpload(crateId, name) {
   const asked = ++previewAsked;
   uploadOkBtn.disabled = true;
   uploadReasonEl.textContent = "Reading the Card…";
@@ -2430,6 +2454,7 @@ async function previewUpload(crateId) {
   }
   if (asked !== previewAsked) return;
   uploadTotalsEl.hidden = false;
+  showFolder(uploadFolderEl, name, preview.folder);
   document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "Sample");
   document.getElementById("upload-skipped").textContent = plural(preview.skipped, "Sample");
   document.getElementById("upload-needed").textContent = formatSize(preview.bytes_needed);

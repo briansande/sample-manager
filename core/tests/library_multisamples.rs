@@ -49,11 +49,12 @@ fn ids(rows: &[LibraryRow]) -> Vec<String> {
     rows.iter().map(|r| r.id.clone()).collect()
 }
 
-fn pluck(note_count: usize) -> Option<MultisampleSummary> {
+fn pluck(note_count: usize, taken: &[&str]) -> Option<MultisampleSummary> {
     Some(MultisampleSummary {
         id: path("Pluck"),
         name: "Pluck".into(),
         note_count,
+        taken: taken.iter().map(|name| path(name)).collect(),
     })
 }
 
@@ -69,7 +70,7 @@ fn a_multisample_is_one_row_standing_for_its_note_nearest_c3() {
         vec![path("Arp.wav"), path("Pluck D3.wav"), path("Zap.wav")]
     );
     let row = &page.rows[1];
-    assert_eq!(row.multisample, pluck(4));
+    assert_eq!(row.multisample, pluck(4, &["Pluck C2.wav", "Pluck C5.wav"]));
     assert_eq!(row.note.as_deref(), Some("D3"));
     assert_eq!(page.rows[0].multisample, None);
     assert_eq!(page.rows[0].note, None);
@@ -92,7 +93,10 @@ fn paging_counts_a_multisample_once_and_never_splits_it() {
     assert!(pages.iter().all(|p| p.total == 3));
     assert_eq!(ids(&pages[0].rows), vec![path("Arp.wav")]);
     assert_eq!(ids(&pages[1].rows), vec![path("Pluck D3.wav")]);
-    assert_eq!(pages[1].rows[0].multisample, pluck(4));
+    assert_eq!(
+        pages[1].rows[0].multisample,
+        pluck(4, &["Pluck C2.wav", "Pluck C5.wav"])
+    );
     assert_eq!(ids(&pages[2].rows), vec![path("Zap.wav")]);
     assert!(pages[3].rows.is_empty());
 }
@@ -130,7 +134,7 @@ fn a_search_matching_only_some_notes_still_lists_the_multisample_with_those_note
 
     assert_eq!(page.total, 1);
     assert_eq!(ids(&page.rows), vec![path("Pluck G3.wav")]);
-    assert_eq!(page.rows[0].multisample, pluck(1));
+    assert_eq!(page.rows[0].multisample, pluck(1, &["Pluck G3.wav"]));
     assert_eq!(ids(&notes), vec![path("Pluck G3.wav")]);
 }
 
@@ -153,7 +157,10 @@ fn a_crate_filter_lists_only_the_crates_samples_grouped_the_same_way() {
 
     assert_eq!(page.total, 2);
     assert_eq!(ids(&page.rows), vec![path("Pluck G3.wav"), path("Zap.wav")]);
-    assert_eq!(page.rows[0].multisample, pluck(2));
+    assert_eq!(
+        page.rows[0].multisample,
+        pluck(2, &["Pluck C5.wav", "Pluck G3.wav"])
+    );
     assert_eq!(
         ids(&notes),
         vec![path("Pluck G3.wav"), path("Pluck C5.wav")]

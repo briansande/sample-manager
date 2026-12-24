@@ -14,6 +14,9 @@ pub struct Crate {
     /// Stable while the Crate exists; commands address a Crate by it.
     pub id: i64,
     pub name: String,
+    /// Its folder on the Card, whatever the Crate is called now; `None` before
+    /// its first Upload.
+    pub folder: Option<String>,
     /// How many Samples the Crate holds, including any missing from the Library.
     pub sample_count: usize,
 }
@@ -187,11 +190,13 @@ impl Core {
         Ok(Crate {
             id: self.catalog.conn.last_insert_rowid(),
             name: name.to_string(),
+            folder: None,
             sample_count: 0,
         })
     }
 
-    /// Rename a Crate. Its Samples stay in it.
+    /// Rename a Crate. Its Samples stay in it, and it keeps the folder on the
+    /// Card its first Upload gave it, as M8 songs refer to the files there.
     pub fn rename_crate(&self, id: i64, name: &str) -> Result<()> {
         self.ensure_crate(id)?;
         let name = crate_name(name)?;
@@ -216,7 +221,7 @@ impl Core {
     /// Every Crate, ordered by name ignoring case.
     pub fn list_crates(&self) -> Result<Vec<Crate>> {
         let mut stmt = self.catalog.conn.prepare(
-            "SELECT c.id, c.name, COUNT(m.sample_id) FROM crates c
+            "SELECT c.id, c.name, c.folder, COUNT(m.sample_id) FROM crates c
              LEFT JOIN crate_samples m ON m.crate_id = c.id
              GROUP BY c.id ORDER BY c.name, c.id",
         )?;
@@ -225,7 +230,8 @@ impl Core {
                 Ok(Crate {
                     id: r.get(0)?,
                     name: r.get(1)?,
-                    sample_count: r.get(2)?,
+                    folder: r.get(2)?,
+                    sample_count: r.get(3)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -247,28 +253,28 @@ impl Core {
         Ok(())
     }
 
-    /// Add every Sample a Selection reaches to a Crate; ones already in it are
-    /// left as they are. Fails, adding none, if a named Sample is not in the
-    /// Catalog.
+    /// Add every Sample a Selection takes (see [`RowSelection`]) to a Crate;
+    /// ones already in it are left as they are. Fails, adding none, if a named
+    /// Sample is not in the Catalog.
     pub fn add_selected_to_crate(
         &self,
         id: i64,
         selection: &RowSelection,
     ) -> Result<CrateAddition> {
         self.ensure_crate(id)?;
-        let reached = self.count_selected(selection)?;
-        let (selected, mut values) = self.catalog.selected_sample_ids(selection)?;
+        let count = self.count_taken(selection)?;
+        let (taken, mut values) = self.catalog.taken_sample_ids(selection)?;
         values.insert(0, Value::Integer(id));
         let added = self.catalog.conn.execute(
             &format!(
                 "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
-                 SELECT ?, id FROM ({selected})"
+                 SELECT ?, id FROM ({taken})"
             ),
             params_from_iter(values.iter()),
         )?;
         Ok(CrateAddition {
             added,
-            already_in: reached - added,
+            already_in: count - added,
         })
     }
 

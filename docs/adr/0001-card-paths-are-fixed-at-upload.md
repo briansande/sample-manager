@@ -9,4 +9,5 @@ Each Crate's folder is complete by itself: a Sample in two Crates is copied into
 - A Sample can sit in a Sound Type folder that no longer matches its current Sound Type in the Library. This is deliberate; don't "fix" it by re-filing. The same Sample can even sit in different Sound Type folders of two Crates.
 - The record file on the Card, not the Catalog, is the source of truth for what is on the Card and where. It lists one file per Sample and Crate folder.
 - "Already on the Card" is asked of one Crate's folder for Upload and in a Crate view, and of the whole Card in the Library and Pack views.
+- A Crate's folder is fixed at its first Upload. Renaming the Crate later changes only its name in the app: following the new name would break songs or copy everything twice. The app shows the folder where the two differ, and a new Crate given the old name gets another folder.
 - A Crate must get the same folder at every Upload, so the folder is kept with the Crate in the Catalog and in Backups. When a Crate is deleted its folder and files stay, and a later Crate whose name gives the same folder carries on in it.

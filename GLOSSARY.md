@@ -59,7 +59,7 @@ The Version of a Sample that is previewed and Uploaded: the best one (highest bi
 _Avoid_: Default version, active version, selected version
 
 **Multisample**:
-A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
+A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. The row stands for every note that matches the search and filters when it is tagged, Unchecked or given a Sound Type, but Checking it or adding it to a Crate takes only the Cs from C1 to C5 among them, or if there are none the one note closest to C3 (named as the Packs do: C-2 is MIDI note 0, C3 is 60). In a Crate view it takes all the notes that Crate holds, as they were already chosen. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
 _Avoid_: Instrument, sample set, chromatic set
 
 **Tag**:
@@ -75,15 +75,15 @@ A Tag the user applied, or that an Import file added on the user's behalf. The u
 _Avoid_: Manual tag, custom tag
 
 **Crate**:
-A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates.
+A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "Techno Kit"). A Sample can be in many Crates. Its folder on the Card is fixed at its first Upload: renaming the Crate after that changes only its name in the app, and later Uploads go to the same folder.
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
-To mark a Sample in the Library as one to add to a Crate. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
+To mark a Sample in the Library as one to add to a Crate. Checking a Multisample's row, a whole Pack or every shown row takes only the C1 to C5 notes of each Multisample (see Multisample), and its box shows as checked once all of those are; Unchecking reaches every note. A single note can be Checked on its own whatever its pitch. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
 _Avoid_: Tick, mark, select
 
 **Selection**:
-Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for its notes.
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for all its shown notes when Unchecking, tagging or changing the Sound Type, and for its C1 to C5 notes when Checking or dragging (all of them in a Crate view). A note highlighted by itself is always taken.
 _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:
@@ -113,7 +113,7 @@ What tells one Drive from another whatever drive letter Windows gives it, so the
 _Avoid_: Drive letter, serial, drive ID
 
 **Managed Folder**:
-The single folder on the Card that the app owns: `/LIB`, with one folder per Uploaded Crate and in it one subfolder per Sound Type (e.g. `/LIB/Techno Kit/KICK`). A Crate's folder has the Crate's name, changed where the Card can't hold it or another Crate's folder has it, and holds every Sample Uploaded in that Crate, so a Sample in two Crates is on the Card twice. Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
+The single folder on the Card that the app owns: `/LIB`, with one folder per Uploaded Crate and in it one subfolder per Sound Type (e.g. `/LIB/Techno Kit/KICK`). A Crate's folder has the name the Crate had at its first Upload, changed where the Card can't hold it or another Crate's folder has it, and holds every Sample Uploaded in that Crate, so a Sample in two Crates is on the Card twice. Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
 _Avoid_: Sync folder, output folder
 
 **Card name**:
