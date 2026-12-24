@@ -129,7 +129,7 @@ The app's list, kept inside the Managed Folder, of every file an Upload put ther
 _Avoid_: Manifest, index, sync state
 
 **Upload**:
-Copying a Crate's Samples into that Crate's folder in the Managed Folder. A Sample already in that folder is skipped, wherever else on the Card it is. A Crate is the only thing that can be Uploaded. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
+Copying a Crate's Samples into that Crate's folder in the Managed Folder. A Sample already in that folder is skipped, wherever else on the Card it is. Only Crates can be Uploaded: one, or all of them at once, each into its own folder. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
 _Avoid_: Sync, send, push, export
 
 **Remove**:

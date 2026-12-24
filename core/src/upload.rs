@@ -1,4 +1,4 @@
-//! Upload: copying a Crate's Samples into the Managed Folder on the Card,
+//! Upload: copying the Samples of a Crate, or of every Crate, into the Managed Folder on the Card,
 //! `/LIB/<Crate>/<SOUND TYPE>/`, under short Card names, and recording each file
 //! in the Record file. Upload only ever adds: it never overwrites, moves or erases a
 //! file, and writes nothing outside `/LIB`.
@@ -22,13 +22,8 @@ use std::path::{Path, PathBuf};
 /// What an Upload will do, worked out before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadPlan {
-    /// The files to copy, in Sample id order.
-    pub files: Vec<PlannedFile>,
-    /// Identities of the Samples already in the Crate's folder, which are left alone.
-    pub skipped: Vec<String>,
-    /// Identities of Crate members the last Rescan did not find, which cannot
-    /// be Uploaded.
-    pub not_in_library: Vec<String>,
+    /// What each Crate's folder gets, in the order the Crates are copied.
+    pub crates: Vec<CratePlan>,
     /// Card space the Upload takes: each file rounded up to whole clusters,
     /// plus new folders and the Record file.
     pub bytes_needed: u64,
@@ -36,17 +31,48 @@ pub struct UploadPlan {
     pub free_bytes: u64,
 }
 
+/// One Crate's part of an [`UploadPlan`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CratePlan {
+    pub crate_id: i64,
+    pub crate_name: String,
+    /// The Crate's folder inside the Managed Folder.
+    pub folder: String,
+    /// The files to copy, in Sample id order.
+    pub files: Vec<PlannedFile>,
+    /// Identities of the Samples already in the Crate's folder, which are left alone.
+    pub skipped: Vec<String>,
+    /// Identities of Crate members the last Rescan did not find, which cannot
+    /// be Uploaded.
+    pub not_in_library: Vec<String>,
+}
+
+impl CratePlan {
+    /// Whether the Crate has, or will have, anything in its folder. One that
+    /// has not takes no folder.
+    fn uses_folder(&self) -> bool {
+        !(self.files.is_empty() && self.skipped.is_empty())
+    }
+}
+
 impl UploadPlan {
     fn fits(&self) -> bool {
         self.bytes_needed <= self.free_bytes
+    }
+
+    fn files(&self) -> impl Iterator<Item = &PlannedFile> {
+        self.crates.iter().flat_map(|c| &c.files)
     }
 }
 
 /// An [`UploadPlan`] in figures, for the user to confirm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadPreview {
+    /// Crates with Samples in the Library to put on the Card, or there already.
+    pub crates: usize,
+    /// Files to copy: a Sample counts once for each Crate's folder it goes in.
     pub to_copy: usize,
-    /// Samples already in the Crate's folder.
+    /// Files already in their Crate's folder, counted the same way.
     pub skipped: usize,
     pub bytes_needed: u64,
     pub free_bytes: u64,
@@ -69,6 +95,8 @@ pub struct PlannedFile {
 /// How far an Upload has got, reported after each file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadProgress {
+    /// The Crate being copied now, or the last one once every file is done.
+    pub crate_name: String,
     /// Files copied (or failed) so far.
     pub files_done: usize,
     /// Files the Upload copies in all.
@@ -82,9 +110,9 @@ pub struct UploadProgress {
 /// What an Upload did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UploadSummary {
-    /// The files copied onto the Card, in Sample id order.
+    /// The files copied onto the Card, Crate by Crate in Sample id order.
     pub added: Vec<UploadedFile>,
-    /// Identities of the Samples already in the Crate's folder.
+    /// Identities of the Samples already in their Crate's folder, once for each.
     pub skipped: Vec<String>,
     /// Samples that could not be put on the Card, and why.
     pub failed: Vec<FailedUpload>,
@@ -104,21 +132,33 @@ pub struct UploadedFile {
 /// A Sample an Upload could not put on the Card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FailedUpload {
+    /// The Crate it was to be Uploaded in.
+    pub crate_name: String,
     /// The Sample's identity.
     pub sample_id: String,
     /// What went wrong, for the user.
     pub reason: String,
 }
 
-/// An Upload ready to copy: start it with [`Core::start_upload`], which has
-/// already checked that it fits, then [`UploadJob::run`] it. It needs nothing
+/// An Upload ready to copy: start it with [`Core::start_upload`] or
+/// [`Core::start_upload_all`], which have already checked that it fits, then
+/// [`UploadJob::run`] it. It needs nothing
 /// more from the core, so other commands can run while it copies.
 pub struct UploadJob {
     plan: UploadPlan,
-    /// The Crate's folder inside the Managed Folder.
-    folder: String,
     card_root: PathBuf,
     /// The full path on the PC of each planned file's Version, in plan order.
+    sources: Vec<PathBuf>,
+}
+
+/// What is on the Card as an Upload is planned, and what the Crates planned so
+/// far will add to it.
+struct Planning {
+    card_root: PathBuf,
+    on_disk: HashMap<String, (String, u64)>,
+    record: CardRecord,
+    names: CardNames,
+    folders: Vec<String>,
     sources: Vec<PathBuf>,
 }
 
@@ -127,15 +167,25 @@ impl Core {
     /// copied where, which are already in its folder, and the space it takes. The
     /// Card must be chosen and plugged in.
     pub fn plan_upload(&self, crate_id: i64) -> Result<UploadPlan> {
-        Ok(self.upload_job(crate_id)?.plan)
+        Ok(self.upload_job(&[crate_id])?.plan)
     }
 
     /// [`Core::plan_upload`] in figures.
     pub fn preview_upload(&self, crate_id: i64) -> Result<UploadPreview> {
-        let plan = self.plan_upload(crate_id)?;
+        self.preview(&[crate_id])
+    }
+
+    /// [`Core::preview_upload`] for every Crate at once.
+    pub fn preview_upload_all(&self) -> Result<UploadPreview> {
+        self.preview(&self.every_crate()?)
+    }
+
+    fn preview(&self, crate_ids: &[i64]) -> Result<UploadPreview> {
+        let plan = self.upload_job(crate_ids)?.plan;
         Ok(UploadPreview {
-            to_copy: plan.files.len(),
-            skipped: plan.skipped.len(),
+            crates: plan.crates.iter().filter(|c| c.uses_folder()).count(),
+            to_copy: plan.files().count(),
+            skipped: plan.crates.iter().map(|c| c.skipped.len()).sum(),
             bytes_needed: plan.bytes_needed,
             free_bytes: plan.free_bytes,
             fits: plan.fits(),
@@ -145,16 +195,28 @@ impl Core {
     /// Plan an Upload, make sure it fits, and settle the Crate's folder for good.
     /// Refused, before anything is written, if the Card has too little free space.
     pub fn start_upload(&self, crate_id: i64) -> Result<UploadJob> {
-        let job = self.upload_job(crate_id)?;
+        self.start(&[crate_id])
+    }
+
+    /// [`Core::start_upload`] for every Crate, each into its own folder, as
+    /// Uploading them one by one in name order would. Refused if they don't all fit.
+    pub fn start_upload_all(&self) -> Result<UploadJob> {
+        self.start(&self.every_crate()?)
+    }
+
+    fn start(&self, crate_ids: &[i64]) -> Result<UploadJob> {
+        let job = self.upload_job(crate_ids)?;
         if !job.plan.fits() {
             return Err(Error::CardFull {
                 needed: job.plan.bytes_needed,
                 free: job.plan.free_bytes,
             });
         }
-        if !(job.plan.files.is_empty() && job.plan.skipped.is_empty()) {
-            fix_folder(&self.catalog.conn, crate_id, &job.folder)?;
+        let tx = self.catalog.conn.unchecked_transaction()?;
+        for c in job.plan.crates.iter().filter(|c| c.uses_folder()) {
+            fix_folder(&tx, c.crate_id, &c.folder)?;
         }
+        tx.commit()?;
         Ok(job)
     }
 
@@ -163,17 +225,37 @@ impl Core {
         self.start_upload(crate_id)?.run(|_| {})
     }
 
+    /// Upload every Crate to the Card: [`Core::start_upload_all`], then run it.
+    pub fn upload_all(&self) -> Result<UploadSummary> {
+        self.start_upload_all()?.run(|_| {})
+    }
+
+    fn every_crate(&self) -> Result<Vec<i64>> {
+        Ok(self.list_crates()?.iter().map(|c| c.id).collect())
+    }
+
     /// The Crate's folder inside the Managed Folder: the one fixed at its first
     /// Upload, or else the one that would get. A folder left by a Crate that is
     /// gone is free again, so a Crate whose folder a Restore or a lost Catalog
     /// forgot carries on in it.
     pub(crate) fn crate_folder(&self, crate_id: i64, card_root: &Path) -> Result<String> {
+        self.crate_folder_beside(&[], crate_id, card_root)
+    }
+
+    /// [`Core::crate_folder`], when other Crates are about to get the folders `planned`.
+    fn crate_folder_beside(
+        &self,
+        planned: &[String],
+        crate_id: i64,
+        card_root: &Path,
+    ) -> Result<String> {
         let (name, folder) = name_and_folder(&self.catalog.conn, crate_id)?;
         if let Some(folder) = folder {
             return Ok(folder);
         }
         let in_use: HashSet<String> = folders_in_use(&self.catalog.conn)?
             .iter()
+            .chain(planned)
             .map(|f| folder_key(f))
             .collect();
         let free = |folder: &String| {
@@ -188,31 +270,61 @@ impl Core {
             .expect("some number is free"))
     }
 
-    fn upload_job(&self, crate_id: i64) -> Result<UploadJob> {
+    fn upload_job(&self, crate_ids: &[i64]) -> Result<UploadJob> {
         let card = self.plugged_in_card()?;
         // One transaction for all the reads below; each on its own locks the file anew.
         let _reads = self.catalog.conn.unchecked_transaction()?;
-        let members = self.crate_samples(crate_id)?;
         let on_disk = managed_files(&card.root)?;
         let record = CardRecord::read(&card.root)?;
-        let folder = self.crate_folder(crate_id, &card.root)?;
-        let recorded = record.in_crate_folder(&folder);
-        let cluster = card.cluster_size.max(1);
+        let taken = record.files.iter().map(|f| f.card_path.to_lowercase());
+        let mut planning = Planning {
+            names: CardNames::new(on_disk.keys().cloned().chain(taken)),
+            card_root: card.root,
+            on_disk,
+            record,
+            folders: Vec::new(),
+            sources: Vec::new(),
+        };
+        let crates = crate_ids
+            .iter()
+            .map(|id| self.plan_crate(*id, &mut planning))
+            .collect::<Result<Vec<_>>>()?;
+        let mut plan = UploadPlan {
+            crates,
+            bytes_needed: 0,
+            free_bytes: card.free_bytes,
+        };
+        let to_copy = plan.files().count();
+        if to_copy > 0 {
+            let cluster = card.cluster_size.max(1);
+            let clusters: u64 = plan.files().map(|f| f.size.div_ceil(cluster)).sum();
+            let folders = new_folders(&planning.card_root, plan.files()) as u64;
+            plan.bytes_needed = (clusters + folders) * cluster
+                + CardRecord::space_to_add(&planning.card_root, to_copy, cluster);
+        }
+        Ok(UploadJob {
+            plan,
+            card_root: planning.card_root,
+            sources: planning.sources,
+        })
+    }
 
+    fn plan_crate(&self, crate_id: i64, planning: &mut Planning) -> Result<CratePlan> {
+        let members = self.crate_samples(crate_id)?;
+        let (crate_name, _) = name_and_folder(&self.catalog.conn, crate_id)?;
+        let folder = self.crate_folder_beside(&planning.folders, crate_id, &planning.card_root)?;
+        let recorded = planning.record.in_crate_folder(&folder);
         let mut files = Vec::new();
-        let mut sources = Vec::new();
         let mut skipped = Vec::new();
         let mut not_in_library = Vec::new();
-        let taken = record.files.iter().map(|f| f.card_path.to_lowercase());
-        let mut names = CardNames::new(on_disk.keys().cloned().chain(taken));
         for CrateSample { id, sample } in members {
             let Some(row) = sample else {
                 not_in_library.push(id);
                 continue;
             };
             let recorded = recorded.get(id.as_str());
-            let in_folder =
-                recorded.is_some_and(|f| on_disk.contains_key(&f.card_path.to_lowercase()));
+            let in_folder = recorded
+                .is_some_and(|f| planning.on_disk.contains_key(&f.card_path.to_lowercase()));
             if in_folder {
                 skipped.push(id);
                 continue;
@@ -223,10 +335,12 @@ impl Core {
                     let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
                     let sound_type = chosen.unwrap_or(inferred).as_str();
                     let note = self.catalog.is_note(&id)?;
-                    names.claim(&folder, sound_type, &row.pack, &row.name, note)
+                    planning
+                        .names
+                        .claim(&folder, sound_type, &row.pack, &row.name, note)
                 }
             };
-            sources.push(self.original_path(&row.path)?);
+            planning.sources.push(self.original_path(&row.path)?);
             files.push(PlannedFile {
                 size: self.catalog.version_size(&row.path)?,
                 sample_id: id,
@@ -234,26 +348,18 @@ impl Core {
                 card_path,
             });
         }
-
-        let bytes_needed = if files.is_empty() {
-            0
-        } else {
-            let clusters: u64 = files.iter().map(|f| f.size.div_ceil(cluster)).sum();
-            (clusters + new_folders(&card.root, &files) as u64) * cluster
-                + CardRecord::space_to_add(&card.root, files.len(), cluster)
-        };
-        Ok(UploadJob {
-            plan: UploadPlan {
-                files,
-                skipped,
-                not_in_library,
-                bytes_needed,
-                free_bytes: card.free_bytes,
-            },
+        let plan = CratePlan {
+            crate_id,
+            crate_name,
             folder,
-            card_root: card.root,
-            sources,
-        })
+            files,
+            skipped,
+            not_in_library,
+        };
+        if plan.uses_folder() {
+            planning.folders.push(plan.folder.clone());
+        }
+        Ok(plan)
     }
 }
 
@@ -279,29 +385,35 @@ impl UploadJob {
     ) -> Result<UploadSummary> {
         let mut summary = UploadSummary {
             added: Vec::new(),
-            skipped: self.plan.skipped,
-            failed: self
-                .plan
-                .not_in_library
-                .into_iter()
-                .map(|sample_id| FailedUpload {
-                    sample_id,
-                    reason: "not found in the Library at the last Rescan".to_string(),
-                })
-                .collect(),
+            skipped: Vec::new(),
+            failed: Vec::new(),
             cancelled: false,
         };
-        if self.plan.files.is_empty() {
+        let mut done = UploadProgress {
+            crate_name: String::new(),
+            files_done: 0,
+            files_total: self.plan.files().count(),
+            bytes_done: 0,
+            bytes_total: self.plan.files().map(|f| f.size).sum(),
+        };
+        let mut files = Vec::with_capacity(done.files_total);
+        for c in self.plan.crates {
+            summary.skipped.extend(c.skipped);
+            let missing = c.not_in_library.into_iter().map(|sample_id| FailedUpload {
+                crate_name: c.crate_name.clone(),
+                sample_id,
+                reason: "not found in the Library at the last Rescan".to_string(),
+            });
+            summary.failed.extend(missing);
+            let name = c.crate_name;
+            files.extend(c.files.into_iter().map(|f| (name.clone(), f)));
+        }
+        if files.is_empty() {
             return Ok(summary);
         }
-        let mut done = UploadProgress {
-            files_done: 0,
-            files_total: self.plan.files.len(),
-            bytes_done: 0,
-            bytes_total: self.plan.files.iter().map(|f| f.size).sum(),
-        };
         let mut writer = RecordWriter::start(&self.card_root)?;
-        for (file, source) in self.plan.files.into_iter().zip(&self.sources) {
+        let mut files = files.into_iter().zip(&self.sources).peekable();
+        while let Some(((crate_name, file), source)) = files.next() {
             if cancelled() {
                 summary.cancelled = true;
                 break;
@@ -316,12 +428,17 @@ impl UploadJob {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs()),
             };
+            done.crate_name = match files.peek() {
+                Some(((next, _), _)) => next.clone(),
+                None => crate_name.clone(),
+            };
             match writer.add(source, recorded) {
                 Ok(()) => summary.added.push(UploadedFile {
                     sample_id: file.sample_id,
                     card_path: file.card_path,
                 }),
                 Err(e) => summary.failed.push(FailedUpload {
+                    crate_name,
                     sample_id: file.sample_id,
                     reason: e.to_string(),
                 }),
@@ -370,10 +487,9 @@ impl CardNames {
 }
 
 /// How many folders the planned files need that are not on the Card yet.
-fn new_folders(card_root: &Path, files: &[PlannedFile]) -> usize {
+fn new_folders<'a>(card_root: &Path, files: impl Iterator<Item = &'a PlannedFile>) -> usize {
     // Lower-cased, since the Card's file system ignores case.
     let holding: HashSet<String> = files
-        .iter()
         .filter_map(|f| f.card_path.rsplit_once('/'))
         .map(|(folder, _)| folder.to_lowercase())
         .collect();

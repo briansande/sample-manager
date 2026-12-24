@@ -84,6 +84,7 @@
         <input id="new-crate-name" type="text" placeholder="New Crate name" aria-label="New Crate name">
         <button type="submit">Create</button>
       </form>
+      <button id="upload-all" type="button" class="upload-all" disabled>Upload all Crates…</button>
     </nav>
     <main>
       <section class="checks" aria-label="Checked Samples">
@@ -216,8 +217,9 @@
     <form method="dialog">
       <p id="upload-title" class="confirm-title"></p>
       <dl id="upload-totals">
+        <dt id="upload-crates-label">Crates</dt><dd id="upload-crates"></dd>
         <dt>To copy</dt><dd id="upload-to-copy"></dd>
-        <dt>Already in the Crate's folder, skipped</dt><dd id="upload-skipped"></dd>
+        <dt>Already in their Crate's folder, skipped</dt><dd id="upload-skipped"></dd>
         <dt>Space needed</dt><dd id="upload-needed"></dd>
         <dt>Free on the Card</dt><dd id="upload-free"></dd>
       </dl>

@@ -1775,6 +1775,7 @@ async function refreshCrates() {
   if (currentCrate != null) addToCrateTarget.value = String(currentCrate);
   addToCrateTarget.disabled = crates.length === 0;
   addToCrateBtn.disabled = checked.size === 0 || crates.length === 0;
+  uploadAllBtn.disabled = uploading || crates.length === 0;
   if (onCardIn !== currentCrate) refreshOnCard().catch(showError); // after the list, which shows sooner
 }
 
@@ -2315,6 +2316,7 @@ const drivePickerEl = document.getElementById("drive-picker");
 const useDriveBtn = document.getElementById("use-drive");
 const uploadStatusEl = document.getElementById("upload-status");
 const uploadCrateBtn = document.getElementById("upload-crate");
+const uploadAllBtn = document.getElementById("upload-all");
 const cancelUploadBtn = document.getElementById("cancel-upload");
 let uploading = false;
 
@@ -2363,8 +2365,8 @@ const FAILURES_SHOWN = 5;
 
 function describeUpload(summary) {
   const count = (list) => list.length.toLocaleString();
-  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already in the Crate's folder), ${count(summary.failed)} failed`;
-  const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `${f.sample_id}: ${f.reason}`);
+  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already in their Crate's folder), ${count(summary.failed)} failed`;
+  const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `“${f.crate_name}”, ${f.sample_id}: ${f.reason}.`);
   const more = summary.failed.length - failures.length;
   if (more > 0) failures.push(`and ${more.toLocaleString()} more.`);
   return [`Upload ${summary.cancelled ? "cancelled" : "done"}: ${parts}.`, ...failures].join(" ");
@@ -2373,15 +2375,19 @@ function describeUpload(summary) {
 function setUploading(on) {
   uploading = on;
   uploadCrateBtn.disabled = on;
+  uploadAllBtn.disabled = on || crates.length === 0;
   cancelUploadBtn.hidden = !on;
   cancelUploadBtn.disabled = false;
 }
 
+/** Upload a Crate, or every Crate if `crateId` is null. */
 async function upload(crateId) {
   setUploading(true);
   uploadStatusEl.textContent = "Uploading…";
   try {
-    uploadStatusEl.textContent = describeUpload(await invoke("upload", { crateId }));
+    uploadStatusEl.textContent = describeUpload(
+      await (crateId == null ? invoke("upload_all") : invoke("upload", { crateId })),
+    );
   } catch (err) {
     uploadStatusEl.textContent = `Upload refused: ${err}`;
   } finally {
@@ -2393,17 +2399,20 @@ async function upload(crateId) {
   }
 }
 
-// --- Confirming a Crate's Upload --------------------------------------------------
+// --- Confirming an Upload ----------------------------------------------------------
+// Of one Crate, or of every Crate at once when `crateId` is null.
 
 const uploadDialogEl = document.getElementById("upload-dialog");
 const uploadOkBtn = document.getElementById("upload-ok");
 const uploadReasonEl = document.getElementById("upload-reason");
 const uploadTotalsEl = document.getElementById("upload-totals");
+const uploadCratesEl = document.getElementById("upload-crates");
 let previewAsked = 0;
 
 async function confirmUpload(crateId) {
-  const { name } = crates.find((c) => c.id === crateId);
-  document.getElementById("upload-title").textContent = `Upload “${name}” to the Card`;
+  const what = crateId == null ? "all Crates" : `“${crates.find((c) => c.id === crateId).name}”`;
+  document.getElementById("upload-title").textContent = `Upload ${what} to the Card`;
+  document.getElementById("upload-crates-label").hidden = uploadCratesEl.hidden = crateId != null;
   uploadTotalsEl.hidden = true;
   uploadDialogEl.returnValue = "";
   uploadDialogEl.showModal();
@@ -2423,33 +2432,35 @@ async function previewUpload(crateId) {
   uploadReasonEl.textContent = "Reading the Card…";
   let preview;
   try {
-    preview = await invoke("preview_upload", { crateId });
+    preview = await (crateId == null ? invoke("preview_upload_all") : invoke("preview_upload", { crateId }));
   } catch (err) {
     if (asked === previewAsked) uploadReasonEl.textContent = `Can't Upload: ${err}`;
     return;
   }
   if (asked !== previewAsked) return;
   uploadTotalsEl.hidden = false;
-  document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "Sample");
-  document.getElementById("upload-skipped").textContent = plural(preview.skipped, "Sample");
+  const empty = crates.length - preview.crates;
+  uploadCratesEl.textContent = `${preview.crates}${empty > 0 ? ` (${empty} more with nothing to Upload)` : ""}`;
+  document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "file");
+  document.getElementById("upload-skipped").textContent = plural(preview.skipped, "file");
   document.getElementById("upload-needed").textContent = formatSize(preview.bytes_needed);
   document.getElementById("upload-free").textContent = formatSize(preview.free_bytes);
-  uploadReasonEl.textContent = whyNoUpload(preview);
+  uploadReasonEl.textContent = whyNoUpload(preview, crateId == null ? "your Crates" : "this Crate");
   uploadOkBtn.disabled = uploadReasonEl.textContent !== "";
 }
 
-function whyNoUpload(preview) {
+function whyNoUpload(preview, whose) {
   if (!preview.fits) return `Not enough room: it needs ${formatSize(preview.bytes_needed - preview.free_bytes)} more.`;
   if (preview.to_copy > 0) return "";
-  if (preview.skipped === 0) return "Nothing to copy: no Sample of this Crate is in the Library.";
-  return "Nothing to copy: every Sample of this Crate in the Library is already in its folder on the Card.";
+  if (preview.skipped === 0) return `Nothing to copy: no Sample of ${whose} is in the Library.`;
+  return `Nothing to copy: every Sample of ${whose} in the Library is already in its Crate's folder on the Card.`;
 }
 
 document.getElementById("upload-cancel").addEventListener("click", () => uploadDialogEl.close());
 
 window.__TAURI__.event.listen("upload-progress", ({ payload: p }) => {
   if (uploading && !cancelUploadBtn.disabled)
-    uploadStatusEl.textContent = `Uploading ${p.files_done} of ${p.files_total} (${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)})`;
+    uploadStatusEl.textContent = `Uploading ${p.files_done} of ${p.files_total} (${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)}), now “${p.crate_name}”`;
 });
 
 chooseCardBtn.addEventListener("click", () => pickDrive().catch(showError));
@@ -2460,6 +2471,7 @@ cancelUploadBtn.addEventListener("click", () => {
   invoke("cancel_upload").catch(showError);
 });
 uploadCrateBtn.addEventListener("click", () => confirmUpload(currentCrate).catch(showError));
+uploadAllBtn.addEventListener("click", () => confirmUpload(null).catch(showError));
 window.addEventListener("focus", () =>
   Promise.all([refreshCard(), refreshOnCard(), cardView ? showCardContents() : null]).catch(showError),
 );

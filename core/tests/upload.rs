@@ -355,12 +355,14 @@ fn progress_is_reported_after_each_file() {
         seen,
         vec![
             UploadProgress {
+                crate_name: "Kit".into(),
                 files_done: 1,
                 files_total: 2,
                 bytes_done: 60,
                 bytes_total: 152
             },
             UploadProgress {
+                crate_name: "Kit".into(),
                 files_done: 2,
                 files_total: 2,
                 bytes_done: 152,
@@ -452,6 +454,7 @@ fn the_preview_matches_what_is_then_copied() {
     assert_eq!(
         preview,
         UploadPreview {
+            crates: 1,
             to_copy: 2,
             skipped: 1,
             // Two files, the KICK and TOM folders, the Record file and the
