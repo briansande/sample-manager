@@ -33,9 +33,9 @@ pub struct FoundNote {
 
 /// A Sample name split around its note name.
 #[derive(Clone)]
-struct NoteName<'a> {
-    base: &'a str,
-    note: &'a str,
+pub(crate) struct NoteName<'a> {
+    pub base: &'a str,
+    pub note: &'a str,
     pitch: i32,
     tail: &'a str,
 }
@@ -129,7 +129,7 @@ const SEPARATORS: &[char] = &[' ', '_', '-', '.'];
 
 /// Split a Sample name into base name, note and tail, if it holds a note name:
 /// the last one standing as a word of its own.
-fn parse(name: &str) -> Option<NoteName<'_>> {
+pub(crate) fn parse(name: &str) -> Option<NoteName<'_>> {
     let body = strip_numeric_prefix(name);
     let bytes = body.as_bytes();
     (1..bytes.len()).rev().find_map(|start| {

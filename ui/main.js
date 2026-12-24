@@ -376,10 +376,11 @@ function rowElement(v, pos, row) {
       badge.textContent = `${row.version_count} Versions`;
       name.append(badge);
     }
-    if (onCard.has(row.id)) {
+    if (onCardIn === currentCrate && onCard.has(row.id)) {
       const marker = document.createElement("span");
       marker.className = "badge on-card";
       marker.textContent = "on Card";
+      if (currentCrate != null) marker.title = "In this Crate's folder on the Card";
       name.append(marker);
     }
     tr.append(checkCell(pos, row), name);
@@ -1782,6 +1783,7 @@ async function refreshCrates() {
   if (currentCrate != null) addToCrateTarget.value = String(currentCrate);
   addToCrateTarget.disabled = crates.length === 0;
   addToCrateBtn.disabled = checked.size === 0 || crates.length === 0;
+  if (onCardIn !== currentCrate) refreshOnCard().catch(showError); // after the list, which shows sooner
 }
 
 /** The Library view: every Sample matching the search and filters. */
@@ -1859,6 +1861,7 @@ document.getElementById("rename-crate").addEventListener("submit", async (event)
     input.blur();
     await refreshCrates();
     await showCrate(currentCrate);
+    await refreshOnCard();
   } catch (err) {
     showError(err);
   }
@@ -2368,7 +2371,7 @@ const FAILURES_SHOWN = 5;
 
 function describeUpload(summary) {
   const count = (list) => list.length.toLocaleString();
-  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already on the Card), ${count(summary.failed)} failed`;
+  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already in the Crate's folder), ${count(summary.failed)} failed`;
   const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `${f.sample_id}: ${f.reason}`);
   const more = summary.failed.length - failures.length;
   if (more > 0) failures.push(`and ${more.toLocaleString()} more.`);
@@ -2447,7 +2450,7 @@ function whyNoUpload(preview) {
   if (!preview.fits) return `Not enough room: it needs ${formatSize(preview.bytes_needed - preview.free_bytes)} more.`;
   if (preview.to_copy > 0) return "";
   if (preview.skipped === 0) return "Nothing to copy: no Sample of this Crate is in the Library.";
-  return "Nothing to copy: every Sample of this Crate in the Library is already on the Card.";
+  return "Nothing to copy: every Sample of this Crate in the Library is already in its folder on the Card.";
 }
 
 document.getElementById("upload-cancel").addEventListener("click", () => uploadDialogEl.close());
@@ -2482,7 +2485,10 @@ const cardMessageEl = document.getElementById("card-message");
 const removeCheckedBtn = document.getElementById("remove-checked");
 const removeWarningEl = document.getElementById("remove-warning");
 let cardView = false;
+// The Samples marked as on the Card: anywhere on it, or in a Crate view only in
+// that Crate's own folder. `onCardIn` is the Crate they were read for, or null.
 let onCard = new Set();
+let onCardIn = null;
 // What a Card file's state column says, and its tooltip.
 const CARD_FILE_FLAGS = {
   present: ["", ""],
@@ -2494,8 +2500,15 @@ let cardChecked = new Set();
 let cardSelected = null;
 
 async function refreshOnCard() {
+  const crateId = currentCrate;
+  if (onCardIn !== crateId) {
+    onCardIn = crateId;
+    onCard = new Set();
+  }
   if (packView) await refreshPacksOnCard();
-  onCard = new Set(await invoke("samples_on_card"));
+  const ids = await (crateId == null ? invoke("samples_on_card") : invoke("crate_samples_on_card", { crateId }));
+  if (onCardIn !== crateId) return; // another view was opened meanwhile
+  onCard = new Set(ids);
   renderRows();
 }
 

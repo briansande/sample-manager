@@ -1,7 +1,8 @@
 //! Crates: named, user-curated sets of Samples. Membership is kept in the
 //! Catalog, keyed by Sample identity, so it survives Rescans; a member that a
 //! Rescan no longer finds stays in the Crate, flagged, until it returns or the
-//! user removes it. Crates never touch the Library or the Card.
+//! user removes it. The folder an Upload gives a Crate on the Card is kept here too.
+//! Crates never touch the Library or the Card.
 
 use crate::{Core, Error, Result, RowSelection, SampleRow};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
@@ -35,18 +36,52 @@ pub struct CrateAddition {
 }
 
 pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
+    // folder: the Crate's in the Managed Folder, fixed at its first Upload.
     conn.execute_batch(
         "-- User choices: kept across Rescans, keyed by Sample identity.
         CREATE TABLE IF NOT EXISTS crates (
             id   INTEGER PRIMARY KEY,
-            name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            folder TEXT
         );
         CREATE TABLE IF NOT EXISTS crate_samples (
             crate_id  INTEGER NOT NULL,
             sample_id TEXT NOT NULL,
             PRIMARY KEY (crate_id, sample_id)
         );",
-    )
+    )?;
+    let has_folder: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('crates') WHERE name = 'folder')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_folder {
+        conn.execute_batch("ALTER TABLE crates ADD COLUMN folder TEXT")?;
+    }
+    Ok(())
+}
+
+/// A Crate's name, and its folder on the Card once an Upload has fixed it.
+pub(crate) fn name_and_folder(conn: &Connection, id: i64) -> Result<(String, Option<String>)> {
+    conn.query_row("SELECT name, folder FROM crates WHERE id = ?1", [id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .optional()?
+    .ok_or(Error::UnknownCrate(id))
+}
+
+pub(crate) fn folders_in_use(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT folder FROM crates WHERE folder IS NOT NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+pub(crate) fn fix_folder(conn: &Connection, id: i64, folder: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE crates SET folder = ?1 WHERE id = ?2",
+        params![folder, id],
+    )?;
+    Ok(())
 }
 
 /// Every Sample identity in some Crate, in the Library or not.
@@ -83,6 +118,10 @@ pub(crate) fn add_crate_sample(conn: &Connection, crate_id: i64, sample_id: &str
 #[serde(deny_unknown_fields)]
 pub(crate) struct CrateContents {
     pub name: String,
+    /// Its folder on the Card; `None` before its first Upload, and in Backups
+    /// made before Crates had folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub samples: Vec<String>,
 }
 
@@ -90,14 +129,18 @@ pub(crate) struct CrateContents {
 pub(crate) fn all_crates(conn: &Connection) -> rusqlite::Result<Vec<CrateContents>> {
     let mut members =
         conn.prepare("SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id")?;
-    conn.prepare("SELECT id, name FROM crates ORDER BY id")?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?
+    conn.prepare("SELECT id, name, folder FROM crates ORDER BY id")?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?)))?
         .map(|row| {
-            let (id, name) = row?;
+            let (id, name, folder) = row?;
             let samples = members
                 .query_map([id], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            Ok(CrateContents { name, samples })
+            Ok(CrateContents {
+                name,
+                folder,
+                samples,
+            })
         })
         .collect()
 }
@@ -105,7 +148,10 @@ pub(crate) fn all_crates(conn: &Connection) -> rusqlite::Result<Vec<CrateContent
 pub(crate) fn replace_crates(conn: &Connection, crates: &[CrateContents]) -> Result<()> {
     conn.execute_batch("DELETE FROM crate_samples; DELETE FROM crates;")?;
     for c in crates {
-        conn.execute("INSERT INTO crates (name) VALUES (?1)", [&c.name])?;
+        conn.execute(
+            "INSERT INTO crates (name, folder) VALUES (?1, ?2)",
+            params![c.name, c.folder],
+        )?;
         let id = conn.last_insert_rowid();
         for sample in &c.samples {
             add_crate_sample(conn, id, sample)?;

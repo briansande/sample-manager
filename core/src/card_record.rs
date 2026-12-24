@@ -3,13 +3,14 @@
 //! source of truth for what is on the Card and where (ADR 0001).
 //!
 //! ```json
-//! { "files": [ { "card_path": "/LIB/KICK/808 Kick 01.wav",
+//! { "files": [ { "card_path": "/LIB/Techno Kit/KICK/808 Kick 01.wav",
 //!                "sample_id": "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav",
 //!                "version_path": "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav",
 //!                "size": 92, "uploaded_at": 1797724800 } ] }
 //! ```
 //!
-//! `card_path` is from the Card root; `version_path` is the Library-relative
+//! `card_path` is from the Card root, starting with the folder of the Crate it
+//! was Uploaded in; a Sample has one entry for each Crate folder that holds it; `version_path` is the Library-relative
 //! path of the Version copied; `uploaded_at` is in seconds since 1970 (UTC).
 //!
 //! Writing the whole list after each file would make a big Upload slower and
@@ -19,7 +20,7 @@
 //! every reader counts them, and the next change to the Card settles them first.
 //!
 //! Each file is copied to [`COPYING_FILE`], recorded, and only then renamed
-//! into place, so a file in a Sound Type folder is always whole and recorded.
+//! into place, so a file in a Crate's folder is always whole and recorded.
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,7 @@ pub(crate) struct CardRecord {
 /// One file an Upload put on the Card.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct RecordedFile {
-    /// Where it is, from the Card root, e.g. `/LIB/KICK/808 Kick 01.wav`.
+    /// Where it is, from the Card root, e.g. `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
     pub card_path: String,
     /// The identity of the Sample it holds.
     pub sample_id: String,
@@ -87,10 +88,14 @@ impl CardRecord {
         Ok(record)
     }
 
-    /// Record files, replacing any earlier record of the same Samples.
+    /// Record files, replacing any earlier record at the same Card paths.
     fn add(&mut self, additions: Vec<RecordedFile>) {
-        let again: HashSet<&str> = additions.iter().map(|f| f.sample_id.as_str()).collect();
-        self.files.retain(|f| !again.contains(f.sample_id.as_str()));
+        let again: HashSet<String> = additions
+            .iter()
+            .map(|f| f.card_path.to_lowercase())
+            .collect();
+        self.files
+            .retain(|f| !again.contains(&f.card_path.to_lowercase()));
         self.files.extend(additions);
     }
 
@@ -148,17 +153,19 @@ impl CardRecord {
         self.write(card_root)
     }
 
-    /// Each recorded file by the identity of the Sample it holds.
-    pub fn by_sample(&self) -> HashMap<&str, &RecordedFile> {
+    /// Each file recorded in a Crate's folder, by the identity of the Sample it holds.
+    pub fn in_crate_folder(&self, folder: &str) -> HashMap<&str, &RecordedFile> {
+        let inside = format!("/{MANAGED_FOLDER}/{folder}/").to_lowercase();
         self.files
             .iter()
+            .filter(|f| f.card_path.to_lowercase().starts_with(&inside))
             .map(|f| (f.sample_id.as_str(), f))
             .collect()
     }
 }
 
 /// Puts an Upload's files on the Card, each recorded before it appears in its
-/// Sound Type folder.
+/// Crate's folder.
 pub(crate) struct RecordWriter {
     card_root: PathBuf,
     additions: File,
@@ -241,7 +248,7 @@ fn read_additions(card_root: &Path) -> Result<Vec<RecordedFile>> {
     Ok(files)
 }
 
-/// Whether the last addition got as far as its Sound Type folder (it may have
+/// Whether the last addition got as far as its Crate's folder (it may have
 /// gone Missing since), rather than still being the file copied before that.
 fn put_in_place(card_root: &Path, last: &RecordedFile) -> bool {
     on_card(card_root, &last.card_path).exists()
@@ -270,7 +277,7 @@ fn in_managed_folder(card_root: &Path, name: &str) -> PathBuf {
     card_root.join(MANAGED_FOLDER).join(name)
 }
 
-/// The full path on the PC of a Card path such as `/LIB/KICK/808 Kick 01.wav`.
+/// The full path on the PC of a Card path such as `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
 pub(crate) fn on_card(card_root: &Path, card_path: &str) -> PathBuf {
     card_path
         .split('/')

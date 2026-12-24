@@ -279,6 +279,14 @@ impl Catalog {
             .optional()?)
     }
 
+    /// Whether a Sample is a note of a Multisample.
+    pub fn is_note(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT 1 FROM multisample_notes WHERE sample_id = ?1")?
+            .exists([id])?)
+    }
+
     /// A Sample's Versions, best first.
     pub fn versions(&self, sample_id: &str) -> Result<Vec<VersionRecord>> {
         let mut stmt = self

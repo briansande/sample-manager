@@ -219,6 +219,10 @@ fn an_uploaded_sample_whose_identity_would_change_is_counted_while_the_card_is_p
     let kit = core.create_crate("Kit").unwrap().id;
     core.add_to_crate(kit, &[KICK_24.to_string()]).unwrap();
     core.upload(kit).unwrap();
+    // On the Card twice, but still one Sample.
+    let live = core.create_crate("Live").unwrap().id;
+    core.add_to_crate(live, &[KICK_24.to_string()]).unwrap();
+    core.upload(live).unwrap();
     core.mark_pack(Path::new("Vendor/808 From Mars/WAV"))
         .unwrap();
     let sibling = Path::new("Vendor/808 From Mars - 16bit/WAV");

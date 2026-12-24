@@ -1,17 +1,17 @@
 //! The Card view: what is actually on the Card, read fresh each time and
 //! reconciled with the record file.
 
-use crate::card_record::{is_record_file, on_card, CardRecord, MANAGED_FOLDER};
+use crate::card_record::{is_record_file, on_card, CardRecord, RecordedFile, MANAGED_FOLDER};
 use crate::{Core, Error, Result, SoundType};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What is on the Card now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardContents {
-    /// The Managed Folder: one entry per Sound Type folder, in the fixed
-    /// list's order (any other folder name after, alphabetically).
+    /// The Managed Folder: one entry per folder holding files, by Crate folder,
+    /// then Sound Type in the fixed list's order (any other name after).
     pub managed: Vec<CardFolder>,
     /// Every file outside the Managed Folder, by path: shown, never touched.
     pub outside: Vec<OutsideFile>,
@@ -28,8 +28,9 @@ pub struct OutsideFile {
     pub size: u64,
 }
 
-/// One Sound Type folder of the Managed Folder. Its name is the folder's on
-/// the Card, which can differ from its Samples' Sound Type now (ADR 0001).
+/// One folder of the Managed Folder, such as `Techno Kit/KICK`. Its name is the
+/// folder's on the Card, whose Sound Type can differ from its Samples' Sound
+/// Type now (ADR 0001).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardFolder {
     pub name: String,
@@ -39,7 +40,7 @@ pub struct CardFolder {
 /// One file of the Managed Folder, on the Card or recorded as there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardFile {
-    /// From the Card root, e.g. `/LIB/KICK/808 Kick 01.wav`.
+    /// From the Card root, e.g. `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
     pub card_path: String,
     pub name: String,
     /// Bytes on the Card, or as recorded for a missing file.
@@ -136,20 +137,28 @@ impl Core {
     }
 
     /// Identities of the Samples on the Card now (recorded and present), in
-    /// order, for the Library view's marker. None while the Card is unplugged.
+    /// order, for the Library view's marker; each once, in however many Crates'
+    /// folders it is. None while the Card is unplugged.
     pub fn samples_on_card(&self) -> Result<Vec<String>> {
         let Some(card) = self.card()? else {
             return Ok(Vec::new());
         };
         let on_disk = managed_files(&card.root)?;
-        let mut ids: Vec<String> = CardRecord::read(&card.root)?
-            .files
-            .into_iter()
-            .filter(|f| on_disk.contains_key(&f.card_path.to_lowercase()))
-            .map(|f| f.sample_id)
-            .collect();
-        ids.sort();
-        Ok(ids)
+        let record = CardRecord::read(&card.root)?;
+        Ok(present_samples(&record.files, &on_disk))
+    }
+
+    /// [`Core::samples_on_card`], but only what a Crate's own folder holds, for
+    /// that Crate's view: the rest is still to Upload.
+    pub fn crate_samples_on_card(&self, crate_id: i64) -> Result<Vec<String>> {
+        let Some(card) = self.card()? else {
+            return Ok(Vec::new());
+        };
+        let folder = self.crate_folder(crate_id, &card.root)?;
+        let on_disk = managed_files(&card.root)?;
+        let record = CardRecord::read(&card.root)?;
+        let in_folder = record.in_crate_folder(&folder);
+        Ok(present_samples(in_folder.into_values(), &on_disk))
     }
 
     /// The file to play to audition a file of the Managed Folder, straight
@@ -199,6 +208,20 @@ impl Core {
         }
         record.forget(&gone, &card.root)
     }
+}
+
+/// Identities of the Samples whose recorded file is on the Card, in order,
+/// each once.
+fn present_samples<'a>(
+    recorded: impl IntoIterator<Item = &'a RecordedFile>,
+    on_disk: &HashMap<String, (String, u64)>,
+) -> Vec<String> {
+    let present: BTreeSet<&str> = recorded
+        .into_iter()
+        .filter(|f| on_disk.contains_key(&f.card_path.to_lowercase()))
+        .map(|f| f.sample_id.as_str())
+        .collect();
+    present.into_iter().map(str::to_string).collect()
 }
 
 /// Every file in the Managed Folder but the app's own, keyed by its Card
@@ -262,7 +285,8 @@ fn file_name(card_path: &str) -> &str {
     card_path.rsplit('/').next().unwrap_or_default()
 }
 
-/// The Sound Type folder of a Card path such as `/LIB/KICK/808 Kick 01.wav`.
+/// The folder inside the Managed Folder of a Card path: `Techno Kit/KICK` for
+/// `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
 fn folder_of(card_path: &str) -> String {
     let prefix = format!("/{MANAGED_FOLDER}/");
     let inside = card_path.strip_prefix(&prefix).unwrap_or(card_path);
@@ -272,10 +296,15 @@ fn folder_of(card_path: &str) -> String {
     }
 }
 
-fn folder_order(name: &str) -> (usize, String) {
+fn folder_order(name: &str) -> (String, usize, String) {
+    let (crate_folder, sound_type) = name.split_once('/').unwrap_or((name, ""));
     let position = SoundType::ALL
         .iter()
-        .position(|t| t.as_str() == name)
+        .position(|t| t.as_str() == sound_type)
         .unwrap_or(SoundType::ALL.len());
-    (position, name.to_lowercase())
+    (
+        crate_folder.to_lowercase(),
+        position,
+        sound_type.to_lowercase(),
+    )
 }

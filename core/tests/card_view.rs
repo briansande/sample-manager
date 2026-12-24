@@ -74,15 +74,15 @@ fn the_card_view_lists_the_managed_folder_by_sound_type_with_library_origins() {
         contents.managed,
         vec![
             CardFolder {
-                name: "KICK".to_string(),
+                name: "Kit/KICK".to_string(),
                 files: vec![
-                    recorded("/LIB/KICK/808 Kick 01.wav", KICK, 92),
-                    recorded("/LIB/KICK/808 Kick 02.wav", KICK_2, 92),
+                    recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
+                    recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92),
                 ],
             },
             CardFolder {
-                name: "HAT".to_string(),
-                files: vec![recorded("/LIB/HAT/808 CH 01.wav", HAT, 60)],
+                name: "Kit/HAT".to_string(),
+                files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
             },
         ]
     );
@@ -92,15 +92,18 @@ fn the_card_view_lists_the_managed_folder_by_sound_type_with_library_origins() {
 fn a_recorded_file_gone_from_the_card_is_flagged_missing() {
     let s = setup();
     s.upload(&[KICK, KICK_2]);
-    std::fs::remove_file(s.card.root().join("LIB/KICK/808 Kick 01.wav")).unwrap();
+    std::fs::remove_file(s.card.root().join("LIB/Kit/KICK/808 Kick 01.wav")).unwrap();
 
     let contents = s.core.card_contents().unwrap();
 
-    let mut missing = recorded("/LIB/KICK/808 Kick 01.wav", KICK, 92);
+    let mut missing = recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92);
     missing.state = CardFileState::Missing;
     assert_eq!(
         contents.managed[0].files,
-        vec![missing, recorded("/LIB/KICK/808 Kick 02.wav", KICK_2, 92)]
+        vec![
+            missing,
+            recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92)
+        ]
     );
 }
 
@@ -109,7 +112,7 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
     let s = setup();
     s.upload(&[KICK]);
     let lib = s.card.root().join("LIB");
-    std::fs::write(lib.join("KICK/my kick.wav"), b"put here on the M8").unwrap();
+    std::fs::write(lib.join("Kit/KICK/my kick.wav"), b"put here on the M8").unwrap();
     std::fs::create_dir_all(lib.join("Odd/Deeper")).unwrap();
     std::fs::write(lib.join("Odd/Deeper/notes.txt"), b"hello").unwrap();
 
@@ -127,10 +130,10 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
         contents.managed,
         vec![
             CardFolder {
-                name: "KICK".to_string(),
+                name: "Kit/KICK".to_string(),
                 files: vec![
-                    recorded("/LIB/KICK/808 Kick 01.wav", KICK, 92),
-                    unrecognised("/LIB/KICK/my kick.wav", 18),
+                    recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
+                    unrecognised("/LIB/Kit/KICK/my kick.wav", 18),
                 ],
             },
             CardFolder {
@@ -194,8 +197,8 @@ fn a_sample_stays_where_it_was_uploaded_after_its_sound_type_is_overridden() {
     assert_eq!(
         folders,
         vec![
-            ("KICK", vec!["/LIB/KICK/808 Kick 01.wav"]),
-            ("HAT", vec!["/LIB/HAT/808 CH 01.wav"]),
+            ("Kit/KICK", vec!["/LIB/Kit/KICK/808 Kick 01.wav"]),
+            ("Kit/HAT", vec!["/LIB/Kit/HAT/808 CH 01.wav"]),
         ]
     );
     assert!(contents.managed[0].files[0].state == CardFileState::Present);
@@ -224,19 +227,19 @@ fn removing_samples_erases_only_their_files_and_their_records() {
     s.upload(&[KICK, KICK_2, HAT]);
     let outside_before = s.card.outside_lib_hash();
     let library_before = tree_hash(s.library.root());
-    let kick_2_before = std::fs::read(s.card.root().join("LIB/KICK/808 Kick 02.wav")).unwrap();
+    let kick_2_before = std::fs::read(s.card.root().join("LIB/Kit/KICK/808 Kick 02.wav")).unwrap();
 
     s.core
         .remove_from_card(&paths(&[
-            "/LIB/KICK/808 Kick 01.wav",
-            "/LIB/HAT/808 CH 01.wav",
+            "/LIB/Kit/KICK/808 Kick 01.wav",
+            "/LIB/Kit/HAT/808 CH 01.wav",
         ]))
         .unwrap();
 
-    assert!(!s.card.root().join("LIB/KICK/808 Kick 01.wav").exists());
-    assert!(!s.card.root().join("LIB/HAT/808 CH 01.wav").exists());
+    assert!(!s.card.root().join("LIB/Kit/KICK/808 Kick 01.wav").exists());
+    assert!(!s.card.root().join("LIB/Kit/HAT/808 CH 01.wav").exists());
     assert_eq!(
-        std::fs::read(s.card.root().join("LIB/KICK/808 Kick 02.wav")).unwrap(),
+        std::fs::read(s.card.root().join("LIB/Kit/KICK/808 Kick 02.wav")).unwrap(),
         kick_2_before
     );
     assert_eq!(recorded_ids(&s), vec![KICK_2.to_string()]);
@@ -246,8 +249,8 @@ fn removing_samples_erases_only_their_files_and_their_records() {
     assert_eq!(
         contents.managed,
         vec![CardFolder {
-            name: "KICK".to_string(),
-            files: vec![recorded("/LIB/KICK/808 Kick 02.wav", KICK_2, 92)],
+            name: "Kit/KICK".to_string(),
+            files: vec![recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92)],
         }]
     );
 }
@@ -262,11 +265,11 @@ fn remove_refuses_anything_outside_the_managed_folder_and_changes_nothing() {
         "/Songs/Techno Jam.m8s",
         "/LIB/../Songs/Techno Jam.m8s",
         "/LIB/sample-library.json",
-        "/LIB/KICK/no such file.wav",
+        "/LIB/Kit/KICK/no such file.wav",
     ] {
         let result = s
             .core
-            .remove_from_card(&paths(&["/LIB/KICK/808 Kick 01.wav", stranger]));
+            .remove_from_card(&paths(&["/LIB/Kit/KICK/808 Kick 01.wav", stranger]));
 
         assert!(
             matches!(&result, Err(Error::NotInManagedFolder(p)) if p == stranger),
@@ -280,22 +283,25 @@ fn remove_refuses_anything_outside_the_managed_folder_and_changes_nothing() {
 fn removing_a_missing_file_forgets_it_and_an_unrecognised_one_erases_it() {
     let s = setup();
     s.upload(&[KICK, HAT]);
-    std::fs::remove_file(s.card.root().join("LIB/KICK/808 Kick 01.wav")).unwrap();
-    std::fs::write(s.card.root().join("LIB/HAT/mine.wav"), b"hand placed").unwrap();
+    std::fs::remove_file(s.card.root().join("LIB/Kit/KICK/808 Kick 01.wav")).unwrap();
+    std::fs::write(s.card.root().join("LIB/Kit/HAT/mine.wav"), b"hand placed").unwrap();
     let outside_before = s.card.outside_lib_hash();
 
     s.core
-        .remove_from_card(&paths(&["/LIB/KICK/808 Kick 01.wav", "/LIB/HAT/mine.wav"]))
+        .remove_from_card(&paths(&[
+            "/LIB/Kit/KICK/808 Kick 01.wav",
+            "/LIB/Kit/HAT/mine.wav",
+        ]))
         .unwrap();
 
     assert_eq!(recorded_ids(&s), vec![HAT.to_string()]);
-    assert!(!s.card.root().join("LIB/HAT/mine.wav").exists());
+    assert!(!s.card.root().join("LIB/Kit/HAT/mine.wav").exists());
     assert_eq!(s.card.outside_lib_hash(), outside_before);
     assert_eq!(
         s.core.card_contents().unwrap().managed,
         vec![CardFolder {
-            name: "HAT".to_string(),
-            files: vec![recorded("/LIB/HAT/808 CH 01.wav", HAT, 60)],
+            name: "Kit/HAT".to_string(),
+            files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
         }]
     );
 }
@@ -305,7 +311,7 @@ fn the_library_marks_the_samples_on_the_card() {
     let s = setup();
     assert_eq!(s.core.samples_on_card().unwrap(), Vec::<String>::new());
     s.upload(&[KICK_2, HAT, KICK]);
-    std::fs::remove_file(s.card.root().join("LIB/HAT/808 CH 01.wav")).unwrap();
+    std::fs::remove_file(s.card.root().join("LIB/Kit/HAT/808 CH 01.wav")).unwrap();
 
     assert_eq!(
         s.core.samples_on_card().unwrap(),
@@ -323,7 +329,7 @@ fn a_file_in_the_managed_folder_can_be_auditioned_and_nothing_else() {
 
     let file = s
         .core
-        .card_preview_file("/LIB/KICK/808 Kick 01.wav")
+        .card_preview_file("/LIB/Kit/KICK/808 Kick 01.wav")
         .unwrap();
 
     assert_eq!(

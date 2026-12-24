@@ -39,7 +39,7 @@ Every Pack-group in the Library as a card, to Check whole or open. An opened Pac
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
 
 **Sound Type**:
-The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CYMBAL, TOM, PERC, BASS, SYNTH, PAD, KEYS, LOOP, FX, VOX, OTHER. It decides which folder the Sample lands in on the Card.
+The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CYMBAL, TOM, PERC, BASS, SYNTH, PAD, KEYS, LOOP, FX, VOX, OTHER. It decides which subfolder of a Crate's folder the Sample lands in on the Card.
 _Avoid_: Category, instrument, class
 
 **Sample**:
@@ -51,7 +51,7 @@ What names a Sample across Rescans: its Pack-group (the Pack's path with any for
 _Avoid_: Sample path, file path, key
 
 **Version**:
-One WAV file that holds a Sample; a Sample has one or more Versions (e.g. a 24-bit and a 16-bit release of the same hit). Only one Version of a Sample is ever put on the Card.
+One WAV file that holds a Sample; a Sample has one or more Versions (e.g. a 24-bit and a 16-bit release of the same hit). Only one Version of a Sample, the Chosen Version, is put in a Crate's folder on the Card.
 _Avoid_: Copy, duplicate, variant
 
 **Chosen Version**:
@@ -113,11 +113,11 @@ What tells one Drive from another whatever drive letter Windows gives it, so the
 _Avoid_: Drive letter, serial, drive ID
 
 **Managed Folder**:
-The single folder on the Card that the app owns (`/LIB`, with one subfolder per Sound Type). Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
+The single folder on the Card that the app owns: `/LIB`, with one folder per Uploaded Crate and in it one subfolder per Sound Type (e.g. `/LIB/Techno Kit/KICK`). A Crate's folder has the Crate's name, changed where the Card can't hold it or another Crate's folder has it, and holds every Sample Uploaded in that Crate, so a Sample in two Crates is on the Card twice. Uploads put files there, Remove takes them out, and nothing outside it is ever touched. The Card view flags any file in it that disagrees with the Record file.
 _Avoid_: Sync folder, output folder
 
 **Card name**:
-The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. Decided once, at Upload.
+The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), before any number that avoids a clash. Decided once for each Crate's folder, at Upload.
 _Avoid_: Short name, M8 name
 
 **Pack prefix**:
@@ -125,11 +125,11 @@ The few characters at the start of a Card name that say which Pack-group it came
 _Avoid_: Pack tag, abbreviation
 
 **Record file**:
-The app's list, kept inside the Managed Folder, of every file an Upload put there and the Sample each one holds. It, not the Catalog, says what is on the Card and where. While an Upload runs, each file it copies is first listed in a small file of additions beside the Record file, which are moved into it when the Upload ends; additions left by an interrupted Upload count as part of the Record file.
+The app's list, kept inside the Managed Folder, of every file an Upload put there and the Sample each one holds. A Sample is listed once for each Crate's folder that holds it. It, not the Catalog, says what is on the Card and where. While an Upload runs, each file it copies is first listed in a small file of additions beside the Record file, which are moved into it when the Upload ends; additions left by an interrupted Upload count as part of the Record file.
 _Avoid_: Manifest, index, sync state
 
 **Upload**:
-Copying a Crate's Samples into the Managed Folder. A Crate is the only thing that can be Uploaded. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
+Copying a Crate's Samples into that Crate's folder in the Managed Folder. A Sample already in that folder is skipped, wherever else on the Card it is. A Crate is the only thing that can be Uploaded. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
 _Avoid_: Sync, send, push, export
 
 **Remove**:
@@ -137,7 +137,7 @@ Erasing files from the Managed Folder, done explicitly from the Card view: Sampl
 _Avoid_: Delete, unsync
 
 **Card view**:
-What is actually on the Card, read fresh each time: the Managed Folder grouped by its Sound Type folders, each file with its Library origin, then everything outside `/LIB`, shown read-only.
+What is actually on the Card, read fresh each time: the Managed Folder grouped by its Crates' Sound Type folders, each file with its Library origin, then everything outside `/LIB`, shown read-only.
 _Avoid_: Card browser, device view
 
 **Missing**:

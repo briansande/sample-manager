@@ -576,6 +576,21 @@ async fn samples_on_card(core: State<'_, SharedCore>) -> Result<Vec<String>, Str
         .map_err(|e| e.to_string())?
 }
 
+/// Identities of the Samples in a Crate's own folder on the Card now, for that
+/// Crate view's marker.
+#[tauri::command]
+async fn crate_samples_on_card(
+    core: State<'_, SharedCore>,
+    crate_id: i64,
+) -> Result<Vec<String>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_core(&core, |c| c.crate_samples_on_card(crate_id))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// How many Samples of each Pack-group are on the Card now, for the Pack view.
 #[tauri::command]
 async fn packs_on_card(core: State<'_, SharedCore>) -> Result<HashMap<String, usize>, String> {
@@ -738,6 +753,7 @@ fn main() {
             cancel_upload,
             card_contents,
             samples_on_card,
+            crate_samples_on_card,
             packs_on_card,
             card_preview_file,
             remove_from_card

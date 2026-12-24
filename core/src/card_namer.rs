@@ -1,7 +1,9 @@
 //! The Card Namer: turns a Sample's Pack and file name into a short file name
 //! for the Card, readable on the M8's screen. It is applied once, at Upload;
-//! a name on the Card is never recomputed (ADR 0001).
+//! a name on the Card is never recomputed (ADR 0001). It also names each Crate's
+//! folder.
 
+use crate::multisample;
 use std::collections::{HashMap, HashSet};
 
 /// Filler that says nothing on the Card, stripped from Pack and Sample names
@@ -15,6 +17,49 @@ const STEM_MAX: usize = 20;
 /// Most characters of the Pack prefix, unless a whole number in its first
 /// word needs more.
 const PREFIX_MAX: usize = 8;
+
+/// Most characters of a Crate's folder name, so that the path of a file in it
+/// stays short enough for an M8 song to hold.
+const CRATE_FOLDER_MAX: usize = 64;
+
+/// The name of a Crate's folder: the Crate's own, with what the Card's file
+/// system can't hold replaced, then `suffix` to tell it from another's.
+pub(crate) fn crate_folder_name(crate_name: &str, suffix: &str) -> String {
+    let mut name: String = crate_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    if is_reserved(&name) {
+        name.insert(0, '_');
+    }
+    let cut: String = name.chars().take(CRATE_FOLDER_MAX - suffix.len()).collect();
+    match cut.trim_end_matches([' ', '.']) {
+        "" => format!("Crate{suffix}"),
+        name => format!("{name}{suffix}"),
+    }
+}
+
+/// Whether Windows takes the name for a device, whatever follows its first dot.
+fn is_reserved(name: &str) -> bool {
+    let device = name.split('.').next().unwrap_or_default().trim_end();
+    let device = device.to_ascii_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|port| {
+        device.strip_prefix(port).is_some_and(|n| {
+            n.chars().count() == 1 && n.contains(|c| matches!(c, '0'..='9' | '¹' | '²' | '³'))
+        })
+    });
+    numbered || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&device.as_str())
+}
+
+/// What two folder names have in common when the Card's file system, which
+/// ignores case, takes them for the same one.
+pub(crate) fn folder_key(folder: &str) -> String {
+    folder.to_uppercase()
+}
 
 /// The file names used in one Sound Type folder, and the claiming of new ones.
 #[derive(Default)]
@@ -33,9 +78,15 @@ impl FolderNames {
 
     /// The Card file name for a Sample: a short Pack prefix, then the Sample's
     /// cleaned name, then `.wav`. A name already used in the folder (any case)
-    /// gets a numeric suffix (`-2`, `-3`, …).
-    pub fn claim(&mut self, pack: &str, sample_name: &str) -> String {
-        let stem = stem(pack, sample_name);
+    /// gets a numeric suffix (`-2`, `-3`, …). A Multisample's note ends in its
+    /// note name, before any suffix.
+    pub fn claim(&mut self, pack: &str, sample_name: &str, is_note: bool) -> String {
+        let note = is_note.then(|| multisample::parse(sample_name)).flatten();
+        let stem = match note {
+            // Text after the note is a take's number or random letters: left out.
+            Some(name) => stem(pack, name.base, Some(name.note)),
+            None => stem(pack, sample_name, None),
+        };
         let first = format!("{}.wav", shorten(&stem, STEM_MAX));
         if self.taken.insert(first.to_lowercase()) {
             return first;
@@ -63,19 +114,21 @@ impl FolderNames {
 }
 
 /// The full, unshortened name: prefix plus the Sample's words, leaving out
-/// filler and words that repeat the Pack's (the prefix already says them).
-fn stem(pack: &str, sample_name: &str) -> String {
+/// filler and words that repeat the Pack's (the prefix already says them), then
+/// `note` as it is written: split into words, `C-2` would read like `C2`.
+fn stem(pack: &str, sample_name: &str, note: Option<&str>) -> String {
     let pack_words = strip_filler(words(pack));
     let mut name_words: Vec<String> = strip_filler(words(sample_name))
         .into_iter()
         .filter(|w| !pack_words.iter().any(|p| p.eq_ignore_ascii_case(w)))
         .collect();
-    if name_words.is_empty() {
+    if name_words.is_empty() && note.is_none() {
         name_words = words(sample_name);
     }
     let parts: Vec<String> = pack_prefix(&pack_words)
         .into_iter()
         .chain(name_words)
+        .chain(note.map(str::to_string))
         .collect();
     if parts.is_empty() {
         "Sample".to_string()
@@ -318,7 +371,7 @@ mod tests {
         for pack in REAL_PACK_GROUPS.into_iter().chain(["Juno106 Super Pads"]) {
             for name in ["Shimmering Glass Evolving Pad 03", "Kick"] {
                 let mut names = FolderNames::default();
-                let cards: Vec<String> = (0..12).map(|_| names.claim(pack, name)).collect();
+                let cards: Vec<String> = (0..12).map(|_| names.claim(pack, name, false)).collect();
                 for card in &cards {
                     let stem = card.strip_suffix(".wav").unwrap();
                     assert!(stem.len() <= 20, "{card:?} from {pack:?}");
@@ -327,7 +380,11 @@ mod tests {
             }
         }
         assert_eq!(
-            FolderNames::default().claim("MPC2000 Snacks From Mars", "Shimmering Glass Pad 03"),
+            FolderNames::default().claim(
+                "MPC2000 Snacks From Mars",
+                "Shimmering Glass Pad 03",
+                false
+            ),
             "MPC2000S Shimmeri 03.wav"
         );
     }

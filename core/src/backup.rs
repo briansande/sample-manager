@@ -2,6 +2,7 @@
 //! costs only a Rescan. Everything is kept by Sample identity, whether or not
 //! the Sample is in the Library now.
 
+use crate::card_namer::{crate_folder_name, folder_key};
 use crate::catalog::{
     all_sound_type_overrides, all_user_tags, replace_sound_type_overrides, replace_user_tags,
     Catalog, ChosenSettings,
@@ -115,6 +116,18 @@ impl Choices {
             let same = |other: &CrateContents| other.name.eq_ignore_ascii_case(&c.name);
             if self.crates[..i].iter().any(same) {
                 return Some(format!("two Crates are named {:?}", c.name));
+            }
+            let Some(folder) = &c.folder else { continue };
+            // An Upload writes there, so it must not lead out of the Managed Folder.
+            if crate_folder_name(folder, "") != *folder {
+                return Some(format!("a Crate cannot have the folder {folder:?}"));
+            }
+            let shares = |other: &CrateContents| {
+                let theirs = other.folder.as_deref().map(folder_key);
+                theirs == Some(folder_key(folder))
+            };
+            if self.crates[..i].iter().any(shares) {
+                return Some(format!("two Crates have the folder {folder:?}"));
             }
         }
         None
