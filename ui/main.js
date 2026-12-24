@@ -2474,6 +2474,7 @@ const showCardBtn = document.getElementById("show-card");
 const cardViewEl = document.getElementById("card-view");
 const cardManagedEl = document.getElementById("card-managed");
 const cardMessageEl = document.getElementById("card-message");
+const checkLeftCrateBtn = document.getElementById("check-left-crate");
 const removeCheckedBtn = document.getElementById("remove-checked");
 const removeWarningEl = document.getElementById("remove-warning");
 let cardView = false;
@@ -2483,13 +2484,15 @@ let onCard = new Set();
 let onCardIn = null;
 // What a Card file's state column says, and its tooltip.
 const CARD_FILE_FLAGS = {
-  present: ["", ""],
   missing: ["missing", "In the record file, but not on the Card"],
   unrecognised: ["unrecognised", "On the Card, but not put there by an Upload"],
 };
+const LEFT_CRATE_FLAG = ["No longer in this Crate", "Its Sample was taken out of the Crate after it was Uploaded"];
 // Card paths checked in the Card view, and the one being auditioned.
 let cardChecked = new Set();
 let cardSelected = null;
+// Card paths of files whose Sample is no longer in the Crate whose folder they are in.
+let leftCrate = [];
 
 async function refreshOnCard() {
   const crateId = currentCrate;
@@ -2550,29 +2553,56 @@ async function showCardContents() {
     document.getElementById("card-outside").hidden = true;
     document.getElementById("card-space").textContent = "";
     cardChecked = new Set();
-    updateRemoveButton();
+    leftCrate = [];
+    showCardChecks();
     return;
   }
-  const files = contents.managed.flatMap((f) => f.files);
+  const files = contents.managed.flatMap(filesIn);
+  leftCrate = files.filter((f) => f.left_crate).map((f) => f.card_path);
   cardChecked = new Set(files.map((f) => f.card_path).filter((p) => cardChecked.has(p)));
   document.getElementById("card-space").textContent =
     `${formatSize(contents.used_bytes)} used, ${formatSize(contents.free_bytes)} free of ${formatSize(contents.total_bytes)}`;
   cardMessageEl.hidden = files.length > 0;
   cardMessageEl.textContent = "Nothing in /LIB yet. Add Samples to a Crate and Upload it.";
-  cardManagedEl.replaceChildren(...contents.managed.map(cardFolderElement));
+  cardManagedEl.replaceChildren(...contents.managed.map(crateFolderElement));
   showOutside(contents.outside);
-  updateRemoveButton();
+  showCardChecks();
+}
+
+const filesIn = (crateFolder) => crateFolder.folders.flatMap((f) => f.files);
+
+function crateFolderElement(crateFolder) {
+  const section = document.createElement("section");
+  section.className = "crate-folder";
+  const paths = filesIn(crateFolder).map((f) => f.card_path);
+  const heading = document.createElement("h3");
+  const label = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.title = "Check every file in this folder";
+  box.addEventListener("change", () => {
+    box.blur();
+    checkCardFiles(paths, box.checked);
+  });
+  label.append(box, crateFolder.name || "(top of /LIB)");
+  const count = document.createElement("span");
+  count.className = "count";
+  count.textContent = paths.length.toLocaleString();
+  const owner = document.createElement("span");
+  owner.className = "hint";
+  if (crateFolder.name && crateFolder.crate_name == null) owner.textContent = "no Crate has this folder";
+  else if (crateFolder.name !== (crateFolder.crate_name ?? "")) owner.textContent = `folder of the Crate “${crateFolder.crate_name}”`;
+  heading.append(label, count, owner);
+  section.append(heading, ...crateFolder.folders.map(cardFolderElement));
+  return section;
 }
 
 function cardFolderElement(folder) {
   const section = document.createElement("section");
   section.className = "card-folder";
-  const heading = document.createElement("h3");
-  heading.textContent = `${folder.name || "(top of /LIB)"} `;
-  const count = document.createElement("span");
-  count.className = "count";
-  count.textContent = folder.files.length;
-  heading.append(count);
+  const heading = document.createElement("h4");
+  heading.textContent = folder.name;
+  heading.hidden = !folder.name;
   const table = document.createElement("table");
   table.className = "card-files";
   table.innerHTML = `<colgroup><col class="col-check"><col class="col-name"><col class="col-state"><col class="col-origin"><col class="col-size"></colgroup>`;
@@ -2592,14 +2622,10 @@ function cardFileRow(file) {
   check.className = "check";
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.checked = cardChecked.has(file.card_path);
   box.setAttribute("aria-label", "Check");
   box.addEventListener("change", () => {
     box.blur();
-    if (box.checked) cardChecked.add(file.card_path);
-    else cardChecked.delete(file.card_path);
-    disarmRemove();
-    updateRemoveButton();
+    checkCardFiles([file.card_path], box.checked);
   });
   check.append(box);
   const name = document.createElement("td");
@@ -2607,7 +2633,9 @@ function cardFileRow(file) {
   name.title = file.card_path;
   const state = document.createElement("td");
   state.className = "state";
-  [state.textContent, state.title] = CARD_FILE_FLAGS[file.state];
+  const flags = [CARD_FILE_FLAGS[file.state], file.left_crate ? LEFT_CRATE_FLAG : null].filter(Boolean);
+  state.textContent = flags.map(([text]) => text).join(", ");
+  state.title = flags.map(([, meaning]) => meaning).join("\n");
   const origin = document.createElement("td");
   origin.className = "path";
   origin.textContent = file.origin ?? "";
@@ -2657,7 +2685,30 @@ async function auditionCardFile(cardPath) {
   }
 }
 
-function updateRemoveButton() {
+function checkCardFiles(cardPaths, checked) {
+  for (const path of cardPaths) {
+    if (checked) cardChecked.add(path);
+    else cardChecked.delete(path);
+  }
+  disarmRemove();
+  showCardChecks();
+}
+
+function showCardChecks() {
+  for (const section of cardManagedEl.children) {
+    let checked = 0;
+    const rows = section.querySelectorAll("tr[data-card-path]");
+    for (const tr of rows) {
+      const box = tr.querySelector("input");
+      box.checked = cardChecked.has(tr.dataset.cardPath);
+      if (box.checked) checked++;
+    }
+    const all = section.querySelector("h3 input");
+    all.checked = checked === rows.length;
+    all.indeterminate = checked > 0 && !all.checked;
+  }
+  checkLeftCrateBtn.hidden = leftCrate.length === 0;
+  checkLeftCrateBtn.textContent = `Check ${plural(leftCrate.length, "file")} no longer in ${leftCrate.length === 1 ? "its" : "their"} Crate`;
   removeCheckedBtn.disabled = cardChecked.size === 0;
 }
 
@@ -2700,6 +2751,7 @@ cardManagedEl.addEventListener("click", (event) => {
 });
 showCardBtn.addEventListener("click", () => showCardView().catch(showError));
 document.getElementById("refresh-card").addEventListener("click", () => showCardContents().catch(showError));
+checkLeftCrateBtn.addEventListener("click", () => checkCardFiles(leftCrate, true));
 removeCheckedBtn.addEventListener("click", () => removeChecked().catch(showError));
 
 markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));
