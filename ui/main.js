@@ -1795,6 +1795,7 @@ async function refreshCrates() {
   if (currentCrate != null) addToCrateTarget.value = String(currentCrate);
   addToCrateTarget.disabled = crates.length === 0;
   addToCrateBtn.disabled = checked.size === 0 || crates.length === 0;
+  uploadAllBtn.disabled = uploading || crates.length === 0;
   if (onCardIn !== currentCrate) refreshOnCard().catch(showError); // after the list, which shows sooner
 }
 
@@ -2461,6 +2462,7 @@ const drivePickerEl = document.getElementById("drive-picker");
 const useDriveBtn = document.getElementById("use-drive");
 const uploadStatusEl = document.getElementById("upload-status");
 const uploadCrateBtn = document.getElementById("upload-crate");
+const uploadAllBtn = document.getElementById("upload-all");
 const cancelUploadBtn = document.getElementById("cancel-upload");
 let uploading = false;
 
@@ -2509,8 +2511,8 @@ const FAILURES_SHOWN = 5;
 
 function describeUpload(summary) {
   const count = (list) => list.length.toLocaleString();
-  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already in the Crate's folder), ${count(summary.failed)} failed`;
-  const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `${f.sample_id}: ${f.reason}`);
+  const parts = `${count(summary.added)} added, ${count(summary.skipped)} skipped (already in their Crate's folder), ${count(summary.failed)} failed`;
+  const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `“${f.crate_name}”, ${f.sample_id}: ${f.reason}.`);
   const more = summary.failed.length - failures.length;
   if (more > 0) failures.push(`and ${more.toLocaleString()} more.`);
   return [`Upload ${summary.cancelled ? "cancelled" : "done"}: ${parts}.`, ...failures].join(" ");
@@ -2519,15 +2521,19 @@ function describeUpload(summary) {
 function setUploading(on) {
   uploading = on;
   uploadCrateBtn.disabled = on;
+  uploadAllBtn.disabled = on || crates.length === 0;
   cancelUploadBtn.hidden = !on;
   cancelUploadBtn.disabled = false;
 }
 
+/** Upload a Crate, or every Crate if `crateId` is null. */
 async function upload(crateId) {
   setUploading(true);
   uploadStatusEl.textContent = "Uploading…";
   try {
-    uploadStatusEl.textContent = describeUpload(await invoke("upload", { crateId }));
+    uploadStatusEl.textContent = describeUpload(
+      await (crateId == null ? invoke("upload_all") : invoke("upload", { crateId })),
+    );
   } catch (err) {
     uploadStatusEl.textContent = `Upload refused: ${err}`;
   } finally {
@@ -2540,18 +2546,22 @@ async function upload(crateId) {
   }
 }
 
-// --- Confirming a Crate's Upload --------------------------------------------------
+// --- Confirming an Upload ----------------------------------------------------------
+// Of one Crate, or of every Crate at once when `crateId` is null.
 
 const uploadDialogEl = document.getElementById("upload-dialog");
 const uploadOkBtn = document.getElementById("upload-ok");
 const uploadReasonEl = document.getElementById("upload-reason");
 const uploadTotalsEl = document.getElementById("upload-totals");
+const uploadCratesEl = document.getElementById("upload-crates");
 const uploadFolderEl = document.getElementById("upload-folder");
 let previewAsked = 0;
 
 async function confirmUpload(crateId) {
-  const { name } = crates.find((c) => c.id === crateId);
-  document.getElementById("upload-title").textContent = `Upload “${name}” to the Card`;
+  const name = crates.find((c) => c.id === crateId)?.name;
+  const what = crateId == null ? "all Crates" : `“${name}”`;
+  document.getElementById("upload-title").textContent = `Upload ${what} to the Card`;
+  document.getElementById("upload-crates-label").hidden = uploadCratesEl.hidden = crateId != null;
   uploadTotalsEl.hidden = true;
   uploadFolderEl.hidden = true;
   uploadDialogEl.returnValue = "";
@@ -2572,7 +2582,7 @@ async function previewUpload(crateId, name) {
   uploadReasonEl.textContent = "Reading the Card…";
   let preview;
   try {
-    preview = await invoke("preview_upload", { crateId });
+    preview = await (crateId == null ? invoke("preview_upload_all") : invoke("preview_upload", { crateId }));
   } catch (err) {
     if (asked === previewAsked) uploadReasonEl.textContent = `Can't Upload: ${err}`;
     return;
@@ -2580,26 +2590,28 @@ async function previewUpload(crateId, name) {
   if (asked !== previewAsked) return;
   uploadTotalsEl.hidden = false;
   showFolder(uploadFolderEl, name, preview.folder);
-  document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "Sample");
-  document.getElementById("upload-skipped").textContent = plural(preview.skipped, "Sample");
+  const empty = crates.length - preview.crates;
+  uploadCratesEl.textContent = `${preview.crates}${empty > 0 ? ` (${empty} more with nothing to Upload)` : ""}`;
+  document.getElementById("upload-to-copy").textContent = plural(preview.to_copy, "file");
+  document.getElementById("upload-skipped").textContent = plural(preview.skipped, "file");
   document.getElementById("upload-needed").textContent = formatSize(preview.bytes_needed);
   document.getElementById("upload-free").textContent = formatSize(preview.free_bytes);
-  uploadReasonEl.textContent = whyNoUpload(preview);
+  uploadReasonEl.textContent = whyNoUpload(preview, crateId == null ? "your Crates" : "this Crate");
   uploadOkBtn.disabled = uploadReasonEl.textContent !== "";
 }
 
-function whyNoUpload(preview) {
+function whyNoUpload(preview, whose) {
   if (!preview.fits) return `Not enough room: it needs ${formatSize(preview.bytes_needed - preview.free_bytes)} more.`;
   if (preview.to_copy > 0) return "";
-  if (preview.skipped === 0) return "Nothing to copy: no Sample of this Crate is in the Library.";
-  return "Nothing to copy: every Sample of this Crate in the Library is already in its folder on the Card.";
+  if (preview.skipped === 0) return `Nothing to copy: no Sample of ${whose} is in the Library.`;
+  return `Nothing to copy: every Sample of ${whose} in the Library is already in its Crate's folder on the Card.`;
 }
 
 document.getElementById("upload-cancel").addEventListener("click", () => uploadDialogEl.close());
 
 window.__TAURI__.event.listen("upload-progress", ({ payload: p }) => {
   if (uploading && !cancelUploadBtn.disabled)
-    uploadStatusEl.textContent = `Uploading ${p.files_done} of ${p.files_total} (${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)})`;
+    uploadStatusEl.textContent = `Uploading ${p.files_done} of ${p.files_total} (${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)}), now “${p.crate_name}”`;
 });
 
 chooseCardBtn.addEventListener("click", () => pickDrive().catch(showError));
@@ -2610,6 +2622,7 @@ cancelUploadBtn.addEventListener("click", () => {
   invoke("cancel_upload").catch(showError);
 });
 uploadCrateBtn.addEventListener("click", () => confirmUpload(currentCrate).catch(showError));
+uploadAllBtn.addEventListener("click", () => confirmUpload(null).catch(showError));
 window.addEventListener("focus", () =>
   Promise.all([refreshCard(), refreshOnCard(), cardView ? showCardContents() : null]).catch(showError),
 );
@@ -2624,6 +2637,7 @@ const showCardBtn = document.getElementById("show-card");
 const cardViewEl = document.getElementById("card-view");
 const cardManagedEl = document.getElementById("card-managed");
 const cardMessageEl = document.getElementById("card-message");
+const checkLeftCrateBtn = document.getElementById("check-left-crate");
 const removeCheckedBtn = document.getElementById("remove-checked");
 const removeWarningEl = document.getElementById("remove-warning");
 let cardView = false;
@@ -2633,13 +2647,15 @@ let onCard = new Set();
 let onCardIn = null;
 // What a Card file's state column says, and its tooltip.
 const CARD_FILE_FLAGS = {
-  present: ["", ""],
   missing: ["missing", "In the record file, but not on the Card"],
   unrecognised: ["unrecognised", "On the Card, but not put there by an Upload"],
 };
+const LEFT_CRATE_FLAG = ["No longer in this Crate", "Its Sample was taken out of the Crate after it was Uploaded"];
 // Card paths checked in the Card view, and the one being auditioned.
 let cardChecked = new Set();
 let cardSelected = null;
+// Card paths of files whose Sample is no longer in the Crate whose folder they are in.
+let leftCrate = [];
 
 async function refreshOnCard() {
   const crateId = currentCrate;
@@ -2700,29 +2716,56 @@ async function showCardContents() {
     document.getElementById("card-outside").hidden = true;
     document.getElementById("card-space").textContent = "";
     cardChecked = new Set();
-    updateRemoveButton();
+    leftCrate = [];
+    showCardChecks();
     return;
   }
-  const files = contents.managed.flatMap((f) => f.files);
+  const files = contents.managed.flatMap(filesIn);
+  leftCrate = files.filter((f) => f.left_crate).map((f) => f.card_path);
   cardChecked = new Set(files.map((f) => f.card_path).filter((p) => cardChecked.has(p)));
   document.getElementById("card-space").textContent =
     `${formatSize(contents.used_bytes)} used, ${formatSize(contents.free_bytes)} free of ${formatSize(contents.total_bytes)}`;
   cardMessageEl.hidden = files.length > 0;
   cardMessageEl.textContent = "Nothing in /LIB yet. Add Samples to a Crate and Upload it.";
-  cardManagedEl.replaceChildren(...contents.managed.map(cardFolderElement));
+  cardManagedEl.replaceChildren(...contents.managed.map(crateFolderElement));
   showOutside(contents.outside);
-  updateRemoveButton();
+  showCardChecks();
+}
+
+const filesIn = (crateFolder) => crateFolder.folders.flatMap((f) => f.files);
+
+function crateFolderElement(crateFolder) {
+  const section = document.createElement("section");
+  section.className = "crate-folder";
+  const paths = filesIn(crateFolder).map((f) => f.card_path);
+  const heading = document.createElement("h3");
+  const label = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.title = "Check every file in this folder";
+  box.addEventListener("change", () => {
+    box.blur();
+    checkCardFiles(paths, box.checked);
+  });
+  label.append(box, crateFolder.name || "(top of /LIB)");
+  const count = document.createElement("span");
+  count.className = "count";
+  count.textContent = paths.length.toLocaleString();
+  const owner = document.createElement("span");
+  owner.className = "hint";
+  if (crateFolder.name && crateFolder.crate_name == null) owner.textContent = "no Crate has this folder";
+  else if (crateFolder.name !== (crateFolder.crate_name ?? "")) owner.textContent = `folder of the Crate “${crateFolder.crate_name}”`;
+  heading.append(label, count, owner);
+  section.append(heading, ...crateFolder.folders.map(cardFolderElement));
+  return section;
 }
 
 function cardFolderElement(folder) {
   const section = document.createElement("section");
   section.className = "card-folder";
-  const heading = document.createElement("h3");
-  heading.textContent = `${folder.name || "(top of /LIB)"} `;
-  const count = document.createElement("span");
-  count.className = "count";
-  count.textContent = folder.files.length;
-  heading.append(count);
+  const heading = document.createElement("h4");
+  heading.textContent = folder.name;
+  heading.hidden = !folder.name;
   const table = document.createElement("table");
   table.className = "card-files";
   table.innerHTML = `<colgroup><col class="col-check"><col class="col-name"><col class="col-state"><col class="col-origin"><col class="col-size"></colgroup>`;
@@ -2742,14 +2785,10 @@ function cardFileRow(file) {
   check.className = "check";
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.checked = cardChecked.has(file.card_path);
   box.setAttribute("aria-label", "Check");
   box.addEventListener("change", () => {
     box.blur();
-    if (box.checked) cardChecked.add(file.card_path);
-    else cardChecked.delete(file.card_path);
-    disarmRemove();
-    updateRemoveButton();
+    checkCardFiles([file.card_path], box.checked);
   });
   check.append(box);
   const name = document.createElement("td");
@@ -2757,7 +2796,9 @@ function cardFileRow(file) {
   name.title = file.card_path;
   const state = document.createElement("td");
   state.className = "state";
-  [state.textContent, state.title] = CARD_FILE_FLAGS[file.state];
+  const flags = [CARD_FILE_FLAGS[file.state], file.left_crate ? LEFT_CRATE_FLAG : null].filter(Boolean);
+  state.textContent = flags.map(([text]) => text).join(", ");
+  state.title = flags.map(([, meaning]) => meaning).join("\n");
   const origin = document.createElement("td");
   origin.className = "path";
   origin.textContent = file.origin ?? "";
@@ -2807,7 +2848,30 @@ async function auditionCardFile(cardPath) {
   }
 }
 
-function updateRemoveButton() {
+function checkCardFiles(cardPaths, checked) {
+  for (const path of cardPaths) {
+    if (checked) cardChecked.add(path);
+    else cardChecked.delete(path);
+  }
+  disarmRemove();
+  showCardChecks();
+}
+
+function showCardChecks() {
+  for (const section of cardManagedEl.children) {
+    let checked = 0;
+    const rows = section.querySelectorAll("tr[data-card-path]");
+    for (const tr of rows) {
+      const box = tr.querySelector("input");
+      box.checked = cardChecked.has(tr.dataset.cardPath);
+      if (box.checked) checked++;
+    }
+    const all = section.querySelector("h3 input");
+    all.checked = checked === rows.length;
+    all.indeterminate = checked > 0 && !all.checked;
+  }
+  checkLeftCrateBtn.hidden = leftCrate.length === 0;
+  checkLeftCrateBtn.textContent = `Check ${plural(leftCrate.length, "file")} no longer in ${leftCrate.length === 1 ? "its" : "their"} Crate`;
   removeCheckedBtn.disabled = cardChecked.size === 0;
 }
 
@@ -2850,6 +2914,7 @@ cardManagedEl.addEventListener("click", (event) => {
 });
 showCardBtn.addEventListener("click", () => showCardView().catch(showError));
 document.getElementById("refresh-card").addEventListener("click", () => showCardContents().catch(showError));
+checkLeftCrateBtn.addEventListener("click", () => checkCardFiles(leftCrate, true));
 removeCheckedBtn.addEventListener("click", () => removeChecked().catch(showError));
 
 markPackBtn.addEventListener("click", () => markPack().catch((err) => (statusEl.textContent = String(err))));

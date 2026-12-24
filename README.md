@@ -14,8 +14,8 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows). Checking the row, or dragging it onto a Crate, takes only its Cs from C1 to C5: five files instead of up to 128. Any other note can be added on its own from the expanded row.
 - **Packs at a glance.** The Pack view shows every Pack as a card. **Add to Crate…** puts a whole Pack into a new or existing Crate, leaving out any Sound Types you don't want. You can also Check a whole Pack with one click, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.
-- **Upload to the M8.** A Crate's Samples are copied into `/LIB/<Crate>/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). A Crate keeps the folder its first Upload gave it, even if you rename it. Each Crate's folder is complete by itself, so a Sample in two Crates is copied into both. Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. A running Upload can be cancelled; Uploading again copies the rest.
-- **See what is on the Card.** The Card view reads the Card fresh and shows where each file came from. It flags files that were deleted on the M8 (*missing*) or put there by hand (*unrecognised*).
+- **Upload to the M8.** A Crate's Samples are copied into `/LIB/<Crate>/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). A Crate keeps the folder its first Upload gave it, even if you rename it. Each Crate's folder is complete by itself, so a Sample in two Crates is copied into both. Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. Upload one Crate, or all of them at once. A running Upload can be cancelled; Uploading again copies the rest.
+- **See what is on the Card.** The Card view reads the Card fresh and shows each Crate's folder and where each file in it came from. It flags files that were deleted on the M8 (*missing*), put there by hand (*unrecognised*), or whose Sample you have since taken out of the Crate (*No longer in this Crate*).
 - **Backups of your own work.** Your Tags, Crates, Checks and other choices are saved to a small file in `Documents\Sample Library Backups`, automatically at most once a day when you open the app and something has changed, or whenever you press **Back up now**. **Restore…** puts one back.
 - **Import from a script or agent.** An Import file (JSON) can tag Samples and build Crates in bulk. See [docs/import-format.md](docs/import-format.md).
 
@@ -25,7 +25,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 2. Browse, search and filter. Click a row to hear it.
 3. Build a Crate: drag rows onto it, tick the box on the rows you want and press **Add** next to **Add checked to**, or press **Add to Crate…** on a Pack.
 4. Under **M8 Card**, press **Choose…** and pick the SD card's drive. The app recognises it by its volume, so it is found again whatever drive letter Windows gives it next time.
-5. Open the Crate and press **Upload this Crate to Card**. It shows how many Samples it would copy and the space they need before anything is written.
+5. Open the Crate and press **Upload this Crate to Card**. It shows how many Samples it would copy and the space they need before anything is written. **Upload all Crates…**, under the Crate list, does the same for every Crate at once.
 
 ### Working on many rows at once
 
@@ -41,7 +41,7 @@ Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-c
 
 ![The M8 Card view: files grouped by Sound Type folder, each with its Library origin, plus one unrecognised and one missing file](docs/images/card.png)
 
-Remove from here is the only way the app takes anything off the Card. It asks first.
+Remove from here is the only way the app takes anything off the Card. It asks first. Check single files, a whole Crate's folder, or every file no longer in its Crate; a copy of the same Sample in another Crate's folder stays.
 
 ### Keyboard and mouse
 

@@ -1,18 +1,19 @@
 //! The Card view: what is actually on the Card, read fresh each time and
 //! reconciled with the record file.
 
+use crate::card_namer::folder_key;
 use crate::card_record::{is_record_file, on_card, CardRecord, RecordedFile, MANAGED_FOLDER};
-use crate::{Core, Error, Result, SoundType};
+use crate::crates::member_ids;
+use crate::{Core, Crate, Error, Result, SoundType};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What is on the Card now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardContents {
-    /// The Managed Folder: one entry per folder holding files, by Crate folder,
-    /// then Sound Type in the fixed list's order (any other name after).
-    pub managed: Vec<CardFolder>,
+    /// The Managed Folder: each folder directly in it that holds files, by name.
+    pub managed: Vec<CrateFolder>,
     /// Every file outside the Managed Folder, by path: shown, never touched.
     pub outside: Vec<OutsideFile>,
     pub used_bytes: u64,
@@ -28,11 +29,23 @@ pub struct OutsideFile {
     pub size: u64,
 }
 
-/// One folder of the Managed Folder, such as `Techno Kit/KICK`. Its name is the
-/// folder's on the Card, whose Sound Type can differ from its Samples' Sound
-/// Type now (ADR 0001).
+/// One folder directly in the Managed Folder, such as `Techno Kit`: a Crate's,
+/// or one no Crate has (its Crate was deleted, or it was put there by hand).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CrateFolder {
+    /// The folder's name on the Card; empty for files directly in `/LIB`.
+    pub name: String,
+    /// The Crate whose folder it is, by its name now.
+    pub crate_name: Option<String>,
+    /// By Sound Type in the fixed list's order, any other name after.
+    pub folders: Vec<CardFolder>,
+}
+
+/// One folder inside a Crate's, such as `KICK`. A Sample in it can have another
+/// Sound Type by now (ADR 0001).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardFolder {
+    /// From the Crate's folder; empty for files directly in that.
     pub name: String,
     pub files: Vec<CardFile>,
 }
@@ -50,6 +63,9 @@ pub struct CardFile {
     pub sample_id: Option<String>,
     /// Library-relative path of the Version that was copied; `None` if unrecognised.
     pub origin: Option<String>,
+    /// Whether its Sample was taken out of the Crate whose folder it is in. A
+    /// Sample the last Rescan did not find is still in its Crate.
+    pub left_crate: bool,
 }
 
 /// How a file of the Managed Folder agrees with the record file.
@@ -93,6 +109,7 @@ impl Core {
                     },
                     sample_id: Some(file.sample_id.clone()),
                     origin: Some(file.version_path.clone()),
+                    left_crate: false,
                 }
             })
             .collect();
@@ -103,30 +120,46 @@ impl Core {
             state: CardFileState::Unrecognised,
             sample_id: None,
             origin: None,
+            left_crate: false,
         }));
 
-        let mut folders: Vec<CardFolder> = Vec::new();
-        for file in files {
-            let folder_name = folder_of(&file.card_path);
-            match folders.iter_mut().find(|f| f.name == folder_name) {
-                Some(folder) => folder.files.push(file),
-                None => folders.push(CardFolder {
-                    name: folder_name,
-                    files: vec![file],
-                }),
-            }
-        }
-        for folder in &mut folders {
-            folder.files.sort_by_key(|f| f.name.to_lowercase());
-        }
-        folders.sort_by_key(|f| folder_order(&f.name));
+        let mut managed = by_crate_folder(files);
+        self.match_to_crates(&mut managed, &card.root)?;
         Ok(CardContents {
-            managed: folders,
+            managed,
             outside: outside_files(&card.root),
             used_bytes: card.total_bytes.saturating_sub(card.free_bytes),
             free_bytes: card.free_bytes,
             total_bytes: card.total_bytes,
         })
+    }
+
+    /// Fill in what the Crates say about their folders.
+    fn match_to_crates(&self, folders: &mut [CrateFolder], card_root: &Path) -> Result<()> {
+        let _reads = self.catalog.conn.unchecked_transaction()?;
+        let mut claims: HashMap<String, Vec<Crate>> = HashMap::new();
+        for c in self.list_crates()? {
+            let folder = self.crate_folder(c.id, card_root)?;
+            claims.entry(folder_key(&folder)).or_default().push(c);
+        }
+        for folder in folders {
+            // Crates not yet Uploaded can claim the same folder: it is still
+            // open which will get it, so it is no one's.
+            let Some([owner]) = claims.get(&folder_key(&folder.name)).map(Vec::as_slice) else {
+                continue;
+            };
+            folder.crate_name = Some(owner.name.clone());
+            let members: HashSet<String> = member_ids(&self.catalog.conn, owner.id)?
+                .into_iter()
+                .collect();
+            for file in folder.folders.iter_mut().flat_map(|f| &mut f.files) {
+                file.left_crate = file
+                    .sample_id
+                    .as_ref()
+                    .is_some_and(|id| !members.contains(id));
+            }
+        }
+        Ok(())
     }
 
     /// How many Samples of each Pack-group are on the Card now, by
@@ -285,26 +318,57 @@ fn file_name(card_path: &str) -> &str {
     card_path.rsplit('/').next().unwrap_or_default()
 }
 
-/// The folder inside the Managed Folder of a Card path: `Techno Kit/KICK` for
-/// `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
-fn folder_of(card_path: &str) -> String {
-    let prefix = format!("/{MANAGED_FOLDER}/");
-    let inside = card_path.strip_prefix(&prefix).unwrap_or(card_path);
-    match inside.rsplit_once('/') {
-        Some((folder, _)) => folder.to_string(),
-        None => String::new(),
-    }
+/// A Card path's folder directly in the Managed Folder, and its folder inside
+/// that: `Techno Kit` and `KICK` for `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
+/// Empty where the file is not that deep.
+fn folders_of(card_path: &str) -> (&str, &str) {
+    let inside = card_path
+        .strip_prefix('/')
+        .and_then(|p| p.split_once('/'))
+        .map_or(card_path, |(_, inside)| inside);
+    let folder = inside.rsplit_once('/').map_or("", |(folder, _)| folder);
+    folder.split_once('/').unwrap_or((folder, ""))
 }
 
-fn folder_order(name: &str) -> (String, usize, String) {
-    let (crate_folder, sound_type) = name.split_once('/').unwrap_or((name, ""));
+fn by_crate_folder(files: Vec<CardFile>) -> Vec<CrateFolder> {
+    // The Card's file system ignores case, so the Record file and the Card can
+    // write one folder differently.
+    let mut crate_folders: BTreeMap<String, (String, BTreeMap<_, CardFolder>)> = BTreeMap::new();
+    for file in files {
+        let (crate_folder, folder) = folders_of(&file.card_path);
+        let (_, folders) = crate_folders
+            .entry(folder_key(crate_folder))
+            .or_insert_with(|| (crate_folder.to_string(), BTreeMap::new()));
+        folders
+            .entry(sound_type_order(folder))
+            .or_insert_with(|| CardFolder {
+                name: folder.to_string(),
+                files: Vec::new(),
+            })
+            .files
+            .push(file);
+    }
+    crate_folders
+        .into_values()
+        .map(|(name, folders)| CrateFolder {
+            name,
+            crate_name: None,
+            folders: folders
+                .into_values()
+                .map(|mut folder| {
+                    folder.files.sort_by_key(|f| f.name.to_lowercase());
+                    folder
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn sound_type_order(folder: &str) -> (usize, String) {
+    let key = folder_key(folder);
     let position = SoundType::ALL
         .iter()
-        .position(|t| t.as_str() == sound_type)
+        .position(|t| t.as_str() == key)
         .unwrap_or(SoundType::ALL.len());
-    (
-        crate_folder.to_lowercase(),
-        position,
-        sound_type.to_lowercase(),
-    )
+    (position, key)
 }

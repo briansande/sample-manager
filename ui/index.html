@@ -84,6 +84,7 @@
         <input id="new-crate-name" type="text" placeholder="New Crate name" aria-label="New Crate name">
         <button type="submit">Create</button>
       </form>
+      <button id="upload-all" type="button" class="upload-all" disabled>Upload all Crates…</button>
     </nav>
     <main>
       <section class="checks" aria-label="Checked Samples">
@@ -138,6 +139,7 @@
           <h2>M8 Card</h2>
           <span id="card-space" class="hint"></span>
           <button id="refresh-card" type="button">Read again</button>
+          <button id="check-left-crate" type="button" title="Check every file whose Sample is no longer in the Crate whose folder it is in" hidden></button>
           <button id="remove-checked" type="button" disabled>Remove checked from Card</button>
           <span id="remove-warning" class="warning" role="alert" hidden></span>
         </div>
@@ -219,8 +221,9 @@
       <p id="upload-title" class="confirm-title"></p>
       <p id="upload-folder" hidden></p>
       <dl id="upload-totals">
+        <dt id="upload-crates-label">Crates</dt><dd id="upload-crates"></dd>
         <dt>To copy</dt><dd id="upload-to-copy"></dd>
-        <dt>Already in the Crate's folder, skipped</dt><dd id="upload-skipped"></dd>
+        <dt>Already in their Crate's folder, skipped</dt><dd id="upload-skipped"></dd>
         <dt>Space needed</dt><dd id="upload-needed"></dd>
         <dt>Free on the Card</dt><dd id="upload-free"></dd>
       </dl>

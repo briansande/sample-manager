@@ -81,6 +81,7 @@ impl Setup {
             .unwrap()
             .managed
             .into_iter()
+            .flat_map(|crate_folder| crate_folder.folders)
             .flat_map(|folder| folder.files)
             .map(|f| (f.sample_id, f.state))
             .collect();

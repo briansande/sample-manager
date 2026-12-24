@@ -98,6 +98,13 @@ pub(crate) fn fix_folder(conn: &Connection, id: i64, folder: &str) -> Result<()>
     Ok(())
 }
 
+/// Identities of a Crate's Samples, in order, in the Library or not.
+pub(crate) fn member_ids(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id")?
+        .query_map([id], |r| r.get(0))?
+        .collect()
+}
+
 /// Every Sample identity in some Crate, in the Library or not.
 pub(crate) const CRATE_MEMBER_IDS: &str = "SELECT sample_id FROM crate_samples";
 
@@ -372,13 +379,8 @@ impl Core {
     /// last Rescan did not find it.
     pub fn crate_samples(&self, id: i64) -> Result<Vec<CrateSample>> {
         self.ensure_crate(id)?;
-        let mut stmt = self.catalog.conn.prepare(
-            "SELECT sample_id FROM crate_samples WHERE crate_id = ?1 ORDER BY sample_id",
-        )?;
-        let ids = stmt
-            .query_map([id], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids.into_iter()
+        member_ids(&self.catalog.conn, id)?
+            .into_iter()
             .map(|id| {
                 Ok(CrateSample {
                     sample: self.catalog.sample(&id)?,

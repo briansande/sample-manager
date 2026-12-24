@@ -22,7 +22,7 @@ mod wav;
 pub use auto_tagger::SoundType;
 pub use backup::{AutomaticBackupJob, BackupDescription, BackupJob, LocalTime, RestoreSummary};
 pub use card::{CardChoice, Drive, Drives, SystemDrives};
-pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, OutsideFile};
+pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, CrateFolder, OutsideFile};
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use choice_impact::PackChangeImpact;
@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 pub use upload::{
-    FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadPreview, UploadProgress, UploadSummary,
-    UploadedFile,
+    CratePlan, FailedUpload, PlannedFile, UploadJob, UploadPlan, UploadPreview, UploadProgress,
+    UploadSummary, UploadedFile,
 };
 pub use user_tags::{TagTarget, UserTagCount};
 

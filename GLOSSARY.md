@@ -129,7 +129,7 @@ The app's list, kept inside the Managed Folder, of every file an Upload put ther
 _Avoid_: Manifest, index, sync state
 
 **Upload**:
-Copying a Crate's Samples into that Crate's folder in the Managed Folder. A Sample already in that folder is skipped, wherever else on the Card it is. A Crate is the only thing that can be Uploaded. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
+Copying a Crate's Samples into that Crate's folder in the Managed Folder. A Sample already in that folder is skipped, wherever else on the Card it is. Only Crates can be Uploaded: one, or all of them at once, each into its own folder. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
 _Avoid_: Sync, send, push, export
 
 **Remove**:
@@ -137,7 +137,7 @@ Erasing files from the Managed Folder, done explicitly from the Card view: Sampl
 _Avoid_: Delete, unsync
 
 **Card view**:
-What is actually on the Card, read fresh each time: the Managed Folder grouped by its Crates' Sound Type folders, each file with its Library origin, then everything outside `/LIB`, shown read-only.
+What is actually on the Card, read fresh each time: each Crate's folder in the Managed Folder, named with its Crate where the two names differ, its Sound Type folders inside and then the files, each with its Library origin; then everything outside `/LIB`, shown read-only. A Sample in two Crates' folders is listed in both, and each file is Removed by itself. A file whose Sample was taken out of the Crate is labelled "No longer in this Crate" but stays until it is Removed; a Sample the last Rescan did not find is still in its Crate. A folder no Crate has any more is still shown.
 _Avoid_: Card browser, device view
 
 **Missing**:

@@ -7,7 +7,7 @@ use sample_library_core::{
     Drives, ImportSummary, LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LocalTime,
     Multisample, PackChangeImpact, PackGroup, PackSoundType, RestoreSummary, RowSelection,
     SampleDetail, SampleRow, ScanSummary, Settings, SoundType, SoundTypeSummary, SystemDrives,
-    TagTarget, UploadPreview, UploadSummary, UserTagCount, Waveform,
+    TagTarget, UploadJob, UploadPreview, UploadSummary, UserTagCount, Waveform,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -542,6 +542,15 @@ async fn preview_upload(
         .map_err(|e| e.to_string())?
 }
 
+/// What Uploading every Crate would do, without writing anything.
+#[tauri::command]
+async fn preview_upload_all(core: State<'_, SharedCore>) -> Result<UploadPreview, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_core(&core, Core::preview_upload_all))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Whether an Upload is running; only one runs at a time.
 static UPLOADING: AtomicBool = AtomicBool::new(false);
 
@@ -557,13 +566,27 @@ impl Drop for UploadingGuard {
     }
 }
 
-/// Copies without holding the core, so previews keep working during an
-/// Upload. Progress is sent to the page as `upload-progress` events.
+/// Upload a Crate. Progress is sent to the page as `upload-progress` events.
 #[tauri::command]
 async fn upload(
     app: AppHandle,
     core: State<'_, SharedCore>,
     crate_id: i64,
+) -> Result<UploadSummary, String> {
+    run_upload(app, core, move |c| c.start_upload(crate_id)).await
+}
+
+/// Upload every Crate, reporting as [`upload`] does.
+#[tauri::command]
+async fn upload_all(app: AppHandle, core: State<'_, SharedCore>) -> Result<UploadSummary, String> {
+    run_upload(app, core, Core::start_upload_all).await
+}
+
+/// Copies without holding the core, so previews keep working during an Upload.
+async fn run_upload(
+    app: AppHandle,
+    core: State<'_, SharedCore>,
+    start: impl FnOnce(&Core) -> sample_library_core::Result<UploadJob> + Send + 'static,
 ) -> Result<UploadSummary, String> {
     if UPLOADING.swap(true, Ordering::SeqCst) {
         return Err("an Upload is already running".into());
@@ -573,7 +596,7 @@ async fn upload(
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let job = with_core(&core, |c| c.start_upload(crate_id))?;
+        let job = with_core(&core, start)?;
         job.run_until(
             |progress| {
                 let _ = app.emit("upload-progress", progress);
@@ -786,7 +809,9 @@ fn main() {
             choose_card,
             card,
             preview_upload,
+            preview_upload_all,
             upload,
+            upload_all,
             cancel_upload,
             card_contents,
             samples_on_card,

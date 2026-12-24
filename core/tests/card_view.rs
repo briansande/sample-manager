@@ -1,7 +1,8 @@
 mod support;
 
 use sample_library_core::{
-    CardFile, CardFileState, CardFolder, Core, Error, OutsideFile, SoundType,
+    CardContents, CardFile, CardFileState, CardFolder, Core, CrateFolder, Error, OutsideFile,
+    SoundType,
 };
 use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, GB};
 use tempfile::TempDir;
@@ -50,6 +51,41 @@ impl Setup {
         let summary = self.core.upload(self.kit).unwrap();
         assert!(summary.failed.is_empty(), "{:?}", summary.failed);
     }
+
+    /// Upload a new Crate of these Samples.
+    fn upload_crate(&self, name: &str, sample_ids: &[&str]) -> i64 {
+        let id = self.core.create_crate(name).unwrap().id;
+        self.core.add_to_crate(id, &paths(sample_ids)).unwrap();
+        let summary = self.core.upload(id).unwrap();
+        assert!(summary.failed.is_empty(), "{:?}", summary.failed);
+        id
+    }
+}
+
+/// The Crate "Kit"'s folder, holding these Sound Type folders.
+fn kit_folder(folders: Vec<CardFolder>) -> CrateFolder {
+    CrateFolder {
+        name: "Kit".to_string(),
+        crate_name: Some("Kit".to_string()),
+        folders,
+    }
+}
+
+/// Crate folder, Sound Type folder and file name of everything listed, in order.
+fn listed(contents: &CardContents) -> Vec<(&str, &str, &str)> {
+    let mut all = Vec::new();
+    for crate_folder in &contents.managed {
+        for folder in &crate_folder.folders {
+            for file in &folder.files {
+                all.push((
+                    crate_folder.name.as_str(),
+                    folder.name.as_str(),
+                    file.name.as_str(),
+                ));
+            }
+        }
+    }
+    all
 }
 
 fn recorded(card_path: &str, sample_id: &str, size: u64) -> CardFile {
@@ -60,11 +96,12 @@ fn recorded(card_path: &str, sample_id: &str, size: u64) -> CardFile {
         state: CardFileState::Present,
         sample_id: Some(sample_id.to_string()),
         origin: Some(sample_id.to_string()),
+        left_crate: false,
     }
 }
 
 #[test]
-fn the_card_view_lists_the_managed_folder_by_sound_type_with_library_origins() {
+fn the_card_view_lists_a_crates_folder_by_sound_type_with_library_origins() {
     let s = setup();
     s.upload(&[KICK, HAT, KICK_2]);
 
@@ -72,19 +109,19 @@ fn the_card_view_lists_the_managed_folder_by_sound_type_with_library_origins() {
 
     assert_eq!(
         contents.managed,
-        vec![
+        vec![kit_folder(vec![
             CardFolder {
-                name: "Kit/KICK".to_string(),
+                name: "KICK".to_string(),
                 files: vec![
                     recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
                     recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92),
                 ],
             },
             CardFolder {
-                name: "Kit/HAT".to_string(),
+                name: "HAT".to_string(),
                 files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
             },
-        ]
+        ])]
     );
 }
 
@@ -99,7 +136,7 @@ fn a_recorded_file_gone_from_the_card_is_flagged_missing() {
     let mut missing = recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92);
     missing.state = CardFileState::Missing;
     assert_eq!(
-        contents.managed[0].files,
+        contents.managed[0].folders[0].files,
         vec![
             missing,
             recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92)
@@ -115,6 +152,7 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
     std::fs::write(lib.join("Kit/KICK/my kick.wav"), b"put here on the M8").unwrap();
     std::fs::create_dir_all(lib.join("Odd/Deeper")).unwrap();
     std::fs::write(lib.join("Odd/Deeper/notes.txt"), b"hello").unwrap();
+    std::fs::write(lib.join("loose.wav"), b"loose").unwrap();
 
     let contents = s.core.card_contents().unwrap();
 
@@ -125,20 +163,33 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
         state: CardFileState::Unrecognised,
         sample_id: None,
         origin: None,
+        left_crate: false,
     };
     assert_eq!(
         contents.managed,
         vec![
-            CardFolder {
-                name: "Kit/KICK".to_string(),
+            CrateFolder {
+                name: String::new(),
+                crate_name: None,
+                folders: vec![CardFolder {
+                    name: String::new(),
+                    files: vec![unrecognised("/LIB/loose.wav", 5)],
+                }],
+            },
+            kit_folder(vec![CardFolder {
+                name: "KICK".to_string(),
                 files: vec![
                     recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
                     unrecognised("/LIB/Kit/KICK/my kick.wav", 18),
                 ],
-            },
-            CardFolder {
-                name: "Odd/Deeper".to_string(),
-                files: vec![unrecognised("/LIB/Odd/Deeper/notes.txt", 5)],
+            }]),
+            CrateFolder {
+                name: "Odd".to_string(),
+                crate_name: None,
+                folders: vec![CardFolder {
+                    name: "Deeper".to_string(),
+                    files: vec![unrecognised("/LIB/Odd/Deeper/notes.txt", 5)],
+                }],
             },
         ]
     );
@@ -184,24 +235,14 @@ fn a_sample_stays_where_it_was_uploaded_after_its_sound_type_is_overridden() {
 
     let contents = s.core.card_contents().unwrap();
 
-    let folders: Vec<(&str, Vec<&str>)> = contents
-        .managed
-        .iter()
-        .map(|f| {
-            (
-                f.name.as_str(),
-                f.files.iter().map(|f| f.card_path.as_str()).collect(),
-            )
-        })
-        .collect();
     assert_eq!(
-        folders,
-        vec![
-            ("Kit/KICK", vec!["/LIB/Kit/KICK/808 Kick 01.wav"]),
-            ("Kit/HAT", vec!["/LIB/Kit/HAT/808 CH 01.wav"]),
+        listed(&contents),
+        [
+            ("Kit", "KICK", "808 Kick 01.wav"),
+            ("Kit", "HAT", "808 CH 01.wav")
         ]
     );
-    assert!(contents.managed[0].files[0].state == CardFileState::Present);
+    assert!(contents.managed[0].folders[0].files[0].state == CardFileState::Present);
 }
 
 fn paths(paths: &[&str]) -> Vec<String> {
@@ -248,10 +289,10 @@ fn removing_samples_erases_only_their_files_and_their_records() {
     let contents = s.core.card_contents().unwrap();
     assert_eq!(
         contents.managed,
-        vec![CardFolder {
-            name: "Kit/KICK".to_string(),
+        vec![kit_folder(vec![CardFolder {
+            name: "KICK".to_string(),
             files: vec![recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92)],
-        }]
+        }])]
     );
 }
 
@@ -299,10 +340,10 @@ fn removing_a_missing_file_forgets_it_and_an_unrecognised_one_erases_it() {
     assert_eq!(s.card.outside_lib_hash(), outside_before);
     assert_eq!(
         s.core.card_contents().unwrap().managed,
-        vec![CardFolder {
-            name: "Kit/HAT".to_string(),
+        vec![kit_folder(vec![CardFolder {
+            name: "HAT".to_string(),
             files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
-        }]
+        }])]
     );
 }
 
@@ -343,4 +384,154 @@ fn a_file_in_the_managed_folder_can_be_auditioned_and_nothing_else() {
             "{stranger}: {result:?}"
         );
     }
+}
+
+#[test]
+fn a_sample_in_two_crates_is_listed_auditioned_and_removed_in_each_folder_by_itself() {
+    let s = setup();
+    s.upload(&[KICK, HAT]);
+    s.upload_crate("Acid", &[KICK]);
+    assert_eq!(
+        listed(&s.core.card_contents().unwrap()),
+        [
+            ("Acid", "KICK", "808 Kick 01.wav"),
+            ("Kit", "KICK", "808 Kick 01.wav"),
+            ("Kit", "HAT", "808 CH 01.wav"),
+        ]
+    );
+    let in_acid = "/LIB/Acid/KICK/808 Kick 01.wav";
+    let in_kit = "/LIB/Kit/KICK/808 Kick 01.wav";
+    let auditioned = |path| s.core.card_preview_file(path).unwrap();
+    assert!(auditioned(in_acid).ends_with("Acid/KICK/808 Kick 01.wav"));
+    assert!(auditioned(in_kit).ends_with("Kit/KICK/808 Kick 01.wav"));
+
+    s.core.remove_from_card(&paths(&[in_kit])).unwrap();
+
+    assert_eq!(
+        listed(&s.core.card_contents().unwrap()),
+        [
+            ("Acid", "KICK", "808 Kick 01.wav"),
+            ("Kit", "HAT", "808 CH 01.wav"),
+        ]
+    );
+    assert!(s
+        .card
+        .root()
+        .join("LIB/Acid/KICK/808 Kick 01.wav")
+        .is_file());
+    assert_eq!(recorded_ids(&s), [HAT, KICK]);
+}
+
+/// Each folder directly in `/LIB`, and the Crate it belongs to.
+fn owners(contents: &CardContents) -> Vec<(&str, Option<&str>)> {
+    contents
+        .managed
+        .iter()
+        .map(|f| (f.name.as_str(), f.crate_name.as_deref()))
+        .collect()
+}
+
+/// Card paths labelled as no longer in their folder's Crate.
+fn left(s: &Setup) -> Vec<String> {
+    let contents = s.core.card_contents().unwrap();
+    let crate_folders = contents.managed.into_iter();
+    crate_folders
+        .flat_map(|crate_folder| crate_folder.folders)
+        .flat_map(|folder| folder.files)
+        .filter(|file| file.left_crate)
+        .map(|file| file.card_path)
+        .collect()
+}
+
+#[test]
+fn a_folder_names_the_crate_it_belongs_to_after_a_rename() {
+    let s = setup();
+    s.upload(&[KICK]);
+    s.core.rename_crate(s.kit, "Live Set").unwrap();
+    s.upload_crate("Kit", &[KICK]);
+
+    let contents = s.core.card_contents().unwrap();
+
+    assert_eq!(
+        owners(&contents),
+        [("Kit", Some("Live Set")), ("Kit-2", Some("Kit"))]
+    );
+}
+
+#[test]
+fn a_deleted_crates_folder_is_still_listed_and_can_be_removed() {
+    let s = setup();
+    s.upload(&[KICK, HAT]);
+    s.upload_crate("Live", &[KICK]);
+    s.core.delete_crate(s.kit).unwrap();
+
+    let contents = s.core.card_contents().unwrap();
+    assert_eq!(owners(&contents), [("Kit", None), ("Live", Some("Live"))]);
+    assert_eq!(left(&s), Vec::<String>::new());
+    s.core
+        .remove_from_card(&paths(&[
+            "/LIB/Kit/KICK/808 Kick 01.wav",
+            "/LIB/Kit/HAT/808 CH 01.wav",
+        ]))
+        .unwrap();
+
+    assert_eq!(
+        listed(&s.core.card_contents().unwrap()),
+        [("Live", "KICK", "808 Kick 01.wav")]
+    );
+    assert_eq!(recorded_ids(&s), [KICK]);
+}
+
+/// Neither has been Uploaded, and either would get the folder if it were first.
+#[test]
+fn a_folder_two_crates_could_get_belongs_to_neither() {
+    let s = setup();
+    let old = s.upload_crate("A-B", &[KICK]);
+    s.core.delete_crate(old).unwrap();
+    s.core.create_crate("A/B").unwrap();
+    assert_eq!(
+        owners(&s.core.card_contents().unwrap()),
+        [("A-B", Some("A/B"))]
+    );
+
+    s.core.create_crate("A:B").unwrap();
+
+    assert_eq!(owners(&s.core.card_contents().unwrap()), [("A-B", None)]);
+    assert_eq!(left(&s), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_whose_sample_left_the_crate_is_labelled_and_stays_on_the_card() {
+    let s = setup();
+    s.upload(&[KICK, KICK_2, HAT]);
+    s.upload_crate("Live", &[KICK]);
+    std::fs::write(s.card.root().join("LIB/Kit/KICK/mine.wav"), b"mine").unwrap();
+    std::fs::remove_file(s.card.root().join("LIB/Kit/HAT/808 CH 01.wav")).unwrap();
+    assert_eq!(left(&s), Vec::<String>::new());
+
+    s.core
+        .remove_from_crate(s.kit, &paths(&[KICK, HAT]))
+        .unwrap();
+    s.core.upload(s.kit).unwrap();
+
+    assert_eq!(
+        left(&s),
+        [
+            "/LIB/Kit/KICK/808 Kick 01.wav",
+            "/LIB/Kit/HAT/808 CH 01.wav"
+        ]
+    );
+    assert!(s.card.root().join("LIB/Kit/KICK/808 Kick 01.wav").is_file());
+    assert_eq!(recorded_ids(&s).len(), 4);
+}
+
+#[test]
+fn a_sample_the_last_rescan_did_not_find_has_not_left_its_crate() {
+    let s = setup();
+    s.upload(&[KICK_2, HAT]);
+    std::fs::remove_file(s.library.root().join(KICK_2)).unwrap();
+    s.core.rescan().unwrap();
+    assert!(s.core.crate_samples(s.kit).unwrap()[1].sample.is_none());
+
+    assert_eq!(left(&s), Vec::<String>::new());
 }

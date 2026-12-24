@@ -473,7 +473,7 @@ fn a_crate_is_listed_with_its_folder_once_uploaded() {
 fn an_upload_preview_names_the_folder_before_and_after_a_rename() {
     let s = setup(LibraryFixture::typical());
     let kit = s.crate_of("Drums/Live", &[KICK]);
-    let folder = || s.core.preview_upload(kit).unwrap().folder;
+    let folder = || s.core.preview_upload(kit).unwrap().folder.unwrap();
     assert_eq!(folder(), "Drums-Live");
 
     s.core.upload(kit).unwrap();
