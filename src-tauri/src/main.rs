@@ -108,7 +108,7 @@ fn list_multisamples(core: State<'_, SharedCore>) -> Result<Vec<Multisample>, St
 }
 
 /// One page of the Library view: the rows matching its search and filters,
-/// each Multisample as one row.
+/// each Multisample and each Series as one row.
 #[tauri::command]
 fn query_library(core: State<'_, SharedCore>, query: LibraryQuery) -> Result<LibraryPage, String> {
     with_core(&core, |c| c.query_library(&query))
@@ -123,6 +123,17 @@ fn multisample_notes(
     query: LibraryQuery,
 ) -> Result<Vec<LibraryRow>, String> {
     with_core(&core, |c| c.multisample_notes(&multisample_id, &query))
+}
+
+/// The hits of a Series matching the Library view's query: what its row
+/// expands to.
+#[tauri::command]
+fn series_hits(
+    core: State<'_, SharedCore>,
+    series_id: String,
+    query: LibraryQuery,
+) -> Result<Vec<LibraryRow>, String> {
+    with_core(&core, |c| c.series_hits(&series_id, &query))
 }
 
 #[tauri::command]
@@ -786,6 +797,7 @@ fn main() {
             query_library,
             library_position,
             multisample_notes,
+            series_hits,
             count_selected,
             count_taken,
             check_selected,

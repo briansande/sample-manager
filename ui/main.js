@@ -43,11 +43,11 @@ function showSettings(settings) {
 // The list shows one Library query (search, filters and, in the Crate view,
 // the Crate) and fetches it a page at a time; only the rows in view are in the
 // document, so 150k Samples scroll as smoothly as 100. The core lists each
-// Multisample as one row; expanding it fetches its notes, which are shown as
-// extra rows beneath it.
+// Multisample and each Series as one row, called a group below; expanding it
+// fetches its notes or hits, which are shown as extra rows beneath it.
 //
 // Positions: a row is `{ top, note }`: `top` is its index in the query's
-// rows, and `note` the index of a note under an expanded Multisample (-1 for
+// rows, and `note` the index of a note or hit under an expanded group (-1 for
 // the query row itself). The list's rows are numbered 0.. in display order
 // ("virtual index"), which every expansion above a row shifts.
 
@@ -76,8 +76,20 @@ let total = 0;
 let pages = new Map();
 let generation = 0;
 let knownTags = [];
-// The expanded Multisamples, by query row: `{ top, id, notes }`, sorted by `top`.
+// The expanded groups, by query row: `{ top, id, kind, notes }`, sorted by `top`.
 let expansions = [];
+
+/** The Multisample or Series a row stands for, or null if it is a single Sample. */
+function groupOf(row) {
+  if (row?.multisample) return { ...row.multisample, kind: "Multisample", members: plural(row.multisample.note_count, "note") };
+  if (row?.series) return { ...row.series, kind: "Series", members: plural(row.series.hit_count, "hit") };
+  return null;
+}
+
+/** The notes or hits a group shows when expanded. */
+function fetchNotes({ kind, id }, query) {
+  return kind === "Series" ? invoke("series_hits", { seriesId: id, query }) : invoke("multisample_notes", { multisampleId: id, query });
+}
 
 /** The query row at `index`, if its page has arrived. */
 function rowAt(index) {
@@ -96,7 +108,7 @@ function selectedRow() {
   return rowOf(selected);
 }
 
-/** How many rows the list shows, counting expanded notes. */
+/** How many rows the list shows, counting expanded notes and hits. */
 function listLength() {
   return expansions.reduce((n, e) => n + e.notes.length, total);
 }
@@ -190,7 +202,7 @@ function toggleInSelection(pos) {
   const key = positionKey(pos);
   if (selection.has(key)) {
     selection.delete(key);
-    // A Multisample's header stands for all its notes, so dropping one drops it.
+    // A group's header stands for all its notes or hits, so dropping one drops it.
     if (pos.note >= 0) selection.delete(positionKey({ top: pos.top, note: -1 }));
   } else {
     selection.set(key, pos);
@@ -201,9 +213,9 @@ function toggleInSelection(pos) {
 }
 
 /**
- * Positions as the core's `RowSelection`: runs of query rows, and notes of
- * expanded Multisamples by id. Notes all highlighted along with their
- * Multisample's row are left to that row, so they don't count as picked by hand.
+ * Positions as the core's `RowSelection`: runs of query rows, and notes and
+ * hits of expanded groups by id. Those all highlighted along with their
+ * group's row are left to that row, so they don't count as picked by hand.
  */
 function rowSelection(positions) {
   const inBlock = new Map(expansions.map((e) => [e.top, 0]));
@@ -225,7 +237,7 @@ function rowSelection(positions) {
 
 /** The row at `pos` alone as a `RowSelection`. */
 function onlyRow(pos, row) {
-  return row.multisample ? rowSelection([pos]) : { samples: [row.id] };
+  return groupOf(row) ? rowSelection([pos]) : { samples: [row.id] };
 }
 
 function currentQuery() {
@@ -261,7 +273,7 @@ async function ensureRow(pos) {
 
 /**
  * Fetch the rows again where they are, keeping the scroll, the selection and
- * the expanded Multisamples, e.g. after a Tag changed. With a filter on, the
+ * the expanded groups, e.g. after a Tag changed. With a filter on, the
  * change may move rows in or out of the list, so it starts again from the top.
  */
 async function reloadRows() {
@@ -275,7 +287,7 @@ async function reloadInPlace() {
   const asked = generation;
   const query = currentQuery();
   const fresh = await Promise.all(
-    expansions.map(async (e) => ({ ...e, notes: await invoke("multisample_notes", { multisampleId: e.id, query }) })),
+    expansions.map(async (e) => ({ ...e, notes: await fetchNotes(e, query) })),
   );
   if (asked !== generation) return;
   expansions = fresh;
@@ -348,25 +360,27 @@ function rowElement(v, pos, row) {
     return tr;
   }
   const name = document.createElement("td");
-  if (row.multisample) {
-    const ms = row.multisample;
-    tr.classList.add("multisample");
+  const group = groupOf(row);
+  if (group) {
+    tr.classList.add("group");
     tr.setAttribute("aria-expanded", expansions.some((e) => e.top === pos.top));
     const toggle = document.createElement("span");
     toggle.className = "toggle";
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = `Multisample, ${ms.note_count} ${ms.note_count === 1 ? "note" : "notes"}`;
-    name.append(toggle, ms.name, badge, ...onCardMarker(ms.taken));
-    name.title = ms.name;
+    badge.textContent = `${group.kind}, ${group.members}`;
+    name.append(toggle, group.name, badge, ...onCardMarker(group.taken));
+    name.title = group.name;
     tr.append(checkCell(pos, row), name);
   } else {
     if (pos.note >= 0) {
-      tr.classList.add("note");
-      const noteName = document.createElement("span");
-      noteName.className = "note-name";
-      noteName.textContent = row.note ?? "";
-      name.append(noteName);
+      tr.classList.add("member");
+      if (row.note != null) {
+        const noteName = document.createElement("span");
+        noteName.className = "note-name";
+        noteName.textContent = row.note;
+        name.append(noteName);
+      }
     }
     name.append(row.name);
     name.title = row.name;
@@ -396,8 +410,8 @@ function rowElement(v, pos, row) {
     tags.append(span);
   }
   tags.title = row.tags.map((t) => t.name).join(", ");
-  // A Multisample's row shows its folder; a Sample's row its file.
-  const shownPath = row.multisample ? row.multisample.id.slice(0, row.multisample.id.lastIndexOf("/") + 1) : row.path;
+  // A group's row shows its folder; a Sample's row its file.
+  const shownPath = group ? group.id.slice(0, group.id.lastIndexOf("/") + 1) : row.path;
   path.textContent = shownPath;
   path.title = shownPath;
   const rest = document.createElement("td");
@@ -524,7 +538,7 @@ for (const th of columnHeads.filter((h) => "sortable" in h.dataset)) {
   th.prepend(button);
 }
 
-/** Move the current row and the expanded Multisamples to where a change to the Catalog put them. */
+/** Move the current row and the expanded groups to where a change to the Catalog put them. */
 async function followMovedRows() {
   const asked = generation;
   const query = currentQuery();
@@ -556,9 +570,9 @@ function emptyText() {
   return "No Samples yet. Choose a Library Root, then press Rescan.";
 }
 
-// --- Multisamples ------------------------------------------------------------
+// --- Multisamples and Series ------------------------------------------------------------
 
-/** Show or hide the notes of the Multisample at query row `top`. */
+/** Show or hide the notes or hits of the group at query row `top`. */
 async function setExpanded(top, open) {
   const isOpen = expansions.some((e) => e.top === top);
   if (open === isOpen) return;
@@ -567,7 +581,7 @@ async function setExpanded(top, open) {
     selected = toHeader(selected);
     anchor = toHeader(anchor);
     rangeEnd = toHeader(rangeEnd);
-    // The header stands for all the notes, so it joins only if they all were selected.
+    // The header stands for all of them, so it joins only if they all were selected.
     const notes = [...selection].filter(([, pos]) => pos.top === top && pos.note >= 0);
     for (const [key] of notes) selection.delete(key);
     const header = { top, note: -1 };
@@ -579,13 +593,13 @@ async function setExpanded(top, open) {
     renderRows();
     return;
   }
-  const row = rowAt(top);
-  if (!row?.multisample) return;
+  const group = groupOf(rowAt(top));
+  if (!group) return;
   const asked = generation;
-  const notes = await invoke("multisample_notes", { multisampleId: row.multisample.id, query: currentQuery() });
+  const notes = await fetchNotes(group, currentQuery());
   if (asked !== generation || expansions.some((e) => e.top === top)) return;
-  expansions = [...expansions, { top, id: row.multisample.id, notes }].sort((a, b) => a.top - b.top);
-  // A selected Multisample stands for its notes, so they show as selected too.
+  expansions = [...expansions, { top, id: group.id, kind: group.kind, notes }].sort((a, b) => a.top - b.top);
+  // A selected group stands for its notes or hits, so they show as selected too.
   if (inSelection({ top, note: -1 })) {
     notes.forEach((_, note) => selection.set(positionKey({ top, note }), { top, note }));
     showSoundTypeSoon();
@@ -689,7 +703,7 @@ tagInputEl.addEventListener("change", () => {
 
 /**
  * Select the row at `pos`, show its Sample's detail and play it. A
- * Multisample's row plays its note nearest C3.
+ * Multisample's row plays its note nearest C3, a Series' its lowest hit.
  */
 async function select(pos) {
   const v = virtualIndex(pos);
@@ -771,8 +785,8 @@ samplesEl.addEventListener("click", (event) => {
   const pos = positionAt(Number(tr.dataset.v));
   if (event.shiftKey) return selectRange(pos);
   if (event.ctrlKey || event.metaKey) return toggleInSelection(pos);
-  // The toggle, or a click on the already selected Multisample, expands or collapses it.
-  if (tr.classList.contains("multisample") && (event.target.closest(".toggle") || samePosition(pos, selected))) {
+  // The toggle, or a click on the already selected group, expands or collapses it.
+  if (tr.classList.contains("group") && (event.target.closest(".toggle") || samePosition(pos, selected))) {
     setExpanded(pos.top, !isExpanded(pos.top)).catch(showError);
   }
   pick(pos);
@@ -811,8 +825,8 @@ document.addEventListener("keydown", (event) => {
       pick(positionAt(next));
     }
   } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-    // Right expands the selected Multisample; left collapses it, or from one of
-    // its notes goes back to it.
+    // Right expands the selected group; left collapses it, or from one of its
+    // notes or hits goes back to it.
     if (target === volumeEl || selected == null) return;
     const open = event.key === "ArrowRight";
     if (selected.note >= 0) {
@@ -823,7 +837,7 @@ document.addEventListener("keydown", (event) => {
       pick(header);
       return;
     }
-    if (!rowAt(selected.top)?.multisample) return;
+    if (!groupOf(rowAt(selected.top))) return;
     event.preventDefault();
     setExpanded(selected.top, open).catch(showError);
   } else if (event.key === " ") {
@@ -997,7 +1011,7 @@ function showDetailTagging(detail) {
         remove.title = `Remove the User Tag ${tag.name}`;
         remove.textContent = "×";
         remove.addEventListener("click", () =>
-          changeUserTag("remove_user_tag", tag.name, { kind: "samples", ids: [detail.id] }).catch(showError),
+          changeUserTag("remove_user_tag", tag.name, { kind: "samples", ids: detailSamples() ?? [detail.id] }).catch(showError),
         );
         li.append(remove);
       }
@@ -1006,11 +1020,17 @@ function showDetailTagging(detail) {
   );
 }
 
-/** What the Sound Type picker changes, as a `RowSelection`: a Selection of two or more rows, else the current row's Sample. */
+/** The Samples the detail panel edits: the current row's, which for a Series are all its shown hits. */
+function detailSamples() {
+  const row = selectedRow();
+  return row ? (row.series?.taken ?? [row.id]) : null;
+}
+
+/** What the Sound Type picker changes, as a `RowSelection`: a Selection of two or more rows, else the current row's. */
 function soundTypeScope() {
   if (selection.size > 1) return rowSelection([...selection.values()]);
-  const row = selectedRow();
-  return row ? { samples: [row.id] } : null;
+  const samples = detailSamples();
+  return samples && { samples };
 }
 
 // Why no Sound Type may be picked, nor Samples dropped on a Crate. Both send row
@@ -1040,7 +1060,7 @@ async function showSoundType() {
     const selecting = selection.size > 1;
     const choice = await invoke("sound_type_summary", { selection: scope });
     if (asked !== soundTypeAsked) return;
-    const covers = selecting ? plural(choice.samples, "selected Sample") : plural(choice.samples, "note");
+    const covers = selecting ? plural(choice.samples, "selected Sample") : plural(choice.samples, selectedRow()?.series ? "hit" : "note");
     document.getElementById("detail-sound-type-label").textContent =
       selecting || choice.samples > 1 ? `Sound Type (${covers})` : "Sound Type";
     detailSoundTypeEl.options[0].textContent = choice.inferred_sound_type ? `Auto (${choice.inferred_sound_type})` : "Auto";
@@ -1097,10 +1117,10 @@ detailSoundTypeEl.addEventListener("change", async () => {
 document.getElementById("add-tag").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.getElementById("add-tag-name");
-  const row = selectedRow();
-  if (!row || input.value.trim() === "") return;
+  const ids = detailSamples();
+  if (!ids || input.value.trim() === "") return;
   try {
-    await changeUserTag("add_user_tag", input.value, { kind: "samples", ids: [row.id] });
+    await changeUserTag("add_user_tag", input.value, { kind: "samples", ids });
     input.value = "";
   } catch (err) {
     showError(err);
@@ -1450,7 +1470,7 @@ let checked = new Set();
 
 /** The Samples a row takes when Checked. */
 function takenBy(row) {
-  return row.multisample?.taken ?? [row.id];
+  return groupOf(row)?.taken ?? [row.id];
 }
 
 /** The marker of a row that takes the Samples `ids`, as a list: empty if none of them is on the Card. */
@@ -1550,7 +1570,7 @@ checkShownBtn.addEventListener("click", async () => {
 // --- Row menu ------------------------------------------------------------------
 // Right-click on a row in a Selection of two or more acts on the Selection; on
 // a checked row, on every checked Sample; on another row, on that row alone (a
-// Multisample's row on its notes).
+// Multisample's row on its notes, a Series' on its hits).
 
 const rowMenuEl = document.getElementById("row-menu");
 const rowMenuTitleEl = document.getElementById("row-menu-title");
@@ -1574,10 +1594,11 @@ async function rowMenuSubject(pos, row) {
     const picked = rowSelection([...selection.values()]);
     return onSelection(plural(await invoke("count_selected", { selection: picked }), "selected Sample"), picked);
   }
-  if (!row.multisample && checked.has(row.id)) {
+  const group = groupOf(row);
+  if (!group && checked.has(row.id)) {
     return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
   }
-  const title = row.multisample ? `${row.multisample.name}, ${plural(row.multisample.note_count, "note")}` : row.name;
+  const title = group ? `${group.name}, ${group.members}` : row.name;
   return onSelection(title, onlyRow(pos, row));
 }
 
@@ -1935,7 +1956,7 @@ showLibraryBtn.addEventListener("click", () => showLibrary().then(refreshChecks)
 
 // --- Going back --------------------------------------------------------------------
 // The mouse's back button returns to the view shown before; a list comes back with
-// the search, filters, open Multisamples and scroll it was left with.
+// the search, filters, expanded groups and scroll it was left with.
 
 const MOUSE_BACK = 3;
 let pastPlaces = []; // the latest last
@@ -1981,17 +2002,17 @@ async function goBack() {
   }
   if (place.view !== "card") {
     if (sort !== place.sort) return; // the rows it was scrolled to are elsewhere now
-    await reopenMultisamples(place);
+    await reopenGroups(place);
   }
   if (samePlace(currentPlace(), place)) scroller.scrollTop = place.scroll;
 }
 
-async function reopenMultisamples(place) {
+async function reopenGroups(place) {
   const asked = generation;
   for (const { top, id } of place.expansions) {
     const row = await ensureRow({ top, note: -1 });
     if (asked !== generation || !samePlace(currentPlace(), place)) return;
-    if (row?.multisample?.id === id) await setExpanded(top, true);
+    if (groupOf(row)?.id === id) await setExpanded(top, true);
   }
 }
 
@@ -2082,9 +2103,9 @@ function startRowDrag() {
   drag.selection = rowSelection(whole ? [...selection.values()] : [drag.pos]);
   samplesEl.setPointerCapture(drag.pointerId);
   document.body.classList.add("dragging-samples");
-  dragLabelEl.textContent = whole ? "Selection" : (row.multisample?.name ?? row.name);
+  dragLabelEl.textContent = whole ? "Selection" : (groupOf(row)?.name ?? row.name);
   dragLabelEl.hidden = false;
-  if (whole || row.multisample) {
+  if (whole || groupOf(row)) {
     invoke("count_taken", { selection: drag.selection })
       .then((count) => rowDrag === drag && (dragLabelEl.textContent = plural(count, "Sample")))
       .catch(showError);

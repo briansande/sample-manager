@@ -35,7 +35,7 @@ A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" 
 _Avoid_: Pack family, product
 
 **Pack view**:
-Every Pack-group in the Library as a card, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes only the C1 to C5 notes of each Multisample (see Multisample), and neither uses nor changes the Checks.
+Every Pack-group in the Library as a card, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes only the C1 to C5 notes of each Multisample (see Multisample) but every hit of each Series, and neither uses nor changes the Checks.
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
 
 **Sound Type**:
@@ -43,7 +43,7 @@ The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CY
 _Avoid_: Category, instrument, class
 
 **Sample**:
-One distinct sound in the Library, shown as a single row however many copies of it exist.
+One distinct sound in the Library, shown as a single row however many copies of it exist, or within the row of its Multisample or Series.
 _Avoid_: Sound, file, clip
 
 **Sample identity**:
@@ -62,6 +62,10 @@ _Avoid_: Default version, active version, selected version
 A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. The row stands for every note that matches the search and filters when it is tagged, Unchecked or given a Sound Type, but Checking it or adding it to a Crate takes only the Cs from C1 to C5 among them, or if there are none the one note closest to C3 (named as the Packs do: C-2 is MIDI note 0, C3 is 60). In a Crate view it takes all the notes that Crate holds, as they were already chosen. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
 _Avoid_: Instrument, sample set, chromatic set
 
+**Series**:
+Three or more Samples in the same folder whose names are the same apart from a number at the end (e.g. `BD A 808 Decay A 01` to `06`), shown as one row that expands to its hits in number order. The numbers are not pitches, and the hits may be quite different sounds, so the row stands for every hit that matches the search and filters (in a Crate view, those that Crate holds), whatever is done with it: Checking, Unchecking, adding to a Crate, tagging or changing the Sound Type. Clicking it plays the lowest-numbered of them. A hit changed by itself changes alone. A note of a Multisample is never in a Series.
+_Avoid_: Group, variations, round robin, set
+
 **Tag**:
 A descriptive label attached to a Sample, saying what it is or what it suits (e.g. `kick`, `techno`, `8-bit`). Tags are either Auto Tags or User Tags.
 _Avoid_: Category, genre, label
@@ -79,11 +83,11 @@ A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
-To mark a Sample in the Library as one to add to a Crate. Checking a Multisample's row, a whole Pack or every shown row takes only the C1 to C5 notes of each Multisample (see Multisample), and its box shows as checked once all of those are; Unchecking reaches every note. A single note can be Checked on its own whatever its pitch. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
+To mark a Sample in the Library as one to add to a Crate. Checking a Multisample's row, a whole Pack or every shown row takes only the C1 to C5 notes of each Multisample (see Multisample) but every matching hit of each Series, and its box shows as checked once all it takes are; Unchecking reaches every note or hit. A single note, whatever its pitch, or a single hit can be Checked on its own. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
 _Avoid_: Tick, mark, select
 
 **Selection**:
-Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for all its shown notes when Unchecking, tagging or changing the Sound Type, and for its C1 to C5 notes when Checking or dragging (all of them in a Crate view). A note highlighted by itself is always taken.
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for all its shown notes when Unchecking, tagging or changing the Sound Type, and for its C1 to C5 notes when Checking or dragging (all of them in a Crate view). A Series' row stands for all its shown hits, whatever is done. A note or hit highlighted by itself is always taken.
 _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:

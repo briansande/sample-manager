@@ -248,6 +248,19 @@ impl LibraryFixture {
             )
         })
     }
+
+    /// Adds numbered drum hits as 808 From Mars has them: six of each decay of
+    /// one kick, in one folder.
+    pub fn with_numbered_hits(self) -> Self {
+        ["A", "B"].iter().fold(self, |lib, decay| {
+            (1..=6).fold(lib, |lib, n| {
+                lib.wav(
+                    &format!("Vendor/808 From Mars/WAV/Kicks/BD A 808 Decay {decay} {n:02}.wav"),
+                    WavFormat::STEREO_24,
+                )
+            })
+        })
+    }
 }
 
 /// Replace a file's bytes but put its modification time back, so its size and

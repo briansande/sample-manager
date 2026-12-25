@@ -8,11 +8,11 @@ pub(crate) use library_query::{
 };
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
-use crate::{multisample, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
+use crate::{multisample, series, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const LIBRARY_ROOT: &str = "library_root";
@@ -130,8 +130,8 @@ impl Catalog {
                 -- by Size needs no lookup per Sample.
                 default_size  INTEGER NOT NULL DEFAULT 0,
                 -- Where the Sample sits in the Library list: its own id, or
-                -- for a Multisample's note the Multisample's id, so a
-                -- Multisample is one entry (set by regroup_multisamples).
+                -- for a Multisample's note or a Series' hit the id of that
+                -- group, so a group is one entry (set by regroup_samples).
                 list_key      TEXT NOT NULL
             );
             -- rank orders a Sample's Versions best first (0 = the default).
@@ -165,7 +165,8 @@ impl Catalog {
         crate::checks::create_tables(&conn)?;
         crate::crates::create_tables(&conn)?;
         conn.execute_batch(
-            "-- Multisample grouping: rebuilt from the samples table after every scan.
+            "-- Multisample and Series grouping: rebuilt from the samples table after
+            -- every scan.
             CREATE TABLE IF NOT EXISTS multisample_notes (
                 sample_id        TEXT PRIMARY KEY,
                 multisample_id   TEXT NOT NULL,
@@ -174,7 +175,15 @@ impl Catalog {
                 pitch            INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS multisample_notes_by_multisample
-                ON multisample_notes (multisample_id, pitch);",
+                ON multisample_notes (multisample_id, pitch);
+            CREATE TABLE IF NOT EXISTS series_hits (
+                sample_id   TEXT PRIMARY KEY,
+                series_id   TEXT NOT NULL,
+                series_name TEXT NOT NULL,
+                number      INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS series_hits_by_series
+                ON series_hits (series_id, number, sample_id);",
         )?;
         library_query::create_tables(&conn)?;
         crate::import::migrate_imported_tags(&conn)?;
@@ -551,15 +560,16 @@ impl Catalog {
     fn forget_scan(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "DELETE FROM samples; DELETE FROM versions; DELETE FROM scan_headers;
-             DELETE FROM multisample_notes;",
+             DELETE FROM multisample_notes; DELETE FROM series_hits;",
         )?;
         Ok(())
     }
 
-    /// Regroup every Sample in the Catalog into Multisamples, replacing the
-    /// previous grouping. Works from the whole samples table, however it was
-    /// filled, so it stays right after a partial (incremental) scan too.
-    pub fn regroup_multisamples(&self) -> Result<()> {
+    /// Regroup every Sample in the Catalog into Multisamples, and the Samples
+    /// left over into Series, replacing the previous grouping. Works from the
+    /// whole samples table, however it was filled, so it stays right after a
+    /// partial (incremental) scan too.
+    pub fn regroup_samples(&self) -> Result<()> {
         let samples: Vec<(String, String)> = {
             let mut stmt = self.conn.prepare("SELECT id, name FROM samples")?;
             let rows = stmt
@@ -567,22 +577,37 @@ impl Catalog {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
-        let found = multisample::group(
+        let names = || {
             samples
                 .iter()
-                .map(|(id, name)| (id.as_str(), name.as_str())),
-        );
+                .map(|(id, name)| (id.as_str(), name.as_str()))
+        };
+        let multisamples = multisample::group(names());
+        let notes: HashSet<&str> = multisamples
+            .iter()
+            .flat_map(|m| m.notes.iter().map(|n| n.sample_id.as_str()))
+            .collect();
+        let series = series::group(names().filter(|(id, _)| !notes.contains(id)));
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM multisample_notes", [])?;
+        tx.execute_batch("DELETE FROM multisample_notes; DELETE FROM series_hits;")?;
         {
             let mut insert = tx.prepare(
                 "INSERT INTO multisample_notes
                     (sample_id, multisample_id, multisample_name, note, pitch)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
-            for m in &found {
+            for m in &multisamples {
                 for n in &m.notes {
                     insert.execute(params![n.sample_id, m.id, m.name, n.note, n.pitch])?;
+                }
+            }
+            let mut insert = tx.prepare(
+                "INSERT INTO series_hits (sample_id, series_id, series_name, number)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for s in &series {
+                for h in &s.hits {
+                    insert.execute(params![h.sample_id, s.id, s.name, h.number])?;
                 }
             }
         }
@@ -590,7 +615,10 @@ impl Catalog {
             "UPDATE samples SET list_key = id WHERE list_key <> id;
              UPDATE samples SET list_key =
                 (SELECT multisample_id FROM multisample_notes WHERE sample_id = samples.id)
-             WHERE id IN (SELECT sample_id FROM multisample_notes);",
+             WHERE id IN (SELECT sample_id FROM multisample_notes);
+             UPDATE samples SET list_key =
+                (SELECT series_id FROM series_hits WHERE sample_id = samples.id)
+             WHERE id IN (SELECT sample_id FROM series_hits);",
         )?;
         tx.commit()?;
         Ok(())

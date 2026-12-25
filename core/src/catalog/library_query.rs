@@ -7,7 +7,7 @@ use crate::checks::CHECKED_IDS;
 use crate::scanner::ScannedSample;
 use crate::{
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LibrarySort, MultisampleSummary,
-    PackGroup, Result, RowSelection, SortColumn, SoundTypeSummary, Tag, TagSource,
+    PackGroup, Result, RowSelection, SeriesSummary, SortColumn, SoundTypeSummary, Tag, TagSource,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -139,7 +139,7 @@ pub(super) struct Ordering {
 impl Catalog {
     /// Replace every Auto Tag and inferred Sound Type with what the Auto Tagger
     /// derives for `samples`. User Tags and Sound Type overrides are kept. Run
-    /// after `regroup_multisamples`: a Multisample's notes are tagged as such.
+    /// after `regroup_samples`: a Multisample's notes are tagged as such.
     pub fn replace_auto_tags(&self, samples: &[ScannedSample]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch("DELETE FROM tags WHERE source = 'auto'; DELETE FROM sound_types;")?;
@@ -162,41 +162,74 @@ impl Catalog {
     }
 
     /// One page of the Library rows matching `query`, and how many match in
-    /// all. A Multisample is one row, standing for its matching note nearest C3.
+    /// all. A Multisample is one row, standing for its matching note nearest
+    /// C3, and a Series one standing for its matching hit numbered lowest.
     pub fn query_library(&self, query: &LibraryQuery) -> Result<LibraryPage> {
         let (keys, total) = match query.sort {
             Some(sort) => self.sorted_page(query, sort)?,
             None => self.folder_order_page(query)?,
         };
         let (filter, values) = filter(query);
+        let groups: Vec<&str> = keys
+            .iter()
+            .filter(|(key, id)| key != id)
+            .map(|(key, _)| key.as_str())
+            .collect();
+        let mut series = self.matching_hits(&groups, &filter, &values)?;
         let rows = keys
             .into_iter()
             .map(|(key, id)| {
                 if key == id {
-                    return self.library_row(&id);
+                    self.library_row(&id)
+                } else if let Some(hits) = series.remove(&key) {
+                    self.series_row(key, hits)
+                } else {
+                    self.multisample_row(query, key, &filter, &values)
                 }
-                // A Multisample: the row is its matching note nearest C3.
-                let notes = self.matching_notes(&key, &filter, &values)?;
-                let nearest = notes
-                    .iter()
-                    .min_by_key(|n| ((n.pitch - MIDDLE_C).abs(), n.pitch))
-                    .expect("the key was listed, so a note matches");
-                let mut row = self.library_row(&nearest.id)?;
-                row.size = notes.iter().map(|n| n.size).sum();
-                row.multisample = Some(MultisampleSummary {
-                    taken: self.taken_notes(query, &key)?,
-                    id: key,
-                    name: self.conn.query_row(
-                        "SELECT multisample_name FROM multisample_notes WHERE sample_id = ?1",
-                        [&nearest.id],
-                        |r| r.get(0),
-                    )?,
-                    note_count: notes.len(),
-                });
-                Ok(row)
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(LibraryPage { rows, total })
+    }
+
+    /// The row of a Multisample: its matching note nearest C3.
+    fn multisample_row(
+        &self,
+        query: &LibraryQuery,
+        id: String,
+        filter: &str,
+        values: &[Value],
+    ) -> Result<LibraryRow> {
+        let notes = self.matching_notes(&id, filter, values)?;
+        let nearest = notes
+            .iter()
+            .min_by_key(|n| ((n.pitch - MIDDLE_C).abs(), n.pitch))
+            .expect("the key was listed, so a note matches");
+        let mut row = self.library_row(&nearest.id)?;
+        row.size = notes.iter().map(|n| n.size).sum();
+        row.multisample = Some(MultisampleSummary {
+            taken: self.taken_notes(query, &id)?,
+            id,
+            name: self.conn.query_row(
+                "SELECT multisample_name FROM multisample_notes WHERE sample_id = ?1",
+                [&nearest.id],
+                |r| r.get(0),
+            )?,
+            note_count: notes.len(),
+        });
+        Ok(row)
+    }
+
+    /// The row of a Series, given its matching hits, lowest number first.
+    fn series_row(&self, id: String, hits: Vec<MatchingHit>) -> Result<LibraryRow> {
+        let mut row = self.library_row(&hits[0].id)?;
+        row.size = hits.iter().map(|h| h.size).sum();
+        row.series = Some(SeriesSummary {
+            id,
+            name: hits[0].series_name.clone(),
+            hit_count: hits.len(),
+            taken: hits.into_iter().map(|h| h.id).collect(),
+        });
+        Ok(row)
     }
 
     /// The list key and first matching Sample of each row on a page in folder
@@ -272,8 +305,9 @@ impl Catalog {
     fn compute_sorted_rows(&self, query: &LibraryQuery, sort: LibrarySort) -> Result<Vec<i64>> {
         let (value, joins) = match sort.column {
             SortColumn::Name => (
-                "CASE WHEN s.id = s.list_key THEN s.name ELSE
-                    (SELECT multisample_name FROM multisample_notes WHERE sample_id = s.id) END"
+                "CASE WHEN s.id = s.list_key THEN s.name ELSE COALESCE(
+                    (SELECT multisample_name FROM multisample_notes WHERE sample_id = s.id),
+                    (SELECT series_name FROM series_hits WHERE sample_id = s.id)) END"
                     .to_string(),
                 String::new(),
             ),
@@ -367,6 +401,45 @@ impl Catalog {
         Ok(notes)
     }
 
+    /// The hits matching `filter` of each Series among `ids`, lowest number
+    /// first. All asked for at once, as SQLite works out a filter on a Tag or
+    /// Sound Type anew for every query.
+    fn matching_hits(
+        &self,
+        ids: &[&str],
+        filter: &str,
+        values: &[Value],
+    ) -> Result<HashMap<String, Vec<MatchingHit>>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT h.series_id, h.series_name, s.id, {SIZE}
+             FROM series_hits h JOIN samples s ON s.id = h.sample_id
+             {CHOSEN_VERSION}
+             WHERE h.series_id IN (SELECT value FROM json_each(?)) AND {filter}
+             ORDER BY h.series_id, h.number, s.id"
+        ))?;
+        let ids = Value::Text(serde_json::to_string(ids).expect("strings serialise"));
+        let mut rows = stmt.query(params_from_iter(std::iter::once(&ids).chain(values)))?;
+        let mut found: HashMap<String, Vec<MatchingHit>> = HashMap::new();
+        while let Some(r) = rows.next()? {
+            found.entry(r.get(0)?).or_default().push(MatchingHit {
+                series_name: r.get(1)?,
+                id: r.get(2)?,
+                size: r.get(3)?,
+            });
+        }
+        Ok(found)
+    }
+
+    /// The hits of a Series matching `query`, lowest number first.
+    pub fn series_hits(&self, series_id: &str, query: &LibraryQuery) -> Result<Vec<LibraryRow>> {
+        let (filter, values) = filter(query);
+        self.matching_hits(&[series_id], &filter, &values)?
+            .into_values()
+            .flatten()
+            .map(|hit| self.library_row(&hit.id))
+            .collect()
+    }
+
     /// The notes a Multisample's row takes in a list of `query`, ordered by id.
     fn taken_notes(&self, query: &LibraryQuery, multisample_id: &str) -> Result<Vec<String>> {
         let (filter, mut values) = filter(query);
@@ -453,6 +526,13 @@ impl Catalog {
 
     /// The condition that a Selection reaches Sample `s`, and its parameters.
     fn is_selected(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
+        if selection.rows.is_empty() {
+            // On its own, this is answered from the index.
+            return Ok((
+                "s.id IN (SELECT value FROM json_each(?))".to_string(),
+                vec![named_samples(selection)],
+            ));
+        }
         let (in_rows, mut values) = self.is_in_selected_rows(selection)?;
         values.push(named_samples(selection));
         Ok((
@@ -552,6 +632,7 @@ impl Catalog {
                 size: r.get(7)?,
                 note: r.get(6)?,
                 multisample: None,
+                series: None,
             })
         })?;
         row.tags = self.tags(id)?;
@@ -655,11 +736,16 @@ impl Catalog {
 
     /// The condition that a Sound Type choice on `selection` covers Sample
     /// `s`, and its parameters: the Selection reaches it or another note of its
-    /// Multisample, which shares its list key.
+    /// Multisample.
     fn sound_type_scope(&self, selection: &RowSelection) -> Result<(String, Vec<Value>)> {
-        let (selected, values) = self.is_selected(selection)?;
+        let (selected, mut values) = self.is_selected(selection)?;
+        values.extend(values.clone());
         Ok((
-            format!("s.list_key IN (SELECT s.list_key FROM samples s WHERE {selected})"),
+            format!(
+                "({selected} OR s.list_key IN (
+                    SELECT s.list_key FROM samples s WHERE {selected}
+                        AND s.id IN (SELECT sample_id FROM multisample_notes)))"
+            ),
             values,
         ))
     }
@@ -783,7 +869,7 @@ impl Catalog {
 }
 
 /// A row's list key and its first matching Sample's id, the same but for a
-/// Multisample.
+/// Multisample or Series.
 type RowKey = (String, String);
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -794,6 +880,12 @@ enum SortValue {
 
 struct MatchingNote {
     pitch: i32,
+    id: String,
+    size: u64,
+}
+
+struct MatchingHit {
+    series_name: String,
     id: String,
     size: u64,
 }
@@ -809,7 +901,7 @@ const TAKEN_PITCHES: &str = "(36, 48, 60, 72, 84)";
 /// `query` when they are Checked or added to a Crate, where `condition` says
 /// which Samples `s` the rows stand for. Of each Multisample that is its Cs
 /// from C1 to C5, or without any the note nearest C3; in a Crate view it is
-/// every note, as they were chosen already.
+/// every note, as they were chosen already. A Series gives every hit.
 fn taken_by_rows(query: &LibraryQuery, condition: &str) -> String {
     if query.crate_id.is_some() {
         return format!("SELECT s.id FROM samples s WHERE {condition}");
@@ -822,7 +914,7 @@ fn taken_by_rows(query: &LibraryQuery, condition: &str) -> String {
             ) AS place
             FROM samples s LEFT JOIN multisample_notes n ON n.sample_id = s.id
             WHERE {condition})
-         WHERE place = 1 OR pitch IN {TAKEN_PITCHES}"
+         WHERE pitch IS NULL OR place = 1 OR pitch IN {TAKEN_PITCHES}"
     )
 }
 

@@ -15,6 +15,7 @@ mod import;
 mod multisample;
 mod preview;
 mod scanner;
+mod series;
 mod upload;
 mod user_tags;
 mod wav;
@@ -247,7 +248,8 @@ pub struct MultisampleNote {
 
 /// What the Library view asks for: one page of the Samples that match every
 /// given filter. Empty filters match everything. A Multisample is one row,
-/// listed when any of its notes matches; see [`LibraryRow::multisample`].
+/// listed when any of its notes matches; see [`LibraryRow::multisample`]. So
+/// is a Series; see [`LibraryRow::series`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct LibraryQuery {
@@ -291,7 +293,8 @@ pub enum SortColumn {
 /// It *reaches* every note of a Multisample's row that matches the query: those
 /// are Unchecked, tagged and given a Sound Type. Checking it or adding it to a
 /// Crate *takes* only the Cs from C1 to C5 among them, or without any the one
-/// nearest C3; in a Crate view all of them. A Sample named in `samples` is
+/// nearest C3; in a Crate view all of them. A Series' row reaches and takes
+/// every hit that matches the query. A Sample named in `samples` is
 /// always both reached and taken.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -300,7 +303,8 @@ pub struct RowSelection {
     pub query: LibraryQuery,
     /// Ranges of the query's rows by index in list order, end excluded.
     pub rows: Vec<std::ops::Range<usize>>,
-    /// Single Samples by identity, such as notes under an expanded Multisample.
+    /// Single Samples by identity, such as notes or hits under an
+    /// expanded row.
     pub samples: Vec<String>,
 }
 
@@ -321,17 +325,19 @@ pub struct SoundTypeSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryPage {
     pub rows: Vec<LibraryRow>,
-    /// How many rows match the query, over every page: a Multisample counts once.
+    /// How many rows match the query, over every page: a Multisample or
+    /// Series counts once.
     pub total: usize,
 }
 
 /// One row of the Library view: a Sample with its Sound Type and Tags, or a
-/// collapsed Multisample.
+/// collapsed Multisample or Series.
 ///
 /// A Multisample's row stands for its matching note nearest C3 (the lower one
 /// on a tie): every Sample field below (id, path, Pack, Sound Type, Tags) is
 /// that note's, so selecting the row auditions it, and `multisample` says which
-/// Multisample it is and how many of its notes match.
+/// Multisample it is and how many of its notes match. A Series' row stands in
+/// the same way for its matching hit with the lowest number, and has `series`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryRow {
     /// The Sample's identity, as in [`SampleRow::id`].
@@ -348,13 +354,15 @@ pub struct LibraryRow {
     pub sound_type: SoundType,
     /// Every Tag on the Sample: Auto Tags first, then User Tags, each by name.
     pub tags: Vec<Tag>,
-    /// Bytes of the Sample's chosen Version; for a collapsed Multisample, the
-    /// total of its matching notes'.
+    /// Bytes of the Sample's chosen Version; for a collapsed Multisample or
+    /// Series, the total of its matching notes' or hits'.
     pub size: u64,
     /// The note name, e.g. "F#6", if the Sample is a note of a Multisample.
     pub note: Option<String>,
     /// Set when the row is a collapsed Multisample.
     pub multisample: Option<MultisampleSummary>,
+    /// Set when the row is a collapsed Series.
+    pub series: Option<SeriesSummary>,
 }
 
 /// The Multisample a collapsed Library row stands for.
@@ -367,6 +375,20 @@ pub struct MultisampleSummary {
     pub note_count: usize,
     /// The notes its row takes when Checked (see [`RowSelection`]), by Sample
     /// identity.
+    pub taken: Vec<String>,
+}
+
+/// The Series a collapsed Library row stands for: Samples in one folder whose
+/// names are the same apart from a number at the end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SeriesSummary {
+    /// Its hits' folder, `/`, and what their names share, then `*`.
+    pub id: String,
+    pub name: String,
+    /// How many of its hits match the query.
+    pub hit_count: usize,
+    /// Those hits by Sample identity, lowest number first: its row takes all
+    /// of them when Checked.
     pub taken: Vec<String>,
 }
 
@@ -396,7 +418,7 @@ pub struct PackGroup {
     pub shared_name_folder: Option<String>,
     pub sample_count: usize,
     /// How many rows its Samples take in the Library list, where a Multisample
-    /// is one row.
+    /// or Series is one row.
     pub row_count: usize,
     pub checked_count: usize,
     /// Whether every Sample that Checking the whole Pack-group takes is checked.
@@ -626,7 +648,7 @@ impl Core {
         }
         let samples = &finished.scan.samples;
         self.catalog.replace_samples(samples)?;
-        self.catalog.regroup_multisamples()?;
+        self.catalog.regroup_samples()?;
         self.catalog.replace_auto_tags(samples)?;
         Ok(ScanSummary {
             samples_found: samples.len(),
@@ -641,13 +663,14 @@ impl Core {
 
     /// One page of the Library view's rows matching its search and filters,
     /// in the query's order (by default by id, a Multisample by its own), with
-    /// their Sound Types and Tags. Each Multisample is one row, listed if any of its notes matches.
+    /// their Sound Types and Tags. Each Multisample or Series is one row, listed
+    /// if any of its notes or hits matches.
     pub fn query_library(&self, query: &LibraryQuery) -> Result<LibraryPage> {
         self.catalog.query_library(query)
     }
 
     /// The index in `query`'s rows of the one showing a Sample, itself or as a
-    /// note of a Multisample; `None` if it does not match.
+    /// note of a Multisample or hit of a Series; `None` if it does not match.
     pub fn library_position(&self, query: &LibraryQuery, id: &str) -> Result<Option<usize>> {
         self.catalog.library_position(query, id)
     }
@@ -661,6 +684,12 @@ impl Core {
         query: &LibraryQuery,
     ) -> Result<Vec<LibraryRow>> {
         self.catalog.multisample_notes(multisample_id, query)
+    }
+
+    /// The hits of a Series that match `query`, lowest number first, as
+    /// [`Core::multisample_notes`] gives a Multisample's notes.
+    pub fn series_hits(&self, series_id: &str, query: &LibraryQuery) -> Result<Vec<LibraryRow>> {
+        self.catalog.series_hits(series_id, query)
     }
 
     /// The Samples a Selection reaches, by identity, each once, ordered by id.

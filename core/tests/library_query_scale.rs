@@ -11,15 +11,12 @@ use std::time::{Duration, Instant};
 use support::{wav_bytes, WavFormat};
 
 const PACKS: usize = 150;
-const FOLDERS: [&str; 10] = [
+const FOLDERS: [&str; 7] = [
     "01. Bass Drum",
     "02. Snare",
     "03. Clap",
     "05. Hi Hat",
     "06. Tom",
-    "07. Perc",
-    "Bass",
-    "Leads",
     "Loops",
     "FX",
 ];
@@ -28,6 +25,10 @@ const PER_FOLDER: usize = 100;
 const NOTES: [&str; 12] = [
     "C2", "C#2", "D2", "D#2", "E2", "F2", "F#2", "G2", "G#2", "A2", "A#2", "B2",
 ];
+
+/// Each Pack also holds this many Series of ten hits: in all, about as many as
+/// the real Library.
+const SERIES: usize = 28;
 
 /// Samples in one more Pack, as big as the real Library's biggest.
 const LARGE_PACK: usize = 10_000;
@@ -54,7 +55,7 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
                             .join(format!("Vendor/Pack {pack:03} From Mars/WAV/{folder}"));
                         std::fs::create_dir_all(&dir).unwrap();
                         for n in 0..PER_FOLDER {
-                            std::fs::write(dir.join(format!("Hit {n:03}.wav")), bytes).unwrap();
+                            std::fs::write(dir.join(format!("Hit {n:03}a.wav")), bytes).unwrap();
                         }
                     }
                     let keys = library
@@ -64,6 +65,16 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
                     for note in NOTES {
                         std::fs::write(keys.join(format!("Keys {note}.wav")), bytes).unwrap();
                     }
+                    let numbered = library
+                        .path()
+                        .join(format!("Vendor/Pack {pack:03} From Mars/WAV/Numbered"));
+                    std::fs::create_dir_all(&numbered).unwrap();
+                    for series in 0..SERIES {
+                        for n in 1..=10 {
+                            let name = format!("Block {series:02}x {n:02}.wav");
+                            std::fs::write(numbered.join(name), bytes).unwrap();
+                        }
+                    }
                 }
             });
         }
@@ -71,7 +82,7 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     let shots = library.path().join("Vendor/Large Pack/WAV/Shots");
     std::fs::create_dir_all(&shots).unwrap();
     for n in 0..LARGE_PACK {
-        std::fs::write(shots.join(format!("One {n:05}.wav")), &bytes).unwrap();
+        std::fs::write(shots.join(format!("One {n:05}a.wav")), &bytes).unwrap();
     }
     let data = tempfile::tempdir().unwrap();
     let core = Core::open(data.path()).unwrap();
@@ -86,7 +97,7 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     let hits = PACKS * FOLDERS.len() * PER_FOLDER;
     assert_eq!(
         summary.samples_found,
-        hits + PACKS * NOTES.len() + LARGE_PACK
+        hits + PACKS * (NOTES.len() + SERIES * 10) + LARGE_PACK
     );
 
     let page = |label: &str, query: LibraryQuery| {
@@ -103,12 +114,12 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         page
     };
 
-    // Each Multisample is one row.
-    assert_eq!(page("everything", LibraryQuery::default()).total, 160_150);
+    // Each Multisample and each Series is one row.
+    assert_eq!(page("everything", LibraryQuery::default()).total, 119_350);
     page(
         "last page",
         LibraryQuery {
-            offset: 160_000,
+            offset: 119_000,
             ..LibraryQuery::default()
         },
     );
@@ -128,13 +139,13 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
             "search",
             LibraryQuery {
                 // Each word matches on its own, in the Pack or the name:
-                // Pack 042's Hit 077 and Pack 077's Hit 042, in 10 folders.
+                // Pack 042's Hit 077 and Pack 077's Hit 042, in 7 folders.
                 search: "042 hit 077".into(),
                 ..LibraryQuery::default()
             }
         )
         .total,
-        20
+        14
     );
     assert_eq!(
         page(
@@ -179,7 +190,7 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     for column in [SortColumn::Name, SortColumn::Pack, SortColumn::Size] {
         for descending in [false, true] {
             // Each page is asked for afresh, as after a change to the Catalog.
-            for offset in [0, 160_000] {
+            for offset in [0, 119_000] {
                 core.set_preview_volume(0.5).unwrap();
                 page(
                     &format!("{column:?}, descending {descending}, from {offset}"),
@@ -242,10 +253,10 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
 
     // Ctrl+A on the whole Library, then a Ctrl-click takes one row out.
     let everything = RowSelection {
-        rows: vec![0..1_000, 1_001..160_150],
+        rows: vec![0..1_000, 1_001..119_350],
         ..RowSelection::default()
     };
-    let all_but_one = 160_150 + PACKS * (NOTES.len() - 1) - 1;
+    let all_but_one = 119_350 + PACKS * (NOTES.len() - 1 + SERIES * 9) - 1;
     let selected = TagTarget::Selection {
         selection: everything.clone(),
     };
@@ -259,11 +270,12 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
         query: by_size,
         ..everything.clone()
     };
+    // Largest first, the row taken out is a Series of ten.
     assert_eq!(
         timed("count all selected, sorted", BUDGET * 4, &|| core
             .count_selected(&sorted)
             .unwrap()),
-        all_but_one
+        all_but_one - 9
     );
     timed("check all selected, sorted", BUDGET * 4, &|| {
         core.check_selected(&sorted).unwrap()
@@ -277,8 +289,8 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
     timed("uncheck all selected", BUDGET * 4, &|| {
         core.uncheck_selected(&everything).unwrap()
     });
-    // Each Multisample gives one note, its C2.
-    let all_but_one_taken = 160_150 - 1;
+    // Each Multisample gives one note, its C2, and each Series every hit.
+    let all_but_one_taken = 119_350 + PACKS * SERIES * 9 - 1;
     assert_eq!(
         timed("count all taken", BUDGET * 4, &|| core
             .count_taken(&everything)

@@ -125,7 +125,7 @@ fn has_repeated_pitch(notes: &[(&str, NoteName)]) -> bool {
 }
 
 /// Characters that separate words in Sample names.
-const SEPARATORS: &[char] = &[' ', '_', '-', '.'];
+pub(crate) const SEPARATORS: &[char] = &[' ', '_', '-', '.'];
 
 /// Split a Sample name into base name, note and tail, if it holds a note name:
 /// the last one standing as a word of its own.

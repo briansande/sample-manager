@@ -1,7 +1,7 @@
 // Write a small fake Library of tiny valid WAVs, laid out like the real one:
 // vendor / Pack / WAV / hit folders, a "- 16bit" sibling Pack holding Versions,
 // a "- Legacy" Pack, DAW-copy folders the skip list drops, non-WAV files, and a
-// Multisample. Also exports makeCard, a fake M8 Card. For checking the running app; see docs/agents/running-the-app.md.
+// Multisample and a few Series of numbered hits. Also exports makeCard, a fake M8 Card. For checking the running app; see docs/agents/running-the-app.md.
 //
 //   node scripts/make-library.mjs <folder>
 
@@ -34,6 +34,8 @@ function wav({ bits, channels, rate }, frames = 8) {
 
 const NOTES = ["0_Square_ARP_C-2", "24_Square_ARP_C0", "60_Square_ARP_C3", "102_Square_ARP_F#6"];
 
+const HITS = [..."AB"].flatMap((decay) => Array.from({ length: 12 }, (_, i) => `BD A 808 Decay ${decay} ${i + 1}`));
+
 /** Relative path -> file bytes. */
 const FILES = {
   "Vendor/808 From Mars/WAV/Kicks/Kick 01.wav": wav(STEREO_24),
@@ -41,6 +43,7 @@ const FILES = {
   "Vendor/808 From Mars/WAV/Snares/Snare 01.wav": wav(STEREO_24),
   "Vendor/808 From Mars/WAV/Hats/Closed/CH 01.WAV": wav(MONO_16),
   "Vendor/808 From Mars/WAV/Misc/Thing.wav": wav(MONO_16),
+  ...Object.fromEntries(HITS.map((n) => [`Vendor/808 From Mars/WAV/Kicks/${n}.wav`, wav(STEREO_24)])),
   "Vendor/808 From Mars/Maschine/Kick 01.wav": wav(STEREO_24),
   "Vendor/808 From Mars/AIFF/Kick 01.aif": Buffer.from("FORM....AIFF"),
   "Vendor/808 From Mars/Project.als": Buffer.from("ableton project"),

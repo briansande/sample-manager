@@ -12,6 +12,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
 - **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags, and click the Name, Pack or Size header to sort.
 - **Multisamples.** Sets of the same sound at successive pitches collapse into one row that expands to its notes (Right/Left arrows). Checking the row, or dragging it onto a Crate, takes only its Cs from C1 to C5: five files instead of up to 128. Any other note can be added on its own from the expanded row.
+- **Series.** Numbered hits of a drum sound, such as `BD A 808 Decay A 01` to `06`, collapse into one row too. Checking the row, dragging it onto a Crate, tagging it or changing its Sound Type takes every hit in it that matches the search and filters.
 - **Packs at a glance.** The Pack view shows every Pack as a card. **Add to Crate…** puts a whole Pack into a new or existing Crate, leaving out any Sound Types you don't want. You can also Check a whole Pack with one click, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.
 - **Upload to the M8.** A Crate's Samples are copied into `/LIB/<Crate>/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Once a Crate has files on the Card it keeps its folder there, even if you rename it. Each Crate's folder is complete by itself, so a Sample in two Crates is copied into both. Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. Upload one Crate, or all of them at once. A running Upload can be cancelled; Uploading again copies the rest.
@@ -49,8 +50,8 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | --- | --- |
 | Up / Down | Move through the list and play |
 | Space | Replay or stop |
-| C | Check or Uncheck the playing row (for a Multisample's row, its Cs from C1 to C5) |
-| Right / Left | Expand or collapse a Multisample |
+| C | Check or Uncheck the playing row (for a Multisample's row, its Cs from C1 to C5; for a Series' row, its hits) |
+| Right / Left | Expand or collapse a Multisample or Series |
 | Shift+Up / Shift+Down | Extend the highlight |
 | Enter | Open the highlighted Pack (in the Pack view) |
 | Ctrl+A | Highlight every shown row |
