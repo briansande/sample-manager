@@ -2,7 +2,7 @@
 //! directory-tree hash for asserting that the Library is never modified.
 #![allow(dead_code)]
 
-use sample_library_core::{Drive, Drives, RowSelection};
+use sample_library_core::{Core, Drive, Drives, RowSelection};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -272,6 +272,15 @@ impl LibraryFixture {
             })
         })
     }
+}
+
+/// A new Catalog, in the returned folder, that has scanned `library`.
+pub fn scanned(library: &LibraryFixture) -> (TempDir, Core) {
+    let data_dir = tempfile::tempdir().unwrap();
+    let core = Core::open(data_dir.path()).unwrap();
+    core.set_library_root(library.root()).unwrap();
+    core.rescan().unwrap();
+    (data_dir, core)
 }
 
 /// Replace a file's bytes but put its modification time back, so its size and

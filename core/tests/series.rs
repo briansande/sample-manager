@@ -7,18 +7,10 @@ mod support;
 use sample_library_core::{
     Core, LibraryQuery, LibraryRow, LibrarySort, RowSelection, SortColumn, SoundType, TagTarget,
 };
-use support::{LibraryFixture, WavFormat};
+use support::{scanned, LibraryFixture, WavFormat};
 use tempfile::TempDir;
 
 const KICKS: &str = "Vendor/808 From Mars/WAV/Kicks";
-
-fn scanned(library: &LibraryFixture) -> (TempDir, Core) {
-    let data_dir = tempfile::tempdir().unwrap();
-    let core = Core::open(data_dir.path()).unwrap();
-    core.set_library_root(library.root()).unwrap();
-    core.rescan().unwrap();
-    (data_dir, core)
-}
 
 /// A Library of one folder of one Pack, holding these Samples.
 fn kicks<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> (LibraryFixture, TempDir, Core) {

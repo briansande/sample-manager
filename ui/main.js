@@ -44,10 +44,10 @@ function showSettings(settings) {
 // the Crate) and fetches it a page at a time; only the rows in view are in the
 // document, so 150k Samples scroll as smoothly as 100. The core lists each
 // Multisample and each Series as one row, called a group below; expanding it
-// fetches its notes or hits, which are shown as extra rows beneath it.
+// fetches its members (notes or hits), which are shown as extra rows beneath it.
 //
-// Positions: a row is `{ top, note }`: `top` is its index in the query's
-// rows, and `note` the index of a note or hit under an expanded group (-1 for
+// Positions: a row is `{ top, member }`: `top` is its index in the query's
+// rows, and `member` the index of a member under an expanded group (-1 for
 // the query row itself). The list's rows are numbered 0.. in display order
 // ("virtual index"), which every expansion above a row shifts.
 
@@ -76,18 +76,23 @@ let total = 0;
 let pages = new Map();
 let generation = 0;
 let knownTags = [];
-// The expanded groups, by query row: `{ top, id, kind, notes }`, sorted by `top`.
+// The expanded groups, by query row: `{ top, id, kind, members }`, sorted by `top`.
 let expansions = [];
 
 /** The Multisample or Series a row stands for, or null if it is a single Sample. */
 function groupOf(row) {
-  if (row?.multisample) return { ...row.multisample, kind: "Multisample", members: plural(row.multisample.note_count, "note") };
-  if (row?.series) return { ...row.series, kind: "Series", members: plural(row.series.hit_count, "hit") };
+  if (row?.multisample) return { ...row.multisample, kind: "Multisample", memberWord: "note", count: row.multisample.note_count };
+  if (row?.series) return { ...row.series, kind: "Series", memberWord: "hit", count: row.series.hit_count };
   return null;
 }
 
-/** The notes or hits a group shows when expanded. */
-function fetchNotes({ kind, id }, query) {
+/** How many members a group shows, e.g. "12 hits". */
+function countMembers({ count, memberWord }) {
+  return plural(count, memberWord);
+}
+
+/** The rows a group shows when expanded. */
+function fetchMembers({ kind, id }, query) {
   return kind === "Series" ? invoke("series_hits", { seriesId: id, query }) : invoke("multisample_notes", { multisampleId: id, query });
 }
 
@@ -100,17 +105,17 @@ function rowAt(index) {
 /** The row at a position, if loaded. */
 function rowOf(pos) {
   if (pos == null) return undefined;
-  if (pos.note < 0) return rowAt(pos.top);
-  return expansions.find((e) => e.top === pos.top)?.notes[pos.note];
+  if (pos.member < 0) return rowAt(pos.top);
+  return expansions.find((e) => e.top === pos.top)?.members[pos.member];
 }
 
 function selectedRow() {
   return rowOf(selected);
 }
 
-/** How many rows the list shows, counting expanded notes and hits. */
+/** How many rows the list shows, counting the members of expanded groups. */
 function listLength() {
-  return expansions.reduce((n, e) => n + e.notes.length, total);
+  return expansions.reduce((n, e) => n + e.members.length, total);
 }
 
 /** The position of the row shown at virtual index `v`. */
@@ -119,10 +124,10 @@ function positionAt(v) {
   for (const e of expansions) {
     const headerV = e.top + shift;
     if (v <= headerV) break;
-    if (v <= headerV + e.notes.length) return { top: e.top, note: v - headerV - 1 };
-    shift += e.notes.length;
+    if (v <= headerV + e.members.length) return { top: e.top, member: v - headerV - 1 };
+    shift += e.members.length;
   }
-  return { top: v - shift, note: -1 };
+  return { top: v - shift, member: -1 };
 }
 
 /** The virtual index of a position. */
@@ -130,13 +135,13 @@ function virtualIndex(pos) {
   let shift = 0;
   for (const e of expansions) {
     if (e.top >= pos.top) break;
-    shift += e.notes.length;
+    shift += e.members.length;
   }
-  return pos.top + shift + (pos.note < 0 ? 0 : pos.note + 1);
+  return pos.top + shift + (pos.member < 0 ? 0 : pos.member + 1);
 }
 
 function samePosition(a, b) {
-  return a != null && b != null && a.top === b.top && a.note === b.note;
+  return a != null && b != null && a.top === b.top && a.member === b.member;
 }
 
 // --- Selection -------------------------------------------------------------------
@@ -149,7 +154,7 @@ let anchor = null;
 let rangeEnd = null;
 
 function positionKey(pos) {
-  return `${pos.top}:${pos.note}`;
+  return `${pos.top}:${pos.member}`;
 }
 
 function inSelection(pos) {
@@ -202,8 +207,8 @@ function toggleInSelection(pos) {
   const key = positionKey(pos);
   if (selection.has(key)) {
     selection.delete(key);
-    // A group's header stands for all its notes or hits, so dropping one drops it.
-    if (pos.note >= 0) selection.delete(positionKey({ top: pos.top, note: -1 }));
+    // A group's header stands for all its members, so dropping one drops it.
+    if (pos.member >= 0) selection.delete(positionKey({ top: pos.top, member: -1 }));
   } else {
     selection.set(key, pos);
   }
@@ -213,15 +218,15 @@ function toggleInSelection(pos) {
 }
 
 /**
- * Positions as the core's `RowSelection`: runs of query rows, and notes and
- * hits of expanded groups by id. Those all highlighted along with their
+ * Positions as the core's `RowSelection`: runs of query rows, and members
+ * of expanded groups by id. Those all highlighted along with their
  * group's row are left to that row, so they don't count as picked by hand.
  */
 function rowSelection(positions) {
   const inBlock = new Map(expansions.map((e) => [e.top, 0]));
   for (const { top } of positions) if (inBlock.has(top)) inBlock.set(top, inBlock.get(top) + 1);
-  const wholeTops = new Set(expansions.filter((e) => inBlock.get(e.top) === e.notes.length + 1).map((e) => e.top));
-  const tops = positions.filter((p) => p.note < 0).map((p) => p.top).sort((a, b) => a - b);
+  const wholeTops = new Set(expansions.filter((e) => inBlock.get(e.top) === e.members.length + 1).map((e) => e.top));
+  const tops = positions.filter((p) => p.member < 0).map((p) => p.top).sort((a, b) => a - b);
   const rows = [];
   for (const top of tops) {
     const last = rows[rows.length - 1];
@@ -229,7 +234,7 @@ function rowSelection(positions) {
     else rows.push({ start: top, end: top + 1 });
   }
   const samples = positions
-    .filter((p) => p.note >= 0 && !wholeTops.has(p.top))
+    .filter((p) => p.member >= 0 && !wholeTops.has(p.top))
     .map((p) => rowOf(p)?.id)
     .filter((id) => id != null);
   return { query: currentQuery(), rows, samples };
@@ -267,7 +272,7 @@ function loadPage(pageIndex) {
 }
 
 async function ensureRow(pos) {
-  if (pos.note < 0) await loadPage(Math.floor(pos.top / PAGE_SIZE));
+  if (pos.member < 0) await loadPage(Math.floor(pos.top / PAGE_SIZE));
   return rowOf(pos);
 }
 
@@ -287,7 +292,7 @@ async function reloadInPlace() {
   const asked = generation;
   const query = currentQuery();
   const fresh = await Promise.all(
-    expansions.map(async (e) => ({ ...e, notes: await fetchNotes(e, query) })),
+    expansions.map(async (e) => ({ ...e, members: await fetchMembers(e, query) })),
   );
   if (asked !== generation) return;
   expansions = fresh;
@@ -324,7 +329,7 @@ function renderRows() {
   fragment.append(spacer(first * ROW_HEIGHT));
   for (let v = first; v < last; v++) {
     const pos = positionAt(v);
-    if (pos.note < 0) loadPage(Math.floor(pos.top / PAGE_SIZE));
+    if (pos.member < 0) loadPage(Math.floor(pos.top / PAGE_SIZE));
     fragment.append(rowElement(v, pos, rowOf(pos)));
   }
   fragment.append(spacer((length - last) * ROW_HEIGHT));
@@ -368,12 +373,12 @@ function rowElement(v, pos, row) {
     toggle.className = "toggle";
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = `${group.kind}, ${group.members}`;
+    badge.textContent = `${group.kind}, ${countMembers(group)}`;
     name.append(toggle, group.name, badge, ...onCardMarker(group.taken));
     name.title = group.name;
     tr.append(checkCell(pos, row), name);
   } else {
-    if (pos.note >= 0) {
+    if (pos.member >= 0) {
       tr.classList.add("member");
       if (row.note != null) {
         const noteName = document.createElement("span");
@@ -550,11 +555,11 @@ async function followMovedRows() {
     const current = selectedRow();
     [currentTop, ...tops] = await Promise.all([
       current ? topOf(current.id) : null,
-      ...open.map((e) => topOf(e.notes[0].id)),
+      ...open.map((e) => topOf(e.members[0].id)),
     ]);
     if (asked !== generation) return;
   } while (from !== selected || open !== expansions); // the user moved on meanwhile
-  selected = currentTop == null ? null : { top: currentTop, note: selected.note };
+  selected = currentTop == null ? null : { top: currentTop, member: selected.member };
   expansions = open.map((e, i) => ({ ...e, top: tops[i] })).sort((a, b) => a.top - b.top);
   selectOnly(selected);
 }
@@ -572,20 +577,20 @@ function emptyText() {
 
 // --- Multisamples and Series ------------------------------------------------------------
 
-/** Show or hide the notes or hits of the group at query row `top`. */
+/** Show or hide the members of the group at query row `top`. */
 async function setExpanded(top, open) {
   const isOpen = expansions.some((e) => e.top === top);
   if (open === isOpen) return;
   if (!open) {
-    const toHeader = (pos) => (pos?.top === top && pos.note >= 0 ? { top, note: -1 } : pos);
+    const toHeader = (pos) => (pos?.top === top && pos.member >= 0 ? { top, member: -1 } : pos);
     selected = toHeader(selected);
     anchor = toHeader(anchor);
     rangeEnd = toHeader(rangeEnd);
     // The header stands for all of them, so it joins only if they all were selected.
-    const notes = [...selection].filter(([, pos]) => pos.top === top && pos.note >= 0);
-    for (const [key] of notes) selection.delete(key);
-    const header = { top, note: -1 };
-    if (notes.length > 0 && notes.length === expansions.find((e) => e.top === top).notes.length) {
+    const members = [...selection].filter(([, pos]) => pos.top === top && pos.member >= 0);
+    for (const [key] of members) selection.delete(key);
+    const header = { top, member: -1 };
+    if (members.length > 0 && members.length === expansions.find((e) => e.top === top).members.length) {
       selection.set(positionKey(header), header);
     }
     expansions = expansions.filter((e) => e.top !== top);
@@ -596,12 +601,13 @@ async function setExpanded(top, open) {
   const group = groupOf(rowAt(top));
   if (!group) return;
   const asked = generation;
-  const notes = await fetchNotes(group, currentQuery());
+  const members = await fetchMembers(group, currentQuery());
   if (asked !== generation || expansions.some((e) => e.top === top)) return;
-  expansions = [...expansions, { top, id: group.id, kind: group.kind, notes }].sort((a, b) => a.top - b.top);
-  // A selected group stands for its notes or hits, so they show as selected too.
-  if (inSelection({ top, note: -1 })) {
-    notes.forEach((_, note) => selection.set(positionKey({ top, note }), { top, note }));
+  expansions = [...expansions, { top, id: group.id, kind: group.kind, members }].sort((a, b) => a.top - b.top);
+  // A group picked along with other rows stands for its members, so they show as
+  // selected too. One that was only clicked leaves each member to be used alone.
+  if (selection.size > 1 && inSelection({ top, member: -1 })) {
+    members.forEach((_, member) => selection.set(positionKey({ top, member }), { top, member }));
     showSoundTypeSoon();
   }
   renderRows();
@@ -826,13 +832,13 @@ document.addEventListener("keydown", (event) => {
     }
   } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
     // Right expands the selected group; left collapses it, or from one of its
-    // notes or hits goes back to it.
+    // members goes back to it.
     if (target === volumeEl || selected == null) return;
     const open = event.key === "ArrowRight";
-    if (selected.note >= 0) {
+    if (selected.member >= 0) {
       if (open) return;
       event.preventDefault();
-      const header = { top: selected.top, note: -1 };
+      const header = { top: selected.top, member: -1 };
       setExpanded(selected.top, false);
       pick(header);
       return;
@@ -1011,7 +1017,7 @@ function showDetailTagging(detail) {
         remove.title = `Remove the User Tag ${tag.name}`;
         remove.textContent = "×";
         remove.addEventListener("click", () =>
-          changeUserTag("remove_user_tag", tag.name, { kind: "samples", ids: detailSamples() ?? [detail.id] }).catch(showError),
+          tagFromDetail("remove_user_tag", tag.name).catch(showError),
         );
         li.append(remove);
       }
@@ -1020,21 +1026,22 @@ function showDetailTagging(detail) {
   );
 }
 
-/** The Samples the detail panel edits: the current row's, which for a Series are all its shown hits. */
-function detailSamples() {
+/** What the detail panel edits, as a `RowSelection`: a Series' row, or else the one Sample shown. */
+function detailScope() {
   const row = selectedRow();
-  return row ? (row.series?.taken ?? [row.id]) : null;
+  if (!row) return null;
+  return row.series ? onlyRow(selected, row) : { samples: [row.id] };
 }
 
 /** What the Sound Type picker changes, as a `RowSelection`: a Selection of two or more rows, else the current row's. */
 function soundTypeScope() {
   if (selection.size > 1) return rowSelection([...selection.values()]);
-  const samples = detailSamples();
-  return samples && { samples };
+  return detailScope();
 }
 
-// Why no Sound Type may be picked, nor Samples dropped on a Crate. Both send row
-// positions, so neither may happen while the rows they stand for are being replaced.
+// Why no Sound Type may be picked, a Series tagged from the detail panel, nor
+// Samples dropped on a Crate. All send row positions, so none may happen while the
+// rows they stand for are being replaced.
 const rowHolds = new Set();
 
 function holdRows(reason, on) {
@@ -1060,7 +1067,7 @@ async function showSoundType() {
     const selecting = selection.size > 1;
     const choice = await invoke("sound_type_summary", { selection: scope });
     if (asked !== soundTypeAsked) return;
-    const covers = selecting ? plural(choice.samples, "selected Sample") : plural(choice.samples, selectedRow()?.series ? "hit" : "note");
+    const covers = selecting ? plural(choice.samples, "selected Sample") : plural(choice.samples, groupOf(selectedRow())?.memberWord ?? "note");
     document.getElementById("detail-sound-type-label").textContent =
       selecting || choice.samples > 1 ? `Sound Type (${covers})` : "Sound Type";
     detailSoundTypeEl.options[0].textContent = choice.inferred_sound_type ? `Auto (${choice.inferred_sound_type})` : "Auto";
@@ -1096,6 +1103,23 @@ async function changeUserTag(command, tag, target) {
   return changed;
 }
 
+/** Add or remove a User Tag on what the detail panel edits; answers whether it did. */
+async function tagFromDetail(command, tag) {
+  const scope = detailScope();
+  if (!scope) return false;
+  if (scope.rows && rowHolds.size > 0) {
+    statusEl.textContent = "The list was changing, so no Tag was changed. Try again.";
+    return false;
+  }
+  holdRows("tag", true);
+  try {
+    await changeUserTag(command, tag, { kind: "selection", selection: scope });
+    return true;
+  } finally {
+    holdRows("tag", false);
+  }
+}
+
 detailSoundTypeEl.addEventListener("change", async () => {
   detailSoundTypeEl.blur(); // so the arrow keys go back to moving through the list
   const scope = soundTypeScope();
@@ -1117,11 +1141,9 @@ detailSoundTypeEl.addEventListener("change", async () => {
 document.getElementById("add-tag").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.getElementById("add-tag-name");
-  const ids = detailSamples();
-  if (!ids || input.value.trim() === "") return;
+  if (input.value.trim() === "") return;
   try {
-    await changeUserTag("add_user_tag", input.value, { kind: "samples", ids });
-    input.value = "";
+    if (await tagFromDetail("add_user_tag", input.value)) input.value = "";
   } catch (err) {
     showError(err);
   }
@@ -1598,7 +1620,7 @@ async function rowMenuSubject(pos, row) {
   if (!group && checked.has(row.id)) {
     return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
   }
-  const title = group ? `${group.name}, ${group.members}` : row.name;
+  const title = group ? `${group.name}, ${countMembers(group)}` : row.name;
   return onSelection(title, onlyRow(pos, row));
 }
 
@@ -2010,7 +2032,7 @@ async function goBack() {
 async function reopenGroups(place) {
   const asked = generation;
   for (const { top, id } of place.expansions) {
-    const row = await ensureRow({ top, note: -1 });
+    const row = await ensureRow({ top, member: -1 });
     if (asked !== generation || !samePlace(currentPlace(), place)) return;
     if (groupOf(row)?.id === id) await setExpanded(top, true);
   }

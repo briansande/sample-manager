@@ -5,6 +5,7 @@ use super::Catalog;
 use crate::auto_tagger::{auto_tag, SoundType};
 use crate::checks::CHECKED_IDS;
 use crate::scanner::ScannedSample;
+use crate::series::FoundSeries;
 use crate::{
     LibraryFilters, LibraryPage, LibraryQuery, LibraryRow, LibrarySort, MultisampleSummary,
     PackGroup, Result, RowSelection, SeriesSummary, SortColumn, SoundTypeSummary, Tag, TagSource,
@@ -19,7 +20,7 @@ pub(crate) const USER_TAG_AND_OVERRIDE_IDS: &str =
     "SELECT sample_id FROM tags WHERE source = 'user'
     UNION SELECT sample_id FROM sound_type_overrides";
 
-/// Tables for Tags and Sound Types. Auto rows are rebuilt from every Rescan;
+/// Tables for Tags, Sound Types and Series. Auto rows are rebuilt from every Rescan;
 /// User Tags and Sound Type overrides are the user's and are never touched by it.
 pub(super) fn create_tables(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -42,8 +43,38 @@ pub(super) fn create_tables(conn: &Connection) -> Result<()> {
             sound_type TEXT NOT NULL
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS samples_by_pack ON samples (pack);
+        -- Rebuilt with the Multisamples after every scan.
+        CREATE TABLE IF NOT EXISTS series_hits (
+            sample_id   TEXT PRIMARY KEY,
+            series_id   TEXT NOT NULL,
+            series_name TEXT NOT NULL,
+            number      INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS series_hits_by_series
+            ON series_hits (series_id, number, sample_id);
         CREATE INDEX IF NOT EXISTS samples_by_pack_group
             ON samples (pack_group, list_key, id);",
+    )?;
+    Ok(())
+}
+
+/// Make `series` the only Series, and each the list entry of its hits.
+pub(super) fn replace_series(conn: &Connection, series: &[FoundSeries]) -> Result<()> {
+    conn.execute("DELETE FROM series_hits", [])?;
+    let mut insert = conn.prepare(
+        "INSERT INTO series_hits (sample_id, series_id, series_name, number)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for s in series {
+        for h in &s.hits {
+            insert.execute(params![h.sample_id, s.id, s.name, h.number])?;
+        }
+    }
+    conn.execute(
+        "UPDATE samples SET list_key =
+            (SELECT series_id FROM series_hits WHERE sample_id = samples.id)
+         WHERE id IN (SELECT sample_id FROM series_hits)",
+        [],
     )?;
     Ok(())
 }
@@ -179,13 +210,13 @@ impl Catalog {
             .filter(|(key, id)| key != id)
             .map(|(key, _)| key.as_str())
             .collect();
-        let mut series = self.matching_hits(&groups, &filter, &values)?;
+        let mut hits_by_series = self.matching_hits(&groups, &filter, &values)?;
         let rows = keys
             .into_iter()
             .map(|(key, id)| {
                 if key == id {
                     self.library_row(&id)
-                } else if let Some(hits) = series.remove(&key) {
+                } else if let Some(hits) = hits_by_series.remove(&key) {
                     self.series_row(key, hits)
                 } else {
                     self.multisample_row(query, key, &filter, &values)

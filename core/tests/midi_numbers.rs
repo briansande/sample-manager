@@ -5,18 +5,10 @@
 mod support;
 
 use sample_library_core::{Core, LibraryQuery, LibraryRow, RowSelection};
-use support::{CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
+use support::{scanned, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
 
 const PACK: &str = "Vendor/Micro From Mars/WAV";
-
-fn scanned(library: &LibraryFixture) -> (TempDir, Core) {
-    let data_dir = tempfile::tempdir().unwrap();
-    let core = Core::open(data_dir.path()).unwrap();
-    core.set_library_root(library.root()).unwrap();
-    core.rescan().unwrap();
-    (data_dir, core)
-}
 
 /// Adds hits `base` + number, `base` being a folder and the start of a name.
 fn numbered(

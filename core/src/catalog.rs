@@ -165,8 +165,7 @@ impl Catalog {
         crate::checks::create_tables(&conn)?;
         crate::crates::create_tables(&conn)?;
         conn.execute_batch(
-            "-- Multisample and Series grouping: rebuilt from the samples table after
-            -- every scan.
+            "-- Multisample grouping: rebuilt from the samples table after every scan.
             CREATE TABLE IF NOT EXISTS multisample_notes (
                 sample_id        TEXT PRIMARY KEY,
                 multisample_id   TEXT NOT NULL,
@@ -175,15 +174,7 @@ impl Catalog {
                 pitch            INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS multisample_notes_by_multisample
-                ON multisample_notes (multisample_id, pitch);
-            CREATE TABLE IF NOT EXISTS series_hits (
-                sample_id   TEXT PRIMARY KEY,
-                series_id   TEXT NOT NULL,
-                series_name TEXT NOT NULL,
-                number      INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS series_hits_by_series
-                ON series_hits (series_id, number, sample_id);",
+                ON multisample_notes (multisample_id, pitch);",
         )?;
         library_query::create_tables(&conn)?;
         crate::import::migrate_imported_tags(&conn)?;
@@ -561,8 +552,9 @@ impl Catalog {
     fn forget_scan(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "DELETE FROM samples; DELETE FROM versions; DELETE FROM scan_headers;
-             DELETE FROM multisample_notes; DELETE FROM series_hits;",
+             DELETE FROM multisample_notes;",
         )?;
+        library_query::replace_series(conn, &[])?;
         Ok(())
     }
 
@@ -592,7 +584,7 @@ impl Catalog {
         let (midi_numbered, series) = multisample::take_midi_numbered(series);
         multisamples.extend(midi_numbered);
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute_batch("DELETE FROM multisample_notes; DELETE FROM series_hits;")?;
+        tx.execute("DELETE FROM multisample_notes", [])?;
         {
             let mut insert = tx.prepare(
                 "INSERT INTO multisample_notes
@@ -604,25 +596,14 @@ impl Catalog {
                     insert.execute(params![n.sample_id, m.id, m.name, n.note, n.pitch])?;
                 }
             }
-            let mut insert = tx.prepare(
-                "INSERT INTO series_hits (sample_id, series_id, series_name, number)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for s in &series {
-                for h in &s.hits {
-                    insert.execute(params![h.sample_id, s.id, s.name, h.number])?;
-                }
-            }
         }
         tx.execute_batch(
             "UPDATE samples SET list_key = id WHERE list_key <> id;
              UPDATE samples SET list_key =
                 (SELECT multisample_id FROM multisample_notes WHERE sample_id = samples.id)
-             WHERE id IN (SELECT sample_id FROM multisample_notes);
-             UPDATE samples SET list_key =
-                (SELECT series_id FROM series_hits WHERE sample_id = samples.id)
-             WHERE id IN (SELECT sample_id FROM series_hits);",
+             WHERE id IN (SELECT sample_id FROM multisample_notes);",
         )?;
+        library_query::replace_series(&tx, &series)?;
         tx.commit()?;
         Ok(())
     }

@@ -63,7 +63,7 @@ A group of Samples that are the same sound recorded at successive pitches, shown
 _Avoid_: Instrument, sample set, chromatic set
 
 **Series**:
-Three or more Samples in the same folder whose names are the same apart from a number at the end (e.g. `BD A 808 Decay A 01` to `06`), shown as one row that expands to its hits in number order. The numbers are not pitches (a set numbered by MIDI note is a Multisample), and the hits may be quite different sounds, so the row stands for every hit that matches the search and filters (in a Crate view, those that Crate holds), whatever is done with it: Checking, Unchecking, adding to a Crate, tagging or changing the Sound Type. Clicking it plays the lowest-numbered of them. A hit changed by itself changes alone. A note of a Multisample is never in a Series.
+Three or more Samples in the same folder whose names are the same apart from a number at the end (e.g. `BD A 808 Decay A 01` to `06`), shown as one row that expands to its hits in number order. Names that are only a number are not grouped. The numbers are not pitches (a set numbered by MIDI note is a Multisample), and the hits may be quite different sounds, so the row stands for every hit that matches the search and filters (in a Crate view, those that Crate holds), whatever is done with it: Checking, Unchecking, adding to a Crate, tagging or changing the Sound Type. Clicking it plays the lowest-numbered of them. A hit changed by itself changes alone. A note of a Multisample is never in a Series.
 _Avoid_: Group, variations, round robin, set
 
 **Tag**:

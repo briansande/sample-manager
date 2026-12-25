@@ -2,7 +2,7 @@
 //! the same apart from a number at the end (`BD A 808 Decay A 01`,
 //! `Snare_Clean_C_808 1`, `Clap-MO 86`).
 
-use crate::multisample::SEPARATORS;
+use crate::multisample::{folder_of, SEPARATORS};
 use std::collections::BTreeMap;
 
 const MIN_HITS: usize = 3;
@@ -27,9 +27,8 @@ pub fn group<'a>(samples: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<F
         if digits.is_empty() || base.trim_matches(SEPARATORS).is_empty() {
             continue;
         }
-        let folder = id.rsplit_once('/').map_or("", |(folder, _)| folder);
         candidates
-            .entry((folder, base))
+            .entry((folder_of(id), base))
             .or_default()
             .push(FoundHit {
                 sample_id: id.to_string(),

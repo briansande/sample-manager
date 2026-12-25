@@ -112,7 +112,7 @@ fn has_midi_numbers(series: &FoundSeries) -> bool {
     numbers.len() >= MIN_MIDI_NOTES && numbers.iter().all(|n| MIDI_NOTES.contains(n))
 }
 
-fn folder_of(id: &str) -> &str {
+pub(crate) fn folder_of(id: &str) -> &str {
     id.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
