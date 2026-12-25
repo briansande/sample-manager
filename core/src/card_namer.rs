@@ -73,15 +73,12 @@ impl FolderNames {
 
     /// The Card file name for a Sample: a short Pack prefix, then the Sample's
     /// cleaned name, then `.wav`. A name already used in the folder (any case)
-    /// gets a numeric suffix (`-2`, `-3`, …). A Multisample's note ends in its
-    /// note name, before any suffix.
-    pub fn claim(&mut self, pack: &str, sample_name: &str, is_note: bool) -> String {
-        let note = is_note.then(|| multisample::parse(sample_name)).flatten();
-        let stem = match note {
-            // Text after the note is a take's number or random letters: left out.
-            Some(name) => stem(pack, name.base, Some(name.note)),
-            None => stem(pack, sample_name, None),
-        };
+    /// gets a numeric suffix (`-2`, `-3`, …). A Multisample's note ends in
+    /// `note`, its note name, before any suffix.
+    pub fn claim(&mut self, pack: &str, sample_name: &str, note: Option<&str>) -> String {
+        // Text after a note is a take's number or random letters: left out.
+        let name = note.map_or(sample_name, |n| multisample::base_name(sample_name, n));
+        let stem = stem(pack, name, note);
         let first = format!("{}.wav", shorten(&stem, STEM_MAX));
         if self.taken.insert(card_key(&first)) {
             return first;
@@ -366,7 +363,7 @@ mod tests {
         for pack in REAL_PACK_GROUPS.into_iter().chain(["Juno106 Super Pads"]) {
             for name in ["Shimmering Glass Evolving Pad 03", "Kick"] {
                 let mut names = FolderNames::default();
-                let cards: Vec<String> = (0..12).map(|_| names.claim(pack, name, false)).collect();
+                let cards: Vec<String> = (0..12).map(|_| names.claim(pack, name, None)).collect();
                 for card in &cards {
                     let stem = card.strip_suffix(".wav").unwrap();
                     assert!(stem.len() <= 20, "{card:?} from {pack:?}");
@@ -378,7 +375,7 @@ mod tests {
             FolderNames::default().claim(
                 "MPC2000 Snacks From Mars",
                 "Shimmering Glass Pad 03",
-                false
+                None
             ),
             "MPC2000S Shimmeri 03.wav"
         );

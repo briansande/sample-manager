@@ -19,12 +19,11 @@ pub struct FoundHit {
 }
 
 /// Every Series among `samples`, given as (Sample id, Sample name) pairs,
-/// none of which may be a note of a Multisample.
+/// none of which may be a note of a note-named Multisample.
 pub fn group<'a>(samples: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<FoundSeries> {
     let mut candidates: BTreeMap<(&str, &str), Vec<FoundHit>> = BTreeMap::new();
     for (id, name) in samples {
-        let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        let digits = &name[base.len()..];
+        let (base, digits) = split_number(name);
         if digits.is_empty() || base.trim_matches(SEPARATORS).is_empty() {
             continue;
         }
@@ -41,7 +40,7 @@ pub fn group<'a>(samples: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<F
         .into_iter()
         .filter(|(_, hits)| hits.len() >= MIN_HITS)
         .map(|((folder, base), hits)| FoundSeries {
-            // No file name can hold a `*`, so no Sample or Multisample has this id.
+            // No file name can hold a `*`, so no Sample or note-named Multisample has this id.
             id: match folder {
                 "" => format!("{base}*"),
                 folder => format!("{folder}/{base}*"),
@@ -50,4 +49,9 @@ pub fn group<'a>(samples: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<F
             hits,
         })
         .collect()
+}
+
+/// A Sample name without the number at its end, and that number's digits.
+pub(crate) fn split_number(name: &str) -> (&str, &str) {
+    name.split_at(name.trim_end_matches(|c: char| c.is_ascii_digit()).len())
 }

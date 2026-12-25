@@ -249,6 +249,17 @@ impl LibraryFixture {
         })
     }
 
+    /// Adds a set named by MIDI note number, as Micro From Mars names them:
+    /// 24 to 84 in a folder of its own.
+    pub fn with_midi_numbered_set(self) -> Self {
+        (24..=84).fold(self, |lib, n| {
+            lib.wav(
+                &format!("Vendor/Micro From Mars/WAV/MicroMoog 1/SFM-MicroMoog1-{n}.wav"),
+                WavFormat::STEREO_24,
+            )
+        })
+    }
+
     /// Adds numbered drum hits as 808 From Mars has them: six of each decay of
     /// one kick, in one folder.
     pub fn with_numbered_hits(self) -> Self {

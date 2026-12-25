@@ -7,16 +7,25 @@
 //! `0 Bell Air Kawaii C-2_0001` or `0_Fisherman'sFriend_SH101_C-2-NBQM`: an
 //! optional numeric prefix (the MIDI number, not part of the base name), a note
 //! with an optional sharp or flat and a possibly negative octave, and
-//! sometimes a tail after it.
+//! sometimes a tail after it. Micro From Mars names them by MIDI number alone
+//! (`SFM-MicroMoog1-60`).
 
-use std::collections::BTreeMap;
+use crate::series::{split_number, FoundSeries};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::RangeInclusive;
 
 /// Fewer notes than this sharing a base name are not taken for a Multisample.
 const MIN_NOTES: usize = 3;
 
+/// The numbers a set named by MIDI number may hold, and how many different
+/// ones it needs, chosen to fit every set in the real Library (#46).
+const MIDI_NOTES: RangeInclusive<i64> = 12..=127;
+const MIN_MIDI_NOTES: usize = 20;
+
 /// A Multisample found among the Catalog's Samples.
 pub struct FoundMultisample {
-    /// The folder of its notes plus its name, `/`-separated.
+    /// The folder of its notes plus its name, `/`-separated. One named by MIDI
+    /// number keeps the id it had as a Series, which no other can have.
     pub id: String,
     pub name: String,
     /// Its notes, in pitch order.
@@ -25,7 +34,7 @@ pub struct FoundMultisample {
 
 pub struct FoundNote {
     pub sample_id: String,
-    /// The note name as written in the file name, e.g. `F#6` or `C-2`.
+    /// The note name, e.g. `F#6` or `C-2`, as written in the file name if it is.
     pub note: String,
     /// Semitones above C-2, for ordering.
     pub pitch: i32,
@@ -33,9 +42,9 @@ pub struct FoundNote {
 
 /// A Sample name split around its note name.
 #[derive(Clone)]
-pub(crate) struct NoteName<'a> {
-    pub base: &'a str,
-    pub note: &'a str,
+struct NoteName<'a> {
+    base: &'a str,
+    note: &'a str,
     pitch: i32,
     tail: &'a str,
 }
@@ -46,9 +55,8 @@ pub fn group<'a>(samples: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<F
     let mut candidates: BTreeMap<(&str, &str), Notes> = BTreeMap::new();
     for (id, name) in samples {
         if let Some(parsed) = parse(name) {
-            let folder = id.rsplit_once('/').map_or("", |(folder, _)| folder);
             candidates
-                .entry((folder, parsed.base))
+                .entry((folder_of(id), parsed.base))
                 .or_default()
                 .push((id, parsed));
         }
@@ -79,6 +87,61 @@ pub fn group<'a>(samples: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<F
         }
     }
     found
+}
+
+/// Splits off the Series that are Multisamples named by MIDI note number
+/// (`SFM-MicroMoog1-60`), returned first; the rest stay Series. Numbered drum
+/// hits mostly start at 1, run short, or share their folder with others. In
+/// doubt a Series stays one: a wrong Multisample leaves hits out when Checked.
+pub fn take_midi_numbered(series: Vec<FoundSeries>) -> (Vec<FoundMultisample>, Vec<FoundSeries>) {
+    let mut per_folder: HashMap<String, usize> = HashMap::new();
+    for s in &series {
+        *per_folder.entry(folder_of(&s.id).to_string()).or_default() += 1;
+    }
+    let (numbered, series): (Vec<_>, Vec<_>) = series
+        .into_iter()
+        .partition(|s| per_folder[folder_of(&s.id)] == 1 && has_midi_numbers(s));
+    (
+        numbered.into_iter().map(from_midi_numbers).collect(),
+        series,
+    )
+}
+
+fn has_midi_numbers(series: &FoundSeries) -> bool {
+    let numbers: BTreeSet<i64> = series.hits.iter().map(|h| h.number).collect();
+    numbers.len() >= MIN_MIDI_NOTES && numbers.iter().all(|n| MIDI_NOTES.contains(n))
+}
+
+fn folder_of(id: &str) -> &str {
+    id.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+fn from_midi_numbers(series: FoundSeries) -> FoundMultisample {
+    let mut notes: Vec<FoundNote> = series
+        .hits
+        .into_iter()
+        .map(|hit| {
+            let pitch = hit.number as i32;
+            FoundNote {
+                sample_id: hit.sample_id,
+                note: midi_note_name(pitch),
+                pitch,
+            }
+        })
+        .collect();
+    notes.sort_by(|a, b| (a.pitch, &a.sample_id).cmp(&(b.pitch, &b.sample_id)));
+    FoundMultisample {
+        id: series.id,
+        name: series.name,
+        notes,
+    }
+}
+
+fn midi_note_name(pitch: i32) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!("{}{}", NAMES[pitch as usize % 12], pitch / 12 - 2)
 }
 
 type Notes<'a> = Vec<(&'a str, NoteName<'a>)>;
@@ -129,7 +192,7 @@ pub(crate) const SEPARATORS: &[char] = &[' ', '_', '-', '.'];
 
 /// Split a Sample name into base name, note and tail, if it holds a note name:
 /// the last one standing as a word of its own.
-pub(crate) fn parse(name: &str) -> Option<NoteName<'_>> {
+fn parse(name: &str) -> Option<NoteName<'_>> {
     let body = strip_numeric_prefix(name);
     let bytes = body.as_bytes();
     (1..bytes.len()).rev().find_map(|start| {
@@ -146,6 +209,15 @@ pub(crate) fn parse(name: &str) -> Option<NoteName<'_>> {
             tail: &body[start + note.len()..],
         })
     })
+}
+
+/// What the name of a Multisample's `note` says besides the note, which stands
+/// in it as a note name or as a MIDI number at its end.
+pub(crate) fn base_name<'a>(sample_name: &'a str, note: &str) -> &'a str {
+    match parse(sample_name) {
+        Some(named) if named.note == note => named.base,
+        _ => split_number(sample_name).0,
+    }
 }
 
 /// A name without a leading MIDI number such as `0_`, `12 ` or `12`, unless

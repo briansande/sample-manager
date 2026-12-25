@@ -15,7 +15,7 @@ Use this to check a change in the real running app, beyond what the core tests s
 - **Backups**: with a throwaway Catalog the default Backup folder is `Documents/Sample Library Backups` inside the data folder, never the user's Documents. The page asks for the automatic Backup as it loads, before any expression runs. Restore without the file dialog by calling `restoreFrom(path)`, then click `#confirm-ok`; change the folder with `setBackupFolder(path)`.
 - **Commands**: call the core the way the UI does: `invoke("<command>", {...})`. Commands are listed in `src-tauri/src/main.rs`.
 - **Page names**: expressions run in the page, so `ui/main.js`'s top-level names (`invoke`, `refreshChecks`, `uploading`, `statusEl`…) are in scope. They are `const`/`let`: read and call them, never assign to them.
-- **A Library to look at**: `--fake-library` sets the root to a fresh fake Library (from `scripts/make-library.mjs`: Packs with a "- 16bit" sibling, a "- Legacy" Pack, skipped DAW folders, a Multisample, two Series) and waits for its Rescan before the first expression. `--library <folder>` does the same with a folder of your own; `node scripts/make-library.mjs <folder>` writes the fake Library somewhere to keep.
+- **A Library to look at**: `--fake-library` sets the root to a fresh fake Library (from `scripts/make-library.mjs`: Packs with a "- 16bit" sibling, a "- Legacy" Pack, skipped DAW folders, a Multisample, one named by MIDI number, two Series) and waits for its Rescan before the first expression. `--library <folder>` does the same with a folder of your own; `node scripts/make-library.mjs <folder>` writes the fake Library somewhere to keep.
 
   ```sh
   node scripts/drive-app.mjs --fake-library "countEl.textContent"

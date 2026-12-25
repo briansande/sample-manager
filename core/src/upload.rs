@@ -362,9 +362,9 @@ impl Core {
                 Some(missing) => missing.card_path.clone(),
                 None => {
                     let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
-                    let is_note = self.catalog.is_note(&id)?;
+                    let note = self.catalog.note_name(&id)?;
                     let names = &mut planning.names;
-                    names.claim(&folder, chosen.unwrap_or(inferred), &row, is_note)
+                    names.claim(&folder, chosen.unwrap_or(inferred), &row, note.as_deref())
                 }
             };
             planning.sources.push(self.original_path(&row.path)?);
@@ -554,11 +554,11 @@ impl CardNames {
         crate_folder: &str,
         sound_type: SoundType,
         sample: &SampleRow,
-        is_note: bool,
+        note: Option<&str>,
     ) -> String {
         let folder = format!("/{MANAGED_FOLDER}/{crate_folder}/{}", sound_type.as_str());
         let names = self.folders.entry(card_key(&folder)).or_default();
-        let name = names.claim(&sample.pack, &sample.name, is_note);
+        let name = names.claim(&sample.pack, &sample.name, note);
         format!("{folder}/{name}")
     }
 }

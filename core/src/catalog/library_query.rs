@@ -150,7 +150,11 @@ impl Catalog {
             let mut insert_type =
                 tx.prepare("INSERT INTO sound_types (sample_id, sound_type) VALUES (?1, ?2)")?;
             for sample in samples {
-                let tagging = auto_tag(&sample.id, &sample.pack, self.is_note(&sample.id)?);
+                let tagging = auto_tag(
+                    &sample.id,
+                    &sample.pack,
+                    self.note_name(&sample.id)?.is_some(),
+                );
                 insert_type.execute(params![sample.id, tagging.sound_type.as_str()])?;
                 for tag in &tagging.tags {
                     insert_tag.execute(params![sample.id, tag])?;

@@ -288,12 +288,13 @@ impl Catalog {
             .optional()?)
     }
 
-    /// Whether a Sample is a note of a Multisample.
-    pub fn is_note(&self, id: &str) -> Result<bool> {
+    /// The note name of a Sample that is a note of a Multisample.
+    pub fn note_name(&self, id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
-            .prepare_cached("SELECT 1 FROM multisample_notes WHERE sample_id = ?1")?
-            .exists([id])?)
+            .prepare_cached("SELECT note FROM multisample_notes WHERE sample_id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?)
     }
 
     /// A Sample's Versions, best first.
@@ -582,12 +583,14 @@ impl Catalog {
                 .iter()
                 .map(|(id, name)| (id.as_str(), name.as_str()))
         };
-        let multisamples = multisample::group(names());
+        let mut multisamples = multisample::group(names());
         let notes: HashSet<&str> = multisamples
             .iter()
             .flat_map(|m| m.notes.iter().map(|n| n.sample_id.as_str()))
             .collect();
         let series = series::group(names().filter(|(id, _)| !notes.contains(id)));
+        let (midi_numbered, series) = multisample::take_midi_numbered(series);
+        multisamples.extend(midi_numbered);
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch("DELETE FROM multisample_notes; DELETE FROM series_hits;")?;
         {

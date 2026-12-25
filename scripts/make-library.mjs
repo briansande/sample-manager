@@ -1,7 +1,7 @@
 // Write a small fake Library of tiny valid WAVs, laid out like the real one:
 // vendor / Pack / WAV / hit folders, a "- 16bit" sibling Pack holding Versions,
 // a "- Legacy" Pack, DAW-copy folders the skip list drops, non-WAV files, and a
-// Multisample and a few Series of numbered hits. Also exports makeCard, a fake M8 Card. For checking the running app; see docs/agents/running-the-app.md.
+// Multisample, one named by MIDI number, and a few Series of numbered hits. Also exports makeCard, a fake M8 Card. For checking the running app; see docs/agents/running-the-app.md.
 //
 //   node scripts/make-library.mjs <folder>
 
@@ -34,6 +34,8 @@ function wav({ bits, channels, rate }, frames = 8) {
 
 const NOTES = ["0_Square_ARP_C-2", "24_Square_ARP_C0", "60_Square_ARP_C3", "102_Square_ARP_F#6"];
 
+const MIDI_NUMBERS = Array.from({ length: 61 }, (_, i) => i + 24);
+
 const HITS = [..."AB"].flatMap((decay) => Array.from({ length: 12 }, (_, i) => `BD A 808 Decay ${decay} ${i + 1}`));
 
 /** Relative path -> file bytes. */
@@ -53,6 +55,9 @@ const FILES = {
   "Vendor/SID From Mars/WAV/Leads/Lead 01.wav": wav(MONO_16),
   "Vendor/SID From Mars/WAV/Bass/Sub 01.wav": wav(MONO_16),
   ...Object.fromEntries(NOTES.map((n) => [`Vendor/Synth From Mars/WAV/Instruments/Square/${n}.wav`, wav(STEREO_24)])),
+  ...Object.fromEntries(
+    MIDI_NUMBERS.map((n) => [`Vendor/Micro From Mars/WAV/MicroMoog 1/SFM-MicroMoog1-${n}.wav`, wav(STEREO_24)]),
+  ),
 };
 
 export function makeLibrary(root) {
