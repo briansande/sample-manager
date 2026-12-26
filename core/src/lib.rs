@@ -3,6 +3,7 @@
 
 mod auto_tagger;
 mod backup;
+mod bpm;
 mod card;
 mod card_namer;
 mod card_record;

@@ -130,6 +130,76 @@ fn card_names_are_short_pack_prefixes_plus_cleaned_names() {
 }
 
 #[test]
+fn a_loops_card_name_ends_in_its_bpm_only_while_it_is_a_loop() {
+    const LOOP: &str = "V/Lin Loops From Mars/WAV/03. Bass Drum/BD Sketch Lin Loops 120 Tape.wav";
+    const SAME_CUT: &str =
+        "V/Lin Loops From Mars/WAV/03. Bass Drum/BD Sketch Lin Loops 120 Tame.wav";
+    const NOW_A_LOOP: &str = "V/808 From Mars/WAV/Kicks/Kick 120 Dry.wav";
+    const NO_LOOP: &str = "V/Grooves From Mars/WAV/Loops/Tom 120 Dry.wav";
+    let all = [LOOP, SAME_CUT, NOW_A_LOOP, NO_LOOP];
+    let library = all.iter().fold(LibraryFixture::empty(), |lib, rel| {
+        lib.wav(rel, WavFormat::MONO_16)
+    });
+    let s = setup(library);
+    s.core
+        .set_sound_type(&only(NOW_A_LOOP), Some(SoundType::Loop))
+        .unwrap();
+    s.core
+        .set_sound_type(&only(NO_LOOP), Some(SoundType::Tom))
+        .unwrap();
+    s.core.add_to_crate(s.kit, &ids(&all)).unwrap();
+
+    let summary = s.core.upload(s.kit).unwrap();
+
+    let mut paths = card_paths(&summary);
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec![
+            "/LIB/Kit/LOOP/808 Kick Dry 120.wav",
+            "/LIB/Kit/LOOP/LinL BD Sketch 120-2.wav",
+            "/LIB/Kit/LOOP/LinL BD Sketch T 120.wav",
+            "/LIB/Kit/TOM/Grooves Tom 120 Dry.wav",
+        ]
+    );
+}
+
+#[test]
+fn a_loop_uploaded_before_card_names_ended_in_the_bpm_keeps_its_name_until_removed() {
+    const LOOP: &str = "V/Lin Loops From Mars/WAV/03. Bass Drum/BD Sketch Lin Loops 120 Tape.wav";
+    const OLD_PATH: &str = "/LIB/Kit/LOOP/LinL BD Sketch 120 T.wav";
+    let s = setup(LibraryFixture::empty().wav(LOOP, WavFormat::MONO_16));
+    std::fs::create_dir_all(s.card.root().join("LIB/Kit/LOOP")).unwrap();
+    std::fs::write(s.card.root().join(&OLD_PATH[1..]), b"old upload").unwrap();
+    let record = serde_json::json!({
+        "files": [{
+            "card_path": OLD_PATH,
+            "sample_id": LOOP,
+            "version_path": LOOP,
+            "size": 10,
+            "uploaded_at": 0,
+        }],
+    });
+    std::fs::write(
+        s.card.root().join("LIB/sample-library.json"),
+        record.to_string(),
+    )
+    .unwrap();
+    s.core.add_to_crate(s.kit, &ids(&[LOOP])).unwrap();
+
+    let again = s.core.upload(s.kit).unwrap();
+    assert_eq!(again.skipped, ids(&[LOOP]));
+    assert!(s.card.root().join(&OLD_PATH[1..]).is_file());
+
+    s.core.remove_from_card(&ids(&[OLD_PATH])).unwrap();
+    let summary = s.core.upload(s.kit).unwrap();
+    assert_eq!(
+        card_paths(&summary),
+        vec!["/LIB/Kit/LOOP/LinL BD Sketch T 120.wav"]
+    );
+}
+
+#[test]
 fn names_already_in_the_folder_get_a_numeric_suffix() {
     let s = setup(LibraryFixture::typical());
     let hand_placed = s.card.root().join("LIB/Kit/KICK/808 KICK 01.wav");

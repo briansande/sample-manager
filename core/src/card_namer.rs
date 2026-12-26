@@ -3,6 +3,7 @@
 //! a name on the Card is never recomputed (ADR 0001). It also names each Crate's
 //! folder.
 
+use crate::bpm;
 use crate::card_record::card_key;
 use crate::multisample;
 use std::collections::{HashMap, HashSet};
@@ -56,6 +57,16 @@ fn is_reserved(name: &str) -> bool {
     numbered || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&device.as_str())
 }
 
+/// What a Sample's Card name must end in, if anything.
+#[derive(Clone, Copy)]
+pub(crate) enum Kind<'a> {
+    /// A note of a Multisample: its note name.
+    Note(&'a str),
+    /// A LOOP: the BPM in its name, if it has one.
+    Loop,
+    Other,
+}
+
 /// The file names used in one Sound Type folder, and the claiming of new ones.
 #[derive(Default)]
 pub(crate) struct FolderNames {
@@ -73,13 +84,22 @@ impl FolderNames {
 
     /// The Card file name for a Sample: a short Pack prefix, then the Sample's
     /// cleaned name, then `.wav`. A name already used in the folder (any case)
-    /// gets a numeric suffix (`-2`, `-3`, …). A Multisample's note ends in
-    /// `note`, its note name, before any suffix.
-    pub fn claim(&mut self, pack: &str, sample_name: &str, note: Option<&str>) -> String {
-        // Text after a note is a take's number or random letters: left out.
-        let name = note.map_or(sample_name, |n| multisample::base_name(sample_name, n));
-        let stem = stem(pack, name, note);
-        let first = format!("{}.wav", shorten(&stem, STEM_MAX));
+    /// gets a numeric suffix (`-2`, `-3`, …), after what its `kind` ends in.
+    pub fn claim(&mut self, pack: &str, sample_name: &str, kind: Kind) -> String {
+        let (name, ending) = match kind {
+            // Text after a note is a take's number or random letters: left out.
+            Kind::Note(note) => (
+                multisample::base_name(sample_name, note).to_string(),
+                Some(note.to_string()),
+            ),
+            Kind::Loop => match bpm::in_name(sample_name) {
+                Some(named) => (named.rest, Some(named.bpm)),
+                None => (sample_name.to_string(), None),
+            },
+            Kind::Other => (sample_name.to_string(), None),
+        };
+        let stem = Stem::new(pack, &name, ending);
+        let first = format!("{}.wav", stem.shorten(STEM_MAX));
         if self.taken.insert(card_key(&first)) {
             return first;
         }
@@ -88,8 +108,8 @@ impl FolderNames {
             .expect("some suffix is free")
     }
 
-    fn claim_suffixed(&mut self, stem: &str, digits: u32) -> Option<String> {
-        let short = shorten(stem, STEM_MAX - 1 - digits as usize);
+    fn claim_suffixed(&mut self, stem: &Stem, digits: u32) -> Option<String> {
+        let short = stem.shorten(STEM_MAX - 1 - digits as usize);
         let next = self
             .next_suffix
             .entry((card_key(&short), digits))
@@ -105,27 +125,51 @@ impl FolderNames {
     }
 }
 
-/// The full, unshortened name: prefix plus the Sample's words, leaving out
-/// filler and words that repeat the Pack's (the prefix already says them), then
-/// `note` as it is written: split into words, `C-2` would read like `C2`.
-fn stem(pack: &str, sample_name: &str, note: Option<&str>) -> String {
-    let pack_words = strip_filler(words(pack));
-    let mut name_words: Vec<String> = strip_filler(words(sample_name))
-        .into_iter()
-        .filter(|w| !pack_words.iter().any(|p| p.eq_ignore_ascii_case(w)))
-        .collect();
-    if name_words.is_empty() && note.is_none() {
-        name_words = words(sample_name);
+/// A full, unshortened Card name before `.wav`.
+struct Stem {
+    head: String,
+    /// The word kept whole when the name is cut.
+    ending: Option<String>,
+}
+
+impl Stem {
+    /// The Pack prefix plus the Sample's words, leaving out filler and words
+    /// that repeat the Pack's (the prefix already says them), then `ending` as
+    /// it is written: split into words, the note `C-2` would read like `C2`.
+    /// Without an `ending`, a short numbered last word (`03`, `A#5`) is one, as
+    /// it is what tells similar Samples apart.
+    fn new(pack: &str, sample_name: &str, ending: Option<String>) -> Stem {
+        let pack_words = strip_filler(words(pack));
+        let mut name_words: Vec<String> = strip_filler(words(sample_name))
+            .into_iter()
+            .filter(|w| !pack_words.iter().any(|p| p.eq_ignore_ascii_case(w)))
+            .collect();
+        if name_words.is_empty() && ending.is_none() {
+            name_words = words(sample_name);
+        }
+        let mut parts: Vec<String> = pack_prefix(&pack_words)
+            .into_iter()
+            .chain(name_words)
+            .collect();
+        let numbered = |w: &String| w.len() <= 4 && w.chars().any(|c| c.is_ascii_digit());
+        let ending = ending.or_else(|| parts.pop_if(|w| numbered(w)));
+        if parts.is_empty() && ending.is_none() {
+            parts.push("Sample".to_string());
+        }
+        Stem {
+            head: parts.join(" "),
+            ending,
+        }
     }
-    let parts: Vec<String> = pack_prefix(&pack_words)
-        .into_iter()
-        .chain(name_words)
-        .chain(note.map(str::to_string))
-        .collect();
-    if parts.is_empty() {
-        "Sample".to_string()
-    } else {
-        parts.join(" ")
+
+    /// The name cut to `max` characters, before its ending if it has one.
+    fn shorten(&self, max: usize) -> String {
+        let cut = |max: usize| self.head[..max.min(self.head.len())].trim_end();
+        match &self.ending {
+            None => cut(max).to_string(),
+            Some(ending) if self.head.is_empty() => ending.clone(),
+            Some(ending) => format!("{} {ending}", cut(max - ending.len() - 1)),
+        }
     }
 }
 
@@ -196,22 +240,6 @@ fn strip_filler(words: Vec<String>) -> Vec<String> {
         }
     }
     out
-}
-
-/// `stem` cut to `max` characters. A short numbered last word (`03`, `A#5`,
-/// `120`) is what tells similar Samples apart, so it is kept and the middle is
-/// cut instead.
-fn shorten(stem: &str, max: usize) -> String {
-    if stem.len() <= max {
-        return stem.to_string();
-    }
-    let cut = |s: &str, n: usize| s[..n.min(s.len())].trim_end().to_string();
-    match stem.rsplit_once(' ') {
-        Some((head, tail)) if tail.len() <= 4 && tail.chars().any(|c| c.is_ascii_digit()) => {
-            format!("{} {tail}", cut(head, max - tail.len() - 1))
-        }
-        _ => cut(stem, max),
-    }
 }
 
 #[cfg(test)]
@@ -363,7 +391,9 @@ mod tests {
         for pack in REAL_PACK_GROUPS.into_iter().chain(["Juno106 Super Pads"]) {
             for name in ["Shimmering Glass Evolving Pad 03", "Kick"] {
                 let mut names = FolderNames::default();
-                let cards: Vec<String> = (0..12).map(|_| names.claim(pack, name, None)).collect();
+                let cards: Vec<String> = (0..12)
+                    .map(|_| names.claim(pack, name, Kind::Other))
+                    .collect();
                 for card in &cards {
                     let stem = card.strip_suffix(".wav").unwrap();
                     assert!(stem.len() <= 20, "{card:?} from {pack:?}");
@@ -375,9 +405,118 @@ mod tests {
             FolderNames::default().claim(
                 "MPC2000 Snacks From Mars",
                 "Shimmering Glass Pad 03",
-                None
+                Kind::Other
             ),
             "MPC2000S Shimmeri 03.wav"
         );
+    }
+
+    fn loop_name(pack: &str, name: &str) -> String {
+        FolderNames::default().claim(pack, name, Kind::Loop)
+    }
+
+    #[test]
+    fn a_loops_card_name_ends_in_the_bpm_in_its_name() {
+        for (pack, name, expected) in [
+            (
+                "Dr Bohm",
+                "Backbeat V1 Dr Bohm 105bpm",
+                "DrBohm Backbeat 105",
+            ),
+            ("Dr Bohm", "Polka Dr Bohm 100 bpm", "DrBohm Polka 100"),
+            (
+                "Lin Loops",
+                "BD Sketch Lin Loops 120 Tape",
+                "LinL BD Sketch T 120",
+            ),
+            ("Lin Loops", "HH Stop Lin Loops 105", "LinL HH Stop 105"),
+            (
+                "Ekko",
+                "12 Step Full A Ekko 6-8 100",
+                "Ekko 12 Step Ful 100",
+            ),
+            (
+                "Minipops Snacks",
+                "Bossa Reverse Minipops 75-5",
+                "MinipopS Bossa 75.5",
+            ),
+            (
+                "Essential WAV",
+                "Loop SYS100 01 124",
+                "EssentiW Loop SY 124",
+            ),
+            (
+                "Viscount",
+                "Disco 1 Full Viscount Perc 120",
+                "Viscount Disco 1 120",
+            ),
+            ("Mine", "120 BPM Break 03", "Mine Break 03 120"),
+            ("Mine", "Break 98bpm 120", "Mine Break 120 98"),
+            ("Mine", "Break 100 110", "Mine Break 100 110"),
+            ("Mine", "Slow 48bpm", "Mine Slow 48"),
+            ("Mine", "Break 92.5bpm", "Mine Break 92.5"),
+            ("Mine", "Break 120-2", "Mine Break 2 120"),
+        ] {
+            let expected = format!("{expected}.wav");
+            assert_eq!(loop_name(pack, name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_loops_bpm_is_in_its_card_name_once() {
+        for (pack, name, expected) in [
+            ("Mine", "Break 120 Clean 120bpm", "Mine Break Clean 120"),
+            ("Break 120", "Break 120", "Break120 120"),
+            ("Mine", "120", "Mine 120"),
+        ] {
+            let expected = format!("{expected}.wav");
+            assert_eq!(loop_name(pack, name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_no_bpm_does_not_move_to_the_end_of_a_loops_card_name() {
+        for (pack, name, expected) in [
+            ("CR78", "Enka_B_CR78 Dist", "CR78 Enka B Dist"),
+            ("Mine", "4Beat SK1 Dry", "Mine 4Beat SK1 Dry"),
+            ("Mine", "Disco MR10 Dry", "Mine Disco MR10 Dry"),
+            ("Mine", "Hat 909Loops Dry", "Mine Hat 909Loops Dr"),
+            ("Mine", "Loops_03_SVC150_G", "Mine Loops 03 SVC150"),
+            ("Mine", "Waltz 6-8 Dry", "Mine Waltz 6 8 Dry"),
+            ("Mine", "Hit 099 Dry", "Mine Hit 099 Dry"),
+            ("Mine", "Hit 201 Dry", "Mine Hit 201 Dry"),
+        ] {
+            let expected = format!("{expected}.wav");
+            assert_eq!(loop_name(pack, name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_avoids_a_clash_comes_after_the_bpm() {
+        let mut names = FolderNames::default();
+        let mut claim = || {
+            names.claim(
+                "Juno106 Super Pads",
+                "Shimmering Glass Break 120 Tape",
+                Kind::Loop,
+            )
+        };
+        assert_eq!(claim(), "Juno106SP Shimme 120.wav");
+        assert_eq!(claim(), "Juno106SP Shim 120-2.wav");
+        for _ in 3..100 {
+            claim();
+        }
+        assert_eq!(claim(), "Juno106SP Sh 120-100.wav");
+    }
+
+    #[test]
+    fn only_a_loop_has_its_bpm_moved_to_the_end() {
+        for (name, kind, expected) in [
+            ("Sweep 120 Tape", Kind::Other, "Mine Sweep 120 Tape.wav"),
+            ("Sweep 120 C3", Kind::Note("C3"), "Mine Sweep 120 C3.wav"),
+        ] {
+            let card = FolderNames::default().claim("Mine", name, kind);
+            assert_eq!(card, expected);
+        }
     }
 }

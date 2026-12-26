@@ -8,7 +8,7 @@
 //! a Sample the folder holds is skipped, and one recorded there but missing goes
 //! back to its recorded path.
 
-use crate::card_namer::{crate_folder_name, FolderNames};
+use crate::card_namer::{crate_folder_name, FolderNames, Kind};
 use crate::card_record::{
     card_key, is_record_file, on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER,
 };
@@ -558,7 +558,12 @@ impl CardNames {
     ) -> String {
         let folder = format!("/{MANAGED_FOLDER}/{crate_folder}/{}", sound_type.as_str());
         let names = self.folders.entry(card_key(&folder)).or_default();
-        let name = names.claim(&sample.pack, &sample.name, note);
+        let kind = match (note, sound_type) {
+            (Some(note), _) => Kind::Note(note),
+            (None, SoundType::Loop) => Kind::Loop,
+            (None, _) => Kind::Other,
+        };
+        let name = names.claim(&sample.pack, &sample.name, kind);
         format!("{folder}/{name}")
     }
 }

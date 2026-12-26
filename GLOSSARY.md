@@ -46,6 +46,10 @@ _Avoid_: Category, instrument, class
 One distinct sound in the Library, shown as a single row however many copies of it exist, or within the row of its Multisample or Series.
 _Avoid_: Sound, file, clip
 
+**BPM**:
+The speed of a LOOP, as its name says it: a number written with "bpm" (`105bpm`, `120 BPM`), or else the last separate whole number from 60 to 200. A number inside a word (`CR78`) or a time signature (`6-8`) is not one, and `75-5` is 75.5. The app never works it out from the audio.
+_Avoid_: Tempo, speed
+
 **Sample identity**:
 What names a Sample across Rescans: its Pack-group (the Pack's path with any format suffix like "- 16bit" removed) plus its relative path inside the Pack, e.g. `Samples From Mars/808 From Mars/Kicks/BD 01.wav`. Tags, Crates, checks, chosen Versions and Card records are all kept by it, so they survive Rescans.
 _Avoid_: Sample path, file path, key
@@ -121,7 +125,7 @@ The single folder on the Card that the app owns: `/LIB`, with one folder per Upl
 _Avoid_: Sync folder, output folder
 
 **Card name**:
-The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), before any number that avoids a clash. Decided once for each Crate's folder, at Upload.
+The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), and a loop's in the BPM in its name, if it has one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. Decided once for each Crate's folder, at Upload.
 _Avoid_: Short name, M8 name
 
 **Pack prefix**:
