@@ -21,6 +21,9 @@ const FOLDERS: [&str; 7] = [
     "FX",
 ];
 const PER_FOLDER: usize = 100;
+/// Packs whose loops have their BPM only in a folder, for about as many such
+/// loops as the real Library.
+const FOLDER_BPM_PACKS: usize = 4;
 /// Each Pack also holds one Multisample of this many notes.
 const NOTES: [&str; 12] = [
     "C2", "C#2", "D2", "D#2", "E2", "F2", "F#2", "G2", "G#2", "A2", "A#2", "B2",
@@ -50,9 +53,12 @@ fn a_filtered_page_of_150k_samples_comes_back_quickly() {
             threads.spawn(move || {
                 for pack in (first..PACKS).step_by(WRITERS) {
                     for folder in FOLDERS {
-                        let dir = library
+                        let mut dir = library
                             .path()
                             .join(format!("Vendor/Pack {pack:03} From Mars/WAV/{folder}"));
+                        if folder == "Loops" && pack < FOLDER_BPM_PACKS {
+                            dir.push("120 BPM");
+                        }
                         std::fs::create_dir_all(&dir).unwrap();
                         for n in 0..PER_FOLDER {
                             std::fs::write(dir.join(format!("Hit {n:03}a.wav")), bytes).unwrap();

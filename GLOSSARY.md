@@ -47,7 +47,7 @@ One distinct sound in the Library, shown as a single row however many copies of 
 _Avoid_: Sound, file, clip
 
 **BPM**:
-The speed of a LOOP, as its name says it: a number written with "bpm" (`105bpm`, `120 BPM`), or else the last separate whole number from 60 to 200. A number inside a word (`CR78`) or a time signature (`6-8`) is not one, and `75-5` is 75.5. The app never works it out from the audio.
+The speed of a LOOP, as its name or else a folder says it: a number written with "bpm" (`105bpm`, `120 BPM`), or else the last separate whole number from 60 to 200. A number inside a word (`CR78`) or a time signature (`6-8`) is not one, and `75-5` is 75.5. When the name says none, the nearest folder inside the Pack with a number written with "bpm" (`Drum Loops 120 BPM`) gives it, and the app shows it at the end of the Sample's name (`Enka_B_CR78 120`) while the Sample is a LOOP and not a note of a Multisample. The file, its Sample identity and its grouping in a Series keep the original name. The app never works it out from the audio.
 _Avoid_: Tempo, speed
 
 **Sample identity**:
@@ -125,7 +125,7 @@ The single folder on the Card that the app owns: `/LIB`, with one folder per Upl
 _Avoid_: Sync folder, output folder
 
 **Card name**:
-The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), and a loop's in the BPM in its name, if it has one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. Decided once for each Crate's folder, at Upload.
+The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), and a loop's in its BPM, if its name or folder says one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. Decided once for each Crate's folder, at Upload.
 _Avoid_: Short name, M8 name
 
 **Pack prefix**:

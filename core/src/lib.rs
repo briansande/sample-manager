@@ -138,7 +138,7 @@ pub struct SampleRow {
     /// The Sample's identity, stable across Rescans: its Pack-group plus its
     /// relative path inside the Pack, `/`-separated. Commands address a Sample by it.
     pub id: String,
-    /// File name without extension.
+    /// File name without extension, plus the BPM only its folder says for a LOOP.
     pub name: String,
     /// Library-relative path of the Sample's chosen Version, `/`-separated.
     pub path: String,
@@ -153,7 +153,7 @@ pub struct SampleRow {
 pub struct SampleDetail {
     /// The Sample's identity, as in [`SampleRow::id`].
     pub id: String,
-    /// File name without extension.
+    /// File name without extension, plus the BPM only its folder says for a LOOP.
     pub name: String,
     /// Name of the Pack the Sample belongs to.
     pub pack: String,
@@ -320,6 +320,9 @@ pub struct SoundTypeSummary {
     pub inferred_sound_type: Option<SoundType>,
     /// No override on any of them.
     pub is_auto: bool,
+    /// Whether a choice can change a shown name: one of them has a BPM only in
+    /// its folder, which is shown while it is a LOOP.
+    pub may_rename: bool,
 }
 
 /// One page of the Library query.
@@ -343,7 +346,7 @@ pub struct LibraryPage {
 pub struct LibraryRow {
     /// The Sample's identity, as in [`SampleRow::id`].
     pub id: String,
-    /// File name without extension.
+    /// File name without extension, plus the BPM only its folder says for a LOOP.
     pub name: String,
     /// Library-relative path of the Sample's chosen Version, `/`-separated.
     pub path: String,

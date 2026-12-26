@@ -1127,8 +1127,12 @@ detailSoundTypeEl.addEventListener("change", async () => {
   const soundType = detailSoundTypeEl.value || null;
   holdRows("change", true);
   try {
+    const moves =
+      sort?.column === "name" && (await invoke("sound_type_summary", { selection: scope })).may_rename;
     const changed = await invoke("set_sound_type", { selection: scope, soundType });
+    if (moves && !filtering()) await followMovedRows();
     await afterTagging();
+    if (moves && selected) scrollToRow(virtualIndex(selected));
     statusEl.textContent = `Set ${plural(changed, "Sample")} to ${soundType ?? "Auto"}`;
   } catch (err) {
     showSoundTypeSoon(); // back to what they still have

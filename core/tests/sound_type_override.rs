@@ -324,6 +324,7 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
             sound_type: Some(SoundType::Synth),
             inferred_sound_type: Some(SoundType::Synth),
             is_auto: true,
+            may_rename: false,
         }
     );
     assert_eq!(
@@ -333,6 +334,7 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
             sound_type: None,
             inferred_sound_type: None,
             is_auto: true,
+            may_rename: false,
         }
     );
 
@@ -345,6 +347,7 @@ fn the_picker_shows_the_sound_type_its_samples_share() {
             sound_type: Some(SoundType::Perc),
             inferred_sound_type: None,
             is_auto: false,
+            may_rename: false,
         }
     );
 

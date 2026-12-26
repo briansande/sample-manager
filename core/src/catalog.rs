@@ -8,7 +8,10 @@ pub(crate) use library_query::{
 };
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
-use crate::{multisample, series, CardChoice, Multisample, MultisampleNote, Result, SampleRow};
+use crate::{
+    bpm, multisample, series, CardChoice, Multisample, MultisampleNote, Result, SampleRow,
+};
+use library_query::SHOWN_NAME;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -43,13 +46,17 @@ pub(crate) struct ChosenSettings {
     pub audio_cache_limit: Option<u64>,
 }
 
-/// A Sample with its chosen Version: the user's choice while that file is still
-/// one of its Versions, otherwise the default (best) Version.
-const SAMPLE_ROW: &str = "SELECT s.id, s.name, COALESCE(v.path, s.default_path), s.pack,
-        s.version_count
-    FROM samples s
-    LEFT JOIN chosen_versions c ON c.sample_id = s.id
-    LEFT JOIN versions v ON v.path = c.path AND v.sample_id = s.id";
+/// A query for Samples with their chosen Versions: the user's choice while that
+/// file is still one of its Versions, otherwise the default (best) Version.
+fn sample_rows(which: &str) -> String {
+    format!(
+        "SELECT s.id, {SHOWN_NAME}, COALESCE(v.path, s.default_path), s.pack, s.version_count
+         FROM samples s
+         LEFT JOIN chosen_versions c ON c.sample_id = s.id
+         LEFT JOIN versions v ON v.path = c.path AND v.sample_id = s.id
+         {which}"
+    )
+}
 
 fn sample_row(r: &rusqlite::Row) -> rusqlite::Result<SampleRow> {
     Ok(SampleRow {
@@ -75,21 +82,27 @@ pub struct Catalog {
     ordering: RefCell<Option<library_query::Ordering>>,
 }
 
-/// Give a Catalog made before `default_size` that column and its index, without
-/// needing a Rescan.
+/// Give a Catalog made before `default_size` or `folder_bpm` that column, and
+/// its index, without needing a Rescan.
 fn upgrade_samples_table(conn: &Connection) -> rusqlite::Result<()> {
-    let known: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('samples') WHERE name = 'default_size')",
-        [],
-        |r| r.get(0),
-    )?;
+    let has_column = |name: &str| -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('samples') WHERE name = ?1)",
+            [name],
+            |r| r.get(0),
+        )
+    };
     let tx = conn.unchecked_transaction()?;
-    if !known {
+    if !has_column("default_size")? {
         tx.execute_batch(
             "ALTER TABLE samples ADD COLUMN default_size INTEGER NOT NULL DEFAULT 0;
              UPDATE samples SET default_size =
                 (SELECT file_size FROM versions WHERE path = samples.default_path);",
         )?;
+    }
+    if !has_column("folder_bpm")? {
+        tx.execute_batch("ALTER TABLE samples ADD COLUMN folder_bpm TEXT;")?;
+        fill_folder_bpms(&tx)?;
     }
     tx.execute_batch(
         "DROP INDEX IF EXISTS samples_by_list_key;
@@ -97,6 +110,20 @@ fn upgrade_samples_table(conn: &Connection) -> rusqlite::Result<()> {
             ON samples (list_key, id, default_size);",
     )?;
     tx.commit()
+}
+
+fn fill_folder_bpms(conn: &Connection) -> rusqlite::Result<()> {
+    let mut update = conn.prepare("UPDATE samples SET folder_bpm = ?2 WHERE id = ?1")?;
+    let samples = conn
+        .prepare("SELECT id, pack_group, name FROM samples WHERE id LIKE '%bpm%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+    for (id, pack_group, name) in samples {
+        if let Some(bpm) = bpm::only_in_folders(&id, &pack_group, &name) {
+            update.execute([id, bpm])?;
+        }
+    }
+    Ok(())
 }
 
 /// Schema version of the scan results. Scan results can always be rebuilt by a
@@ -129,6 +156,8 @@ impl Catalog {
                 -- Bytes of the Version at default_path, here so that sorting
                 -- by Size needs no lookup per Sample.
                 default_size  INTEGER NOT NULL DEFAULT 0,
+                -- The BPM a folder says and the name does not.
+                folder_bpm    TEXT,
                 -- Where the Sample sits in the Library list: its own id, or
                 -- for a Multisample's note or a Series' hit the id of that
                 -- group, so a group is one entry (set by regroup_samples).
@@ -194,8 +223,8 @@ impl Catalog {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             let mut insert_sample = tx.prepare(
-                "INSERT INTO samples (id, name, pack, pack_group, default_path, version_count, list_key, default_size)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?1, ?7)",
+                "INSERT INTO samples (id, name, pack, pack_group, default_path, version_count, list_key, default_size, folder_bpm)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?1, ?7, ?8)",
             )?;
             let mut insert_version = tx.prepare(
                 "INSERT INTO versions (path, sample_id, pack, file_size, rank)
@@ -209,7 +238,8 @@ impl Catalog {
                     sample.pack_group,
                     sample.versions[0].path,
                     sample.versions.len(),
-                    sample.versions[0].file_size
+                    sample.versions[0].file_size,
+                    bpm::only_in_folders(&sample.id, &sample.pack_group, &sample.name)
                 ])?;
                 for (rank, version) in sample.versions.iter().enumerate() {
                     insert_version.execute(params![
@@ -263,7 +293,7 @@ impl Catalog {
     }
 
     pub fn samples(&self) -> Result<Vec<SampleRow>> {
-        let mut stmt = self.conn.prepare(&format!("{SAMPLE_ROW} ORDER BY s.id"))?;
+        let mut stmt = self.conn.prepare(&sample_rows("ORDER BY s.id"))?;
         let rows = stmt
             .query_map([], sample_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -274,7 +304,7 @@ impl Catalog {
     pub fn sample(&self, id: &str) -> Result<Option<SampleRow>> {
         Ok(self
             .conn
-            .prepare_cached(&format!("{SAMPLE_ROW} WHERE s.id = ?1"))?
+            .prepare_cached(&sample_rows("WHERE s.id = ?1"))?
             .query_row([id], sample_row)
             .optional()?)
     }

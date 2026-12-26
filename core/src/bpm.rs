@@ -1,5 +1,6 @@
 //! Reading a loop's BPM from its name (`Backbeat V1 Dr Bohm 105bpm`,
-//! `BD Sketch Lin Loops 120 Tape`).
+//! `BD Sketch Lin Loops 120 Tape`), or else from its folders
+//! (`Drum Loops 120 BPM`).
 
 use std::ops::{Range, RangeInclusive};
 
@@ -36,6 +37,18 @@ pub(crate) fn in_name(name: &str) -> Option<NamedBpm> {
         bpm: found.bpm.clone(),
         rest,
     })
+}
+
+/// The BPM the folders of the Sample `id` inside its Pack-group say and its
+/// `name` does not: the nearest one written with "bpm".
+pub(crate) fn only_in_folders(id: &str, pack_group: &str, name: &str) -> Option<String> {
+    let in_pack = id.strip_prefix(pack_group).unwrap_or(id);
+    let (folders, _) = in_pack.rsplit_once('/')?;
+    let bpm = folders.rsplit('/').find_map(|folder| {
+        let written = mentions(folder).into_iter().rfind(|m| m.written)?;
+        Some(written.bpm)
+    })?;
+    in_name(name).is_none().then_some(bpm)
 }
 
 fn mentions(name: &str) -> Vec<Mention> {

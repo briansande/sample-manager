@@ -149,6 +149,16 @@ const SOUND_TYPES: &str = "
 const SOUND_TYPE: &str = "COALESCE(o.sound_type, st.sound_type, 'OTHER')";
 const INFERRED: &str = "COALESCE(st.sound_type, 'OTHER')";
 
+/// The name the app shows for Sample `s`: its file's, with the BPM only a folder
+/// says added while the Sample is a LOOP and no note of a Multisample. Few
+/// Samples have such a BPM, so the lookups cost little over the whole Library.
+pub(super) const SHOWN_NAME: &str = "CASE WHEN s.folder_bpm IS NOT NULL
+    AND 'LOOP' = COALESCE(
+        (SELECT sound_type FROM sound_type_overrides WHERE sample_id = s.id),
+        (SELECT sound_type FROM sound_types WHERE sample_id = s.id))
+    AND NOT EXISTS (SELECT 1 FROM multisample_notes WHERE sample_id = s.id)
+    THEN s.name || ' ' || s.folder_bpm ELSE s.name END";
+
 /// True when Sample `s` has the Sound Type given twice as parameters. Driven
 /// by the Sound Type indexes rather than joined row by row.
 const HAS_SOUND_TYPE: &str = "s.id IN (
@@ -340,10 +350,11 @@ impl Catalog {
     fn compute_sorted_rows(&self, query: &LibraryQuery, sort: LibrarySort) -> Result<Vec<i64>> {
         let (value, joins) = match sort.column {
             SortColumn::Name => (
-                "CASE WHEN s.id = s.list_key THEN s.name ELSE COALESCE(
+                format!(
+                    "CASE WHEN s.id = s.list_key THEN {SHOWN_NAME} ELSE COALESCE(
                     (SELECT multisample_name FROM multisample_notes WHERE sample_id = s.id),
                     (SELECT series_name FROM series_hits WHERE sample_id = s.id)) END"
-                    .to_string(),
+                ),
                 String::new(),
             ),
             SortColumn::Pack => ("s.pack".to_string(), String::new()),
@@ -648,7 +659,7 @@ impl Catalog {
     /// One Sample as the Library view lists it.
     fn library_row(&self, id: &str) -> Result<LibraryRow> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT s.id, s.name, COALESCE(v.path, s.default_path), s.pack, s.version_count,
+            "SELECT s.id, {SHOWN_NAME}, COALESCE(v.path, s.default_path), s.pack, s.version_count,
                 {SOUND_TYPE}, n.note, {SIZE}
              FROM samples s {CHOSEN_VERSION} {SOUND_TYPES}
              LEFT JOIN multisample_notes n ON n.sample_id = s.id
@@ -720,7 +731,7 @@ impl Catalog {
         Ok(self.conn.query_row(
             &format!(
                 "SELECT COUNT(*), COUNT(o.sound_type), MIN({SOUND_TYPE}), MAX({SOUND_TYPE}),
-                    MIN({INFERRED}), MAX({INFERRED})
+                    MIN({INFERRED}), MAX({INFERRED}), COUNT(s.folder_bpm)
                  FROM samples s {SOUND_TYPES} WHERE {covered}"
             ),
             params_from_iter(values.iter()),
@@ -730,6 +741,7 @@ impl Catalog {
                     is_auto: r.get::<_, i64>(1)? == 0,
                     sound_type: shared(r.get(2)?, r.get(3)?),
                     inferred_sound_type: shared(r.get(4)?, r.get(5)?),
+                    may_rename: r.get::<_, i64>(6)? > 0,
                 })
             },
         )?)
