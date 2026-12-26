@@ -4,7 +4,7 @@
 
 use std::ops::{Range, RangeInclusive};
 
-/// The speeds a number written without "bpm" is taken for.
+/// The BPMs a number written without "bpm" is taken for.
 const LIKELY: RangeInclusive<f64> = 60.0..=200.0;
 
 pub(crate) struct NamedBpm {
@@ -22,7 +22,7 @@ struct Mention {
 }
 
 /// The BPM in a Sample's name: the last number written with "bpm", else the last
-/// separate number that is a likely speed.
+/// separate number that is a likely BPM.
 pub(crate) fn in_name(name: &str) -> Option<NamedBpm> {
     let mentions = mentions(name);
     let found = mentions
@@ -56,36 +56,38 @@ fn mentions(name: &str) -> Vec<Mention> {
     let mut found = Vec::new();
     let mut i = 0;
     while i < words.len() {
-        let start = words[i].start;
-        let (mut number, mut written) = split_bpm(&name[words[i].clone()]);
-        let mut bpm = number.to_string();
-        let mut last = i;
-        if !written && is_speed(number) {
-            if let Some(next) = words.get(i + 1) {
-                let separator = &name[words[i].end..next.start];
-                let (fraction, fraction_written) = split_bpm(&name[next.clone()]);
-                if is_fraction(separator, fraction) {
-                    bpm = format!("{number}.{fraction}");
-                    (number, written, last) = (&bpm, fraction_written, i + 1);
-                }
+        match mention_at_start(name, &words[i..]) {
+            Some((mention, length)) => {
+                found.push(mention);
+                i += length;
             }
+            None => i += 1,
         }
-        let next_word = words.get(last + 1).map(|w| &name[w.clone()]);
-        if !written && next_word.is_some_and(|w| w.eq_ignore_ascii_case("bpm")) {
-            (written, last) = (true, last + 1);
-        }
-        let speed = is_speed(number.split('.').next().unwrap_or_default());
-        if speed && (written || number.parse().is_ok_and(|n| LIKELY.contains(&n))) {
-            found.push(Mention {
-                bpm,
-                written,
-                at: start..words[last].end,
-            });
-            i = last;
-        }
-        i += 1;
     }
     found
+}
+
+/// The mention that begins with the first of `words`, and how many of them it takes.
+fn mention_at_start(name: &str, words: &[Range<usize>]) -> Option<(Mention, usize)> {
+    let word = |i: usize| words.get(i).map(|w| split_bpm(&name[w.clone()]));
+    let (whole, written) = word(0)?;
+    if !is_whole_bpm(whole) {
+        return None;
+    }
+    let fraction = word(1)
+        .filter(|(digits, _)| !written && is_fraction(&name[words[0].end..words[1].start], digits));
+    let (bpm, written, length) = match fraction {
+        Some((digits, written)) => (format!("{whole}.{digits}"), written, 2),
+        None => (whole.to_string(), written, 1),
+    };
+    let bpm_follows = !written && word(length) == Some(("", true));
+    let written = written || bpm_follows;
+    let length = length + usize::from(bpm_follows);
+    if !written && !bpm.parse().is_ok_and(|n| LIKELY.contains(&n)) {
+        return None;
+    }
+    let at = words[0].start..words[length - 1].end;
+    Some((Mention { bpm, written, at }, length))
 }
 
 fn word_spans(name: &str) -> Vec<Range<usize>> {
@@ -111,7 +113,7 @@ fn split_bpm(word: &str) -> (&str, bool) {
 }
 
 /// Two or three digits, with no zero before them as a hit's number may have.
-fn is_speed(number: &str) -> bool {
+fn is_whole_bpm(number: &str) -> bool {
     matches!(number.len(), 2..=3) && is_digits(number) && !number.starts_with('0')
 }
 

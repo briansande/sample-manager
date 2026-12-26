@@ -8,13 +8,13 @@
 //! a Sample the folder holds is skipped, and one recorded there but missing goes
 //! back to its recorded path.
 
-use crate::card_namer::{crate_folder_name, FolderNames, Kind};
+use crate::card_namer::{crate_folder_name, Ending, FolderNames};
 use crate::card_record::{
     card_key, is_record_file, on_card, CardRecord, RecordWriter, RecordedFile, MANAGED_FOLDER,
 };
 use crate::card_view::managed_files;
 use crate::crates::{fix_folders, folders_in_use, name_and_folder, release_new_folders};
-use crate::{Core, CrateSample, Error, Result, SampleRow, SoundType};
+use crate::{Core, CrateSample, Error, Result, SoundType};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -362,9 +362,18 @@ impl Core {
                 Some(missing) => missing.card_path.clone(),
                 None => {
                     let (inferred, chosen) = self.catalog.sound_type_choice(&id)?;
+                    let sound_type = chosen.unwrap_or(inferred);
                     let note = self.catalog.note_name(&id)?;
+                    let (name, folder_bpm) = self.catalog.original_name(&id)?;
+                    let ending = match (&note, sound_type) {
+                        (Some(note), _) => Ending::Note(note),
+                        (None, SoundType::Loop) => Ending::Bpm {
+                            in_folder: folder_bpm.as_deref(),
+                        },
+                        (None, _) => Ending::AsNamed,
+                    };
                     let names = &mut planning.names;
-                    names.claim(&folder, chosen.unwrap_or(inferred), &row, note.as_deref())
+                    names.claim(&folder, sound_type, &row.pack, &name, ending)
                 }
             };
             planning.sources.push(self.original_path(&row.path)?);
@@ -548,22 +557,18 @@ impl CardNames {
         CardNames { folders }
     }
 
-    /// A free Card path in a Crate's folder for `sound_type`, claimed for `sample`.
+    /// A free Card path in a Crate's folder for `sound_type`, claimed for a Sample.
     fn claim(
         &mut self,
         crate_folder: &str,
         sound_type: SoundType,
-        sample: &SampleRow,
-        note: Option<&str>,
+        pack: &str,
+        sample_name: &str,
+        ending: Ending,
     ) -> String {
         let folder = format!("/{MANAGED_FOLDER}/{crate_folder}/{}", sound_type.as_str());
         let names = self.folders.entry(card_key(&folder)).or_default();
-        let kind = match (note, sound_type) {
-            (Some(note), _) => Kind::Note(note),
-            (None, SoundType::Loop) => Kind::Loop,
-            (None, _) => Kind::Other,
-        };
-        let name = names.claim(&sample.pack, &sample.name, kind);
+        let name = names.claim(pack, sample_name, ending);
         format!("{folder}/{name}")
     }
 }

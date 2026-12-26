@@ -3,7 +3,11 @@
 
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, LibraryRow, LibrarySort, SortColumn, SoundType};
+use sample_library_core::{
+    CardFileState, Core, LibraryQuery, LibraryRow, LibrarySort, SortColumn, SoundType, Tag,
+    TagSource, TagTarget,
+};
+use std::collections::HashMap;
 use support::{only, scanned, tree_hash, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 
 const MARS: &str = "Samples From Mars";
@@ -169,29 +173,60 @@ fn a_multisamples_notes_keep_their_names_as_loops() {
     assert_eq!(core.get_sample_detail(&c3).unwrap().name, "Riff C3");
 }
 
-#[test]
-fn an_uploaded_loops_card_name_ends_in_its_folders_bpm() {
-    const SAME_CUT: &str = "CR78 From Mars/WAV/Drum Loops 120 BPM/Dirty/B/Enka_B_CR78.wav";
-    let all = [CR78, SAME_CUT, SK1, SYS100M, MODULAR, LIN, NO_BPM];
-    let library = library(&all);
-    let library_before = tree_hash(library.root());
+fn card_plugged_in() -> (CardFixture, FakeDrives) {
     let card = CardFixture::used();
     let drives = FakeDrives::default();
     drives.mount("M8", "M8", card.root(), GB);
+    (card, drives)
+}
+
+/// The Card name each Sample gets when they are Uploaded together, by identity.
+fn uploaded_card_names(library: &LibraryFixture, paths: &[&str]) -> HashMap<String, String> {
+    let (_card, drives) = card_plugged_in();
     let data = tempfile::tempdir().unwrap();
     let core = Core::open_with_drives(data.path(), Box::new(drives)).unwrap();
     core.set_library_root(library.root()).unwrap();
     core.rescan().unwrap();
     core.choose_card("M8").unwrap();
     let kit = core.create_crate("Kit").unwrap().id;
-    core.add_to_crate(kit, &all.map(id)).unwrap();
+    let ids: Vec<String> = paths.iter().map(|path| id(path)).collect();
+    core.add_to_crate(kit, &ids).unwrap();
+    let added = core.upload(kit).unwrap().added;
+    added
+        .into_iter()
+        .map(|f| {
+            let name = f.card_path.rsplit('/').next().unwrap().to_string();
+            (f.sample_id, name)
+        })
+        .collect()
+}
 
-    let summary = core.upload(kit).unwrap();
+#[test]
+fn a_folders_bpm_that_a_bare_number_would_not_be_taken_for_still_ends_the_card_name() {
+    for (path, expected) in [
+        ("Mine/WAV/Loops 48 BPM/Beat.wav", "Mine Beat 48.wav"),
+        ("Mine/WAV/Loops 48.5 BPM/Beat.wav", "Mine Beat 48.5.wav"),
+        ("Unit 48/WAV/Loops 48 BPM/Beat.wav", "Unit48 Beat 48.wav"),
+        (
+            "Mine/WAV/Loops 48.5 BPM/A Very Long Name For Beat 03.wav",
+            "Mine A Very Lon 48.5.wav",
+        ),
+    ] {
+        let card_names = uploaded_card_names(&library(&[path]), &[path]);
+        assert_eq!(card_names[&id(path)], expected, "{path}");
+    }
+}
 
-    let card_name = |path: &str| {
-        let added = summary.added.iter().find(|f| f.sample_id == id(path));
-        added.unwrap().card_path.rsplit('/').next().unwrap()
-    };
+#[test]
+fn an_uploaded_loops_card_name_ends_in_its_folders_bpm() {
+    const SAME_CUT: &str = "CR78 From Mars/WAV/Drum Loops 120 BPM/Dirty/B/Enka_B_CR78.wav";
+    let all = [CR78, SAME_CUT, SK1, SYS100M, MODULAR, LIN, NO_BPM];
+    let library = library(&all);
+    let library_before = tree_hash(library.root());
+
+    let card_names = uploaded_card_names(&library, &all);
+
+    let card_name = |path: &str| card_names[&id(path)].as_str();
     assert_eq!(card_name(CR78), "CR78 Enka B 120.wav");
     assert_eq!(card_name(SAME_CUT), "CR78 Enka B 120-2.wav");
     assert_eq!(card_name(SK1), "SK1 4Beat 120.wav");
@@ -204,18 +239,42 @@ fn an_uploaded_loops_card_name_ends_in_its_folders_bpm() {
 
 #[test]
 fn a_catalog_from_before_shows_the_folders_bpm_without_a_rescan_and_keeps_every_choice() {
+    const OLD_PATH: &str = "/LIB/Kit/LOOP/CR78 Enka B CR78.wav";
     let library = library(&[CR78, SK1]);
     let (data, core) = scanned(&library);
     let kit = core.create_crate("Kit").unwrap().id;
     core.add_to_crate(kit, &[id(CR78)]).unwrap();
     core.check_samples(&[id(CR78)]).unwrap();
+    let tagged = TagTarget::Samples {
+        ids: vec![id(CR78)],
+    };
+    core.add_user_tag("techno", &tagged).unwrap();
+    core.set_sound_type(&only(&id(SK1)), Some(SoundType::Kick))
+        .unwrap();
     drop(core);
+    let (card, drives) = card_plugged_in();
+    std::fs::create_dir_all(card.root().join("LIB/Kit/LOOP")).unwrap();
+    std::fs::write(card.root().join(&OLD_PATH[1..]), b"old upload").unwrap();
+    let record = serde_json::json!({
+        "files": [{
+            "card_path": OLD_PATH,
+            "sample_id": id(CR78),
+            "version_path": id(CR78),
+            "size": 10,
+            "uploaded_at": 0,
+        }],
+    });
+    std::fs::write(
+        card.root().join("LIB/sample-library.json"),
+        record.to_string(),
+    )
+    .unwrap();
     rusqlite::Connection::open(data.path().join("catalog.sqlite"))
         .unwrap()
         .execute_batch("ALTER TABLE samples DROP COLUMN folder_bpm;")
         .unwrap();
 
-    let core = Core::open(data.path()).unwrap();
+    let core = Core::open_with_drives(data.path(), Box::new(drives)).unwrap();
 
     assert_eq!(shown_name(&core, CR78), "Enka_B_CR78 120");
     core.rescan().unwrap();
@@ -227,4 +286,19 @@ fn a_catalog_from_before_shows_the_folders_bpm_without_a_rescan_and_keeps_every_
     };
     let rows = core.query_library(&in_crate).unwrap().rows;
     assert_eq!(names(&rows), ["Enka_B_CR78 120"]);
+    let user_tag = Tag {
+        name: "techno".into(),
+        source: TagSource::User,
+    };
+    assert!(rows[0].tags.contains(&user_tag));
+    let kick = core.get_sample_detail(&id(SK1)).unwrap();
+    assert_eq!(kick.sound_type_override, Some(SoundType::Kick));
+    assert_eq!(kick.name, "4Beat SK1");
+    core.choose_card("M8").unwrap();
+    assert_eq!(core.upload(kit).unwrap().skipped, [id(CR78)]);
+    let on_card = core.card_contents().unwrap().managed;
+    let file = &on_card[0].folders[0].files[0];
+    assert_eq!(file.card_path, OLD_PATH);
+    assert_eq!(file.sample_id, Some(id(CR78)));
+    assert_eq!(file.state, CardFileState::Present);
 }

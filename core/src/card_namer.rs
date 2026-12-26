@@ -59,12 +59,13 @@ fn is_reserved(name: &str) -> bool {
 
 /// What a Sample's Card name must end in, if anything.
 #[derive(Clone, Copy)]
-pub(crate) enum Kind<'a> {
+pub(crate) enum Ending<'a> {
     /// A note of a Multisample: its note name.
     Note(&'a str),
-    /// A LOOP: the BPM in its name, if it has one.
-    Loop,
-    Other,
+    /// A LOOP: the BPM in its name, else the one only its folder says, if any.
+    Bpm { in_folder: Option<&'a str> },
+    /// Any other Sample: nothing its name does not.
+    AsNamed,
 }
 
 /// The file names used in one Sound Type folder, and the claiming of new ones.
@@ -84,19 +85,19 @@ impl FolderNames {
 
     /// The Card file name for a Sample: a short Pack prefix, then the Sample's
     /// cleaned name, then `.wav`. A name already used in the folder (any case)
-    /// gets a numeric suffix (`-2`, `-3`, …), after what its `kind` ends in.
-    pub fn claim(&mut self, pack: &str, sample_name: &str, kind: Kind) -> String {
-        let (name, ending) = match kind {
+    /// gets a numeric suffix (`-2`, `-3`, …), after its `ending`.
+    pub fn claim(&mut self, pack: &str, sample_name: &str, ending: Ending) -> String {
+        let (name, ending) = match ending {
             // Text after a note is a take's number or random letters: left out.
-            Kind::Note(note) => (
+            Ending::Note(note) => (
                 multisample::base_name(sample_name, note).to_string(),
                 Some(note.to_string()),
             ),
-            Kind::Loop => match bpm::in_name(sample_name) {
+            Ending::Bpm { in_folder } => match bpm::in_name(sample_name) {
                 Some(named) => (named.rest, Some(named.bpm)),
-                None => (sample_name.to_string(), None),
+                None => (sample_name.to_string(), in_folder.map(str::to_string)),
             },
-            Kind::Other => (sample_name.to_string(), None),
+            Ending::AsNamed => (sample_name.to_string(), None),
         };
         let stem = Stem::new(pack, &name, ending);
         let first = format!("{}.wav", stem.shorten(STEM_MAX));
@@ -392,7 +393,7 @@ mod tests {
             for name in ["Shimmering Glass Evolving Pad 03", "Kick"] {
                 let mut names = FolderNames::default();
                 let cards: Vec<String> = (0..12)
-                    .map(|_| names.claim(pack, name, Kind::Other))
+                    .map(|_| names.claim(pack, name, Ending::AsNamed))
                     .collect();
                 for card in &cards {
                     let stem = card.strip_suffix(".wav").unwrap();
@@ -405,14 +406,14 @@ mod tests {
             FolderNames::default().claim(
                 "MPC2000 Snacks From Mars",
                 "Shimmering Glass Pad 03",
-                Kind::Other
+                Ending::AsNamed
             ),
             "MPC2000S Shimmeri 03.wav"
         );
     }
 
     fn loop_name(pack: &str, name: &str) -> String {
-        FolderNames::default().claim(pack, name, Kind::Loop)
+        FolderNames::default().claim(pack, name, Ending::Bpm { in_folder: None })
     }
 
     #[test]
@@ -498,7 +499,7 @@ mod tests {
             names.claim(
                 "Juno106 Super Pads",
                 "Shimmering Glass Break 120 Tape",
-                Kind::Loop,
+                Ending::Bpm { in_folder: None },
             )
         };
         assert_eq!(claim(), "Juno106SP Shimme 120.wav");
@@ -511,11 +512,11 @@ mod tests {
 
     #[test]
     fn only_a_loop_has_its_bpm_moved_to_the_end() {
-        for (name, kind, expected) in [
-            ("Sweep 120 Tape", Kind::Other, "Mine Sweep 120 Tape.wav"),
-            ("Sweep 120 C3", Kind::Note("C3"), "Mine Sweep 120 C3.wav"),
+        for (name, ending, expected) in [
+            ("Sweep 120 Tape", Ending::AsNamed, "Mine Sweep 120 Tape.wav"),
+            ("Sweep 120 C3", Ending::Note("C3"), "Mine Sweep 120 C3.wav"),
         ] {
-            let card = FolderNames::default().claim("Mine", name, kind);
+            let card = FolderNames::default().claim("Mine", name, ending);
             assert_eq!(card, expected);
         }
     }

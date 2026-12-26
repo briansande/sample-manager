@@ -309,6 +309,14 @@ impl Catalog {
             .optional()?)
     }
 
+    /// A Sample's name as its file has it, and the BPM only its folder says.
+    pub fn original_name(&self, id: &str) -> Result<(String, Option<String>)> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT name, folder_bpm FROM samples WHERE id = ?1")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     /// The note name of a Sample that is a note of a Multisample.
     pub fn note_name(&self, id: &str) -> Result<Option<String>> {
         Ok(self

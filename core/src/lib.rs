@@ -138,7 +138,9 @@ pub struct SampleRow {
     /// The Sample's identity, stable across Rescans: its Pack-group plus its
     /// relative path inside the Pack, `/`-separated. Commands address a Sample by it.
     pub id: String,
-    /// File name without extension, plus the BPM only its folder says for a LOOP.
+    /// The name the app shows: the file name without extension, plus the BPM
+    /// only its folder says while the Sample is a LOOP and not a note of a
+    /// Multisample.
     pub name: String,
     /// Library-relative path of the Sample's chosen Version, `/`-separated.
     pub path: String,
@@ -153,7 +155,7 @@ pub struct SampleRow {
 pub struct SampleDetail {
     /// The Sample's identity, as in [`SampleRow::id`].
     pub id: String,
-    /// File name without extension, plus the BPM only its folder says for a LOOP.
+    /// As in [`SampleRow::name`].
     pub name: String,
     /// Name of the Pack the Sample belongs to.
     pub pack: String,
@@ -346,7 +348,7 @@ pub struct LibraryPage {
 pub struct LibraryRow {
     /// The Sample's identity, as in [`SampleRow::id`].
     pub id: String,
-    /// File name without extension, plus the BPM only its folder says for a LOOP.
+    /// As in [`SampleRow::name`].
     pub name: String,
     /// Library-relative path of the Sample's chosen Version, `/`-separated.
     pub path: String,
