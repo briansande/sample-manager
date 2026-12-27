@@ -16,7 +16,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **Packs at a glance.** The Pack view shows every Pack as a card. **Add to Crate…** puts a whole Pack into a new or existing Crate, leaving out any Sound Types you don't want. You can also Check a whole Pack with one click, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.
 - **Upload to the M8.** A Crate's Samples are copied into `/LIB/<Crate>/<SOUND TYPE>/` on the Card, under short names that start with a Pack prefix (e.g. `DustyD Kick 01.wav`). Once a Crate has files on the Card it keeps its folder there, even if you rename it. Each Crate's folder is complete by itself, so a Sample in two Crates is copied into both. Upload only ever adds. A file's place on the Card is fixed once it is there, so M8 songs that use it keep working. Upload one Crate, or all of them at once. A running Upload can be cancelled; Uploading again copies the rest.
-- **See what is on the Card.** The Card view reads the Card fresh and shows each Crate's folder and where each file in it came from. It flags files that were deleted on the M8 (*missing*), put there by hand (*unrecognised*), or whose Sample you have since taken out of the Crate (*No longer in this Crate*).
+- **See what is on the Card.** The Card view reads the Card fresh and shows one row for each Crate's folder, with its number of files and size. Expand a row to see its files and where each came from. It flags files that were deleted on the M8 (*missing*), put there by hand (*unrecognised*), or whose Sample you have since taken out of the Crate (*No longer in this Crate*).
 - **Backups of your own work.** Your Tags, Crates, Checks and other choices are saved to a small file in `Documents\Sample Library Backups`, automatically at most once a day when you open the app and something has changed, or whenever you press **Back up now**. **Restore…** puts one back.
 - **Import from a script or agent.** An Import file (JSON) can tag Samples and build Crates in bulk. See [docs/import-format.md](docs/import-format.md).
 
@@ -40,7 +40,7 @@ Shift-click, Ctrl-click, Shift+Up/Down or Ctrl+A highlight several rows. Right-c
 
 ### The Card view
 
-![The M8 Card view: each Crate's folder with its Sound Type folders and files, each file with its Library origin, plus an old folder no Crate has, holding one unrecognised and one missing file](docs/images/card.png)
+![The M8 Card view: one row for each Crate's folder with its number of files and size. Techno Kit is expanded to its Sound Type folders and files, each file with its Library origin; an old folder no Crate has says it holds one missing and one unrecognised file](docs/images/card.png)
 
 Remove from here is the only way the app takes anything off the Card. It asks first. Check single files, a whole Crate's folder, or every file no longer in its Crate; a copy of the same Sample in another Crate's folder stays.
 
@@ -51,7 +51,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | Up / Down | Move through the list and play |
 | Space | Replay or stop |
 | C | Check or Uncheck the playing row (for a Multisample's row, its Cs from C1 to C5; for a Series' row, its hits) |
-| Right / Left | Expand or collapse a Multisample or Series |
+| Right / Left | Expand or collapse a Multisample or Series, or the focused Crate folder in the Card view (Tab reaches it; Enter works too) |
 | Shift+Up / Shift+Down | Extend the highlight |
 | Enter | Open the highlighted Pack (in the Pack view) |
 | Ctrl+A | Highlight every shown row |

@@ -38,8 +38,41 @@ pub struct CrateFolder {
     pub name: String,
     /// The Crate whose folder it is, by its name now.
     pub crate_name: Option<String>,
+    pub totals: FolderTotals,
     /// By Sound Type in the fixed list's order, any other name after.
     pub folders: Vec<CardFolder>,
+}
+
+/// What a [`CrateFolder`] says without listing its files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct FolderTotals {
+    /// Every file listed, Missing ones too.
+    pub files: usize,
+    /// Bytes on the Card, where a Missing file takes none.
+    pub size: u64,
+    pub missing: usize,
+    pub unrecognised: usize,
+    /// A Missing file can be counted here as well.
+    pub left_crate: usize,
+}
+
+impl FolderTotals {
+    fn of(folders: &[CardFolder]) -> FolderTotals {
+        let mut totals = FolderTotals::default();
+        for file in folders.iter().flat_map(|f| &f.files) {
+            totals.files += 1;
+            match file.state {
+                CardFileState::Present => totals.size += file.size,
+                CardFileState::Missing => totals.missing += 1,
+                CardFileState::Unrecognised => {
+                    totals.size += file.size;
+                    totals.unrecognised += 1;
+                }
+            }
+            totals.left_crate += usize::from(file.left_crate);
+        }
+        totals
+    }
 }
 
 /// One folder inside a Crate's, such as `KICK`. A Sample in it can have another
@@ -126,6 +159,9 @@ impl Core {
 
         let mut managed = by_crate_folder(files);
         self.match_to_crates(&mut managed)?;
+        for folder in &mut managed {
+            folder.totals = FolderTotals::of(&folder.folders);
+        }
         Ok(CardContents {
             managed,
             outside: outside_files(&card.root),
@@ -353,6 +389,7 @@ fn by_crate_folder(files: Vec<CardFile>) -> Vec<CrateFolder> {
         .map(|(name, folders)| CrateFolder {
             name,
             crate_name: None,
+            totals: FolderTotals::default(),
             folders: folders
                 .into_values()
                 .map(|mut folder| {

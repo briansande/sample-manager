@@ -1,8 +1,8 @@
 mod support;
 
 use sample_library_core::{
-    CardContents, CardFile, CardFileState, CardFolder, Core, CrateFolder, Error, OutsideFile,
-    SoundType,
+    CardContents, CardFile, CardFileState, CardFolder, Core, CrateFolder, Error, FolderTotals,
+    OutsideFile, SoundType,
 };
 use support::{only, tree_hash, CardFixture, FakeDrives, LibraryFixture, GB};
 use tempfile::TempDir;
@@ -63,11 +63,21 @@ impl Setup {
 }
 
 /// The Crate "Kit"'s folder, holding these Sound Type folders.
-fn kit_folder(folders: Vec<CardFolder>) -> CrateFolder {
+fn kit_folder(totals: FolderTotals, folders: Vec<CardFolder>) -> CrateFolder {
     CrateFolder {
         name: "Kit".to_string(),
         crate_name: Some("Kit".to_string()),
+        totals,
         folders,
+    }
+}
+
+/// The totals of a folder where nothing needs attention.
+fn in_order(files: usize, size: u64) -> FolderTotals {
+    FolderTotals {
+        files,
+        size,
+        ..FolderTotals::default()
     }
 }
 
@@ -109,19 +119,22 @@ fn the_card_view_lists_a_crates_folder_by_sound_type_with_library_origins() {
 
     assert_eq!(
         contents.managed,
-        vec![kit_folder(vec![
-            CardFolder {
-                name: "KICK".to_string(),
-                files: vec![
-                    recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
-                    recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92),
-                ],
-            },
-            CardFolder {
-                name: "HAT".to_string(),
-                files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
-            },
-        ])]
+        vec![kit_folder(
+            in_order(3, 244),
+            vec![
+                CardFolder {
+                    name: "KICK".to_string(),
+                    files: vec![
+                        recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
+                        recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92),
+                    ],
+                },
+                CardFolder {
+                    name: "HAT".to_string(),
+                    files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
+                },
+            ]
+        )]
     );
 }
 
@@ -171,21 +184,41 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
             CrateFolder {
                 name: String::new(),
                 crate_name: None,
+                totals: FolderTotals {
+                    files: 1,
+                    size: 5,
+                    unrecognised: 1,
+                    ..FolderTotals::default()
+                },
                 folders: vec![CardFolder {
                     name: String::new(),
                     files: vec![unrecognised("/LIB/loose.wav", 5)],
                 }],
             },
-            kit_folder(vec![CardFolder {
-                name: "KICK".to_string(),
-                files: vec![
-                    recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
-                    unrecognised("/LIB/Kit/KICK/my kick.wav", 18),
-                ],
-            }]),
+            kit_folder(
+                FolderTotals {
+                    files: 2,
+                    size: 110,
+                    unrecognised: 1,
+                    ..FolderTotals::default()
+                },
+                vec![CardFolder {
+                    name: "KICK".to_string(),
+                    files: vec![
+                        recorded("/LIB/Kit/KICK/808 Kick 01.wav", KICK, 92),
+                        unrecognised("/LIB/Kit/KICK/my kick.wav", 18),
+                    ],
+                }]
+            ),
             CrateFolder {
                 name: "Odd".to_string(),
                 crate_name: None,
+                totals: FolderTotals {
+                    files: 1,
+                    size: 5,
+                    unrecognised: 1,
+                    ..FolderTotals::default()
+                },
                 folders: vec![CardFolder {
                     name: "Deeper".to_string(),
                     files: vec![unrecognised("/LIB/Odd/Deeper/notes.txt", 5)],
@@ -310,10 +343,13 @@ fn removing_samples_erases_only_their_files_and_their_records() {
     let contents = s.core.card_contents().unwrap();
     assert_eq!(
         contents.managed,
-        vec![kit_folder(vec![CardFolder {
-            name: "KICK".to_string(),
-            files: vec![recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92)],
-        }])]
+        vec![kit_folder(
+            in_order(1, 92),
+            vec![CardFolder {
+                name: "KICK".to_string(),
+                files: vec![recorded("/LIB/Kit/KICK/808 Kick 02.wav", KICK_2, 92)],
+            }]
+        )]
     );
 }
 
@@ -361,10 +397,13 @@ fn removing_a_missing_file_forgets_it_and_an_unrecognised_one_erases_it() {
     assert_eq!(s.card.outside_lib_hash(), outside_before);
     assert_eq!(
         s.core.card_contents().unwrap().managed,
-        vec![kit_folder(vec![CardFolder {
-            name: "HAT".to_string(),
-            files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
-        }])]
+        vec![kit_folder(
+            in_order(1, 60),
+            vec![CardFolder {
+                name: "HAT".to_string(),
+                files: vec![recorded("/LIB/Kit/HAT/808 CH 01.wav", HAT, 60)],
+            }]
+        )]
     );
 }
 
@@ -557,4 +596,29 @@ fn a_sample_the_last_rescan_did_not_find_has_not_left_its_crate() {
     assert!(s.core.crate_samples(s.kit).unwrap()[1].sample.is_none());
 
     assert_eq!(left(&s), Vec::<String>::new());
+}
+
+#[test]
+fn a_folders_totals_count_what_needs_attention_and_only_the_space_taken_on_the_card() {
+    let s = setup();
+    s.upload(&[KICK, KICK_2, HAT]);
+    let kit = s.card.root().join("LIB/Kit");
+    std::fs::write(kit.join("KICK/mine.wav"), b"mine").unwrap();
+    std::fs::remove_file(kit.join("HAT/808 CH 01.wav")).unwrap();
+    s.core
+        .remove_from_crate(s.kit, &paths(&[KICK, HAT]))
+        .unwrap();
+
+    let contents = s.core.card_contents().unwrap();
+
+    assert_eq!(
+        contents.managed[0].totals,
+        FolderTotals {
+            files: 4,
+            size: 188,
+            missing: 1,
+            unrecognised: 1,
+            left_crate: 2,
+        }
+    );
 }

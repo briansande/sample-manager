@@ -1993,7 +1993,7 @@ function shownFilters() {
 
 function currentPlace() {
   const place = { id: null, filters: shownFilters(), scroll: scroller.scrollTop, sort, expansions };
-  if (cardView) return { ...place, view: "card" };
+  if (cardView) return { ...place, view: "card", cardExpanded };
   if (packView) return { ...place, view: "packs" };
   if (openedPack) return { ...place, view: "pack", id: openedPack.path };
   if (currentCrate != null) return { ...place, view: "crate", id: currentCrate };
@@ -2709,6 +2709,10 @@ const LEFT_CRATE_FLAG = ["No longer in this Crate", "Its Sample was taken out of
 // Card paths checked in the Card view, and the one being auditioned.
 let cardChecked = new Set();
 let cardSelected = null;
+// The Crate folders as last read, in the order their rows are drawn, and the
+// keys of the expanded ones.
+let crateFolders = [];
+let cardExpanded = new Set();
 // Card paths of files whose Sample is no longer in the Crate whose folder they are in.
 let leftCrate = [];
 
@@ -2754,6 +2758,9 @@ async function showCardView(returningTo) {
   filters.crate_id = null;
   cardChecked = new Set();
   cardSelected = null;
+  cardExpanded = new Set(returningTo?.cardExpanded);
+  crateFolders = []; // not the rows of the last visit while the Card is read
+  cardManagedEl.replaceChildren();
   await refreshCrates();
   await showCardContents();
 }
@@ -2767,6 +2774,7 @@ async function showCardContents() {
   } catch (err) {
     cardMessageEl.textContent = String(err);
     cardMessageEl.hidden = false;
+    crateFolders = [];
     cardManagedEl.replaceChildren();
     document.getElementById("card-outside").hidden = true;
     document.getElementById("card-space").textContent = "";
@@ -2782,37 +2790,92 @@ async function showCardContents() {
     `${formatSize(contents.used_bytes)} used, ${formatSize(contents.free_bytes)} free of ${formatSize(contents.total_bytes)}`;
   cardMessageEl.hidden = files.length > 0;
   cardMessageEl.textContent = "Nothing in /LIB yet. Add Samples to a Crate and Upload it.";
-  cardManagedEl.replaceChildren(...contents.managed.map(crateFolderElement));
+  crateFolders = contents.managed;
+  const focused = document.activeElement?.closest(".crate-folder .expander")?.dataset.folder;
+  cardManagedEl.replaceChildren(...crateFolders.map(crateFolderElement));
+  if (focused != null) {
+    for (const el of cardManagedEl.querySelectorAll(".expander")) if (el.dataset.folder === focused) el.focus({ preventScroll: true });
+  }
   showOutside(contents.outside);
   showCardChecks();
 }
 
+// The Card ignores case, so one folder can be written differently from one read to the next.
+const folderKey = (crateFolder) => crateFolder.name.toLowerCase();
 const filesIn = (crateFolder) => crateFolder.folders.flatMap((f) => f.files);
 
+/** A Crate folder's row; its files are listed under it only while it is expanded. */
 function crateFolderElement(crateFolder) {
   const section = document.createElement("section");
   section.className = "crate-folder";
-  const paths = filesIn(crateFolder).map((f) => f.card_path);
-  const heading = document.createElement("h3");
-  const label = document.createElement("label");
+  const row = document.createElement("div");
+  row.className = "crate-row";
+  const name = crateFolder.name || "(top of /LIB)";
   const box = document.createElement("input");
   box.type = "checkbox";
   box.title = "Check every file in this folder";
+  box.setAttribute("aria-label", `Check every file in ${name}`);
   box.addEventListener("change", () => {
     box.blur();
-    checkCardFiles(paths, box.checked);
+    checkCardFiles(filesIn(crateFolder).map((f) => f.card_path), box.checked);
   });
-  label.append(box, crateFolder.name || "(top of /LIB)");
-  const count = document.createElement("span");
-  count.className = "count";
-  count.textContent = paths.length.toLocaleString();
-  const owner = document.createElement("span");
-  owner.className = "hint";
-  if (crateFolder.name && crateFolder.crate_name == null) owner.textContent = "no Crate has this folder";
-  else if (crateFolder.name !== (crateFolder.crate_name ?? "")) owner.textContent = `folder of the Crate “${crateFolder.crate_name}”`;
-  heading.append(label, count, owner);
-  section.append(heading, ...crateFolder.folders.map(cardFolderElement));
+  const heading = document.createElement("h3");
+  const expander = document.createElement("button");
+  expander.type = "button";
+  expander.className = "expander";
+  expander.dataset.folder = folderKey(crateFolder);
+  expander.addEventListener("click", () => setFolderExpanded(section, crateFolder, !cardExpanded.has(folderKey(crateFolder))));
+  expander.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    setFolderExpanded(section, crateFolder, event.key === "ArrowRight");
+  });
+  const { totals } = crateFolder;
+  const attention = [
+    totals.missing && `${totals.missing.toLocaleString()} missing`,
+    totals.unrecognised && `${totals.unrecognised.toLocaleString()} unrecognised`,
+    totals.left_crate && `${totals.left_crate.toLocaleString()} no longer in this Crate`,
+  ].filter(Boolean);
+  const cell = (className, text) => {
+    const span = document.createElement("span");
+    span.className = className;
+    span.textContent = text;
+    return span;
+  };
+  expander.append(
+    cell("toggle", ""),
+    cell("name", name),
+    cell("hint", folderOwner(crateFolder)),
+    cell("state", attention.join(", ")),
+    cell("count", plural(totals.files, "file")),
+    cell("size", formatSize(totals.size)),
+  );
+  heading.append(expander);
+  row.append(box, heading);
+  section.append(row);
+  drawFolderFiles(section, crateFolder);
   return section;
+}
+
+/** Whose folder it is, where its name doesn't say. */
+function folderOwner({ name, crate_name }) {
+  if (!name) return "files in no Crate's folder";
+  if (crate_name == null) return "no Crate has this folder";
+  return name === crate_name ? "" : `folder of the Crate “${crate_name}”`;
+}
+
+function setFolderExpanded(section, crateFolder, expanded) {
+  if (expanded) cardExpanded.add(folderKey(crateFolder));
+  else cardExpanded.delete(folderKey(crateFolder));
+  drawFolderFiles(section, crateFolder);
+  showCardChecks();
+}
+
+function drawFolderFiles(section, crateFolder) {
+  const expanded = cardExpanded.has(folderKey(crateFolder));
+  section.querySelector(".expander").setAttribute("aria-expanded", expanded);
+  for (const el of section.querySelectorAll(".card-folder")) el.remove(); // the row stays, so it keeps focus
+  if (expanded) section.append(...crateFolder.folders.map(cardFolderElement));
 }
 
 function cardFolderElement(folder) {
@@ -2913,17 +2976,16 @@ function checkCardFiles(cardPaths, checked) {
 }
 
 function showCardChecks() {
-  for (const section of cardManagedEl.children) {
-    let checked = 0;
-    const rows = section.querySelectorAll("tr[data-card-path]");
-    for (const tr of rows) {
-      const box = tr.querySelector("input");
-      box.checked = cardChecked.has(tr.dataset.cardPath);
-      if (box.checked) checked++;
-    }
-    const all = section.querySelector("h3 input");
-    all.checked = checked === rows.length;
+  for (const [i, crateFolder] of crateFolders.entries()) {
+    const section = cardManagedEl.children[i];
+    const files = filesIn(crateFolder);
+    const checked = files.filter((f) => cardChecked.has(f.card_path)).length;
+    const all = section.querySelector(".crate-row input");
+    all.checked = checked === files.length;
     all.indeterminate = checked > 0 && !all.checked;
+    for (const tr of section.querySelectorAll("tr[data-card-path]")) {
+      tr.querySelector("input").checked = cardChecked.has(tr.dataset.cardPath);
+    }
   }
   checkLeftCrateBtn.hidden = leftCrate.length === 0;
   checkLeftCrateBtn.textContent = `Check ${plural(leftCrate.length, "file")} no longer in ${leftCrate.length === 1 ? "its" : "their"} Crate`;

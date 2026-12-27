@@ -24,7 +24,9 @@ mod wav;
 pub use auto_tagger::SoundType;
 pub use backup::{AutomaticBackupJob, BackupDescription, BackupJob, LocalTime, RestoreSummary};
 pub use card::{CardChoice, Drive, Drives, SystemDrives};
-pub use card_view::{CardContents, CardFile, CardFileState, CardFolder, CrateFolder, OutsideFile};
+pub use card_view::{
+    CardContents, CardFile, CardFileState, CardFolder, CrateFolder, FolderTotals, OutsideFile,
+};
 use catalog::Catalog;
 pub use checks::CheckSummary;
 pub use choice_impact::PackChangeImpact;

@@ -440,9 +440,9 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .library tbody tr[data-v]:hover td { background: var(--row-hover); }
 .library tr.selected td, .library tr.selected:hover td { background: var(--selected-bg); color: var(--text); }
 .library tr.current td:first-child { box-shadow: inset 3px 0 var(--accent); }
-.library tr.group .toggle { display: inline-block; width: 1.1em; color: var(--text-muted); }
-.library tr.group .toggle::before { content: "\25B8"; }
-.library tr.group[aria-expanded="true"] .toggle::before { content: "\25BE"; }
+.library tr.group .toggle, .crate-row .toggle { display: inline-block; width: 1.1em; color: var(--text-muted); }
+.library tr.group .toggle::before, .crate-row .toggle::before { content: "\25B8"; }
+.library tr.group[aria-expanded="true"] .toggle::before, .crate-row [aria-expanded="true"] .toggle::before { content: "\25BE"; }
 .library tr.member td:nth-child(2) { padding-left: 36px; }
 .note-name { display: inline-block; min-width: 3.2em; font-family: var(--font); font-size: var(--font-size-small); color: var(--accent-soft-text); }
 
@@ -508,16 +508,35 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 }
 .card-bar h2 { font-size: var(--font-size-heading); margin: 0 var(--space-2) 0 0; }
 .warning { color: var(--warning); }
-.crate-folder > h3 { display: flex; align-items: baseline; gap: var(--space-2); margin: var(--space-4) var(--space-4) 0 var(--space-3); font-size: var(--font-size-heading); }
-.crate-folder > h3 label { display: flex; align-items: center; gap: var(--space-2); }
-.crate-folder > h3 .hint { font-weight: normal; }
+.crate-row { display: flex; align-items: center; padding-left: var(--space-3); border-bottom: 1px solid var(--border); }
+.crate-row:hover { background: var(--row-hover); }
+.crate-row h3 { flex: 1; min-width: 0; margin: 0; font-size: inherit; }
+.crate-row .expander {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: none;
+  font-weight: normal;
+  text-align: left;
+}
+.crate-row .expander, .crate-row .expander:hover:not(:disabled), .crate-row .expander:active:not(:disabled) { background: none; }
+.crate-row .expander > span { overflow: hidden; text-overflow: ellipsis; }
+.crate-row .toggle, .crate-row .state, .crate-row .count, .crate-row .size { flex: none; }
+.crate-row .name { font-size: var(--font-size-heading); font-weight: 600; }
+.crate-row .state { margin-left: auto; color: var(--warning); font-size: var(--font-size-small); }
+.crate-row .count { width: 7em; }
+.crate-row .size { width: 6em; }
+.crate-row .count, .crate-row .size { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.crate-folder > .card-folder:last-child { padding-bottom: var(--space-3); }
 .card-folder h4, .card-outside summary {
   margin: var(--space-2) var(--space-4) var(--space-1);
   font-size: var(--font-size-small);
   font-weight: 600;
   color: var(--text-muted);
 }
-.crate-folder .count { margin-left: var(--space-1); color: var(--text-faint); font-weight: normal; }
 .card-outside p { margin: var(--space-1) var(--space-4); }
 .card-files { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .card-files .col-check { width: 34px; }
