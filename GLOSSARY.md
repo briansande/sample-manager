@@ -125,7 +125,7 @@ The single folder on the Card that the app owns: `/LIB`, with one folder per Upl
 _Avoid_: Sync folder, output folder
 
 **Card name**:
-The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), and a loop's in its BPM, if its name or folder says one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. Decided once for each Crate's folder, at Upload.
+The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), and a loop's in its BPM, if its name or folder says one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. A name ending in a BPM leaves out "loop", and when cut keeps the loop's own number (`STO_Loops_A_07_G#` → `ModularC STO A07 120`). Decided once for each Crate's folder, at Upload.
 _Avoid_: Short name, M8 name
 
 **Pack prefix**:

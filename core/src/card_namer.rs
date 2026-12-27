@@ -7,6 +7,7 @@ use crate::bpm;
 use crate::card_record::card_key;
 use crate::multisample;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// Filler that says nothing on the Card, stripped from Pack and Sample names
 /// (whole words, any case). Longer phrases first.
@@ -87,6 +88,7 @@ impl FolderNames {
     /// cleaned name, then `.wav`. A name already used in the folder (any case)
     /// gets a numeric suffix (`-2`, `-3`, …), after its `ending`.
     pub fn claim(&mut self, pack: &str, sample_name: &str, ending: Ending) -> String {
+        let is_loop = matches!(ending, Ending::Bpm { .. });
         let (name, ending) = match ending {
             // Text after a note is a take's number or random letters: left out.
             Ending::Note(note) => (
@@ -99,7 +101,10 @@ impl FolderNames {
             },
             Ending::AsNamed => (sample_name.to_string(), None),
         };
-        let stem = Stem::new(pack, &name, ending);
+        let stem = match ending {
+            Some(bpm) if is_loop => Stem::with_bpm(pack, &name, bpm),
+            ending => Stem::new(pack, &name, ending),
+        };
         let first = format!("{}.wav", stem.shorten(STEM_MAX));
         if self.taken.insert(card_key(&first)) {
             return first;
@@ -131,6 +136,17 @@ struct Stem {
     head: String,
     /// The word kept whole when the name is cut.
     ending: Option<String>,
+    /// Kept as well, where it fits.
+    own_number: Option<OwnNumber>,
+}
+
+/// The number that tells a loop from its neighbours, with the single letter
+/// before it: `A07` in `STO A 07 G#`.
+struct OwnNumber {
+    text: String,
+    /// Where it stands in the [`Stem`]'s head.
+    at: Range<usize>,
+    prefix_len: usize,
 }
 
 impl Stem {
@@ -152,15 +168,26 @@ impl Stem {
             .into_iter()
             .chain(name_words)
             .collect();
-        let numbered = |w: &String| w.len() <= 4 && w.chars().any(|c| c.is_ascii_digit());
-        let ending = ending.or_else(|| parts.pop_if(|w| numbered(w)));
+        let ending = ending.or_else(|| parts.pop_if(|w| is_numbered(w)));
         if parts.is_empty() && ending.is_none() {
             parts.push("Sample".to_string());
         }
         Stem {
             head: parts.join(" "),
             ending,
+            own_number: None,
         }
+    }
+
+    /// A loop's name ending in its BPM, which already says it is a loop.
+    fn with_bpm(pack: &str, sample_name: &str, bpm: String) -> Stem {
+        let is_loop_word = |w: &String| ["loop", "loops"].contains(&&*w.to_ascii_lowercase());
+        let mut name_words = words(sample_name);
+        name_words.retain(|w| !is_loop_word(w));
+        let mut stem = Stem::new(pack, &name_words.join(" "), Some(bpm));
+        let prefix_len = pack_prefix(&strip_filler(words(pack))).map_or(0, |p| p.len());
+        stem.own_number = own_number(&stem.head, prefix_len);
+        stem
     }
 
     /// The name cut to `max` characters, before its ending if it has one.
@@ -169,9 +196,66 @@ impl Stem {
         match &self.ending {
             None => cut(max).to_string(),
             Some(ending) if self.head.is_empty() => ending.clone(),
-            Some(ending) => format!("{} {ending}", cut(max - ending.len() - 1)),
+            Some(ending) => {
+                let room = max - ending.len() - 1;
+                match &self.own_number {
+                    Some(own) if own.is_cut_off(room) => {
+                        let before = cut(own.at.start.min(room - own.text.len() - 1));
+                        format!("{before} {} {ending}", own.text)
+                    }
+                    _ => format!("{} {ending}", cut(room)),
+                }
+            }
         }
     }
+}
+
+impl OwnNumber {
+    /// Whether a cut to `room` characters loses the number though it would fit
+    /// after the Pack prefix.
+    fn is_cut_off(&self, room: usize) -> bool {
+        self.at.end > room && self.prefix_len + 1 + self.text.len() <= room
+    }
+}
+
+fn is_numbered(word: &str) -> bool {
+    word.len() <= 4 && word.contains(|c: char| c.is_ascii_digit())
+}
+
+/// The last short numbered word of `head` after its Pack prefix that is no part
+/// of a time signature (`6 8`).
+fn own_number(head: &str, prefix_len: usize) -> Option<OwnNumber> {
+    let mut start = 0;
+    let spans: Vec<(usize, &str)> = head
+        .split(' ')
+        .map(|word| {
+            let at = start;
+            start += word.len() + 1;
+            (at, word)
+        })
+        .filter(|(at, _)| *at >= prefix_len)
+        .collect();
+    let single = |i: Option<usize>, is: fn(&u8) -> bool| {
+        i.and_then(|i| spans.get(i))
+            .is_some_and(|(_, w)| w.len() == 1 && is(&w.as_bytes()[0]))
+    };
+    let i = (0..spans.len()).rev().find(|&i| {
+        let in_time_signature = single(Some(i), u8::is_ascii_digit)
+            && (single(i.checked_sub(1), u8::is_ascii_digit)
+                || single(Some(i + 1), u8::is_ascii_digit));
+        is_numbered(spans[i].1) && !in_time_signature
+    })?;
+    let (at, number) = spans[i];
+    let end = at + number.len();
+    let (start, letter) = match i.checked_sub(1) {
+        Some(before) if single(Some(before), u8::is_ascii_alphabetic) => spans[before],
+        _ => (at, ""),
+    };
+    Some(OwnNumber {
+        text: format!("{letter}{number}"),
+        at: start..end,
+        prefix_len,
+    })
 }
 
 /// The Pack prefix, from the Pack-group's own words alone (ADR 0002): the
@@ -422,7 +506,7 @@ mod tests {
             (
                 "Dr Bohm",
                 "Backbeat V1 Dr Bohm 105bpm",
-                "DrBohm Backbeat 105",
+                "DrBohm Backbe V1 105",
             ),
             ("Dr Bohm", "Polka Dr Bohm 100 bpm", "DrBohm Polka 100"),
             (
@@ -444,7 +528,7 @@ mod tests {
             (
                 "Essential WAV",
                 "Loop SYS100 01 124",
-                "EssentiW Loop SY 124",
+                "EssentiW SYS1 01 124",
             ),
             (
                 "Viscount",
@@ -460,6 +544,65 @@ mod tests {
         ] {
             let expected = format!("{expected}.wav");
             assert_eq!(loop_name(pack, name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_loop_with_a_bpm_keeps_its_own_number_and_drops_the_word_loop() {
+        let in_folder = |pack: &str, name: &str, bpm: &str| {
+            let in_folder = Some(bpm);
+            FolderNames::default().claim(pack, name, Ending::Bpm { in_folder })
+        };
+        for (pack, name, expected) in [
+            (
+                "Modular Creations",
+                "STO_Loops_A_07_G#",
+                "ModularC STO A07 120",
+            ),
+            (
+                "Modular Creations",
+                "Basimilus_Loops_B_01_F#",
+                "ModularC Bas B01 120",
+            ),
+            (
+                "Modular Creations",
+                "Elements_Loops_04_D",
+                "ModularC Elem 04 120",
+            ),
+            ("SYS100M", "Bass_01_SYS100M_C", "SYS100M Bass 01 120"),
+            ("Mine", "Loop A 07", "Mine A 07 120"),
+            ("Mine", "Loops", "Mine 120"),
+            ("Mine", "Long Waltz Shuffle 6-8", "Mine Long Waltz 120"),
+        ] {
+            let expected = format!("{expected}.wav");
+            assert_eq!(in_folder(pack, name, "120"), expected, "{name}");
+        }
+        assert_eq!(loop_name("Mine", "Dusty Loop 03"), "Mine Dusty Loop 03.wav");
+    }
+
+    #[test]
+    fn a_loops_own_number_stays_before_a_number_that_avoids_a_clash() {
+        let mut names = FolderNames::default();
+        let mut claim = |name| {
+            let in_folder = Some("120");
+            names.claim("Modular Creations", name, Ending::Bpm { in_folder })
+        };
+        assert_eq!(claim("STO_Loops_A_07_G#"), "ModularC STO A07 120.wav");
+        assert_eq!(claim("STO_Loops_A_07_C"), "ModularC S A07 120-2.wav");
+    }
+
+    #[test]
+    fn a_loops_own_number_gives_way_to_the_pack_prefix_and_the_bpm() {
+        let mut names = FolderNames::default();
+        for _ in 0..120 {
+            let in_folder = Some("120.25");
+            let ending = Ending::Bpm { in_folder };
+            let card = names.claim("Juno106 Super Pads", "Shimmering A 1234", ending);
+            assert!(
+                card.starts_with("Juno106S") && card.contains("120.25"),
+                "{card}"
+            );
+            assert!(card.len() <= 24, "{card}");
         }
     }
 

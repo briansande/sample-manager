@@ -209,7 +209,7 @@ fn a_folders_bpm_that_a_bare_number_would_not_be_taken_for_still_ends_the_card_n
         ("Unit 48/WAV/Loops 48 BPM/Beat.wav", "Unit48 Beat 48.wav"),
         (
             "Mine/WAV/Loops 48.5 BPM/A Very Long Name For Beat 03.wav",
-            "Mine A Very Lon 48.5.wav",
+            "Mine A Very 03 48.5.wav",
         ),
     ] {
         let card_names = uploaded_card_names(&library(&[path]), &[path]);
@@ -231,7 +231,7 @@ fn an_uploaded_loops_card_name_ends_in_its_folders_bpm() {
     assert_eq!(card_name(SAME_CUT), "CR78 Enka B 120-2.wav");
     assert_eq!(card_name(SK1), "SK1 4Beat 120.wav");
     assert_eq!(card_name(SYS100M), "SYS100M Bass 01 120.wav");
-    assert_eq!(card_name(MODULAR), "ModularC STO Loo 120.wav");
+    assert_eq!(card_name(MODULAR), "ModularC STO A07 120.wav");
     assert_eq!(card_name(LIN), "LinL Balloon Ful 100.wav");
     assert_eq!(card_name(NO_BPM), "909 Basic A 909Loops.wav");
     assert_eq!(tree_hash(library.root()), library_before);
