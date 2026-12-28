@@ -13,6 +13,7 @@ mod checks;
 mod choice_impact;
 mod crates;
 mod import;
+mod joined;
 mod multisample;
 mod preview;
 mod scanner;
@@ -297,8 +298,10 @@ pub enum SortColumn {
 ///
 /// It *reaches* every note of a Multisample's row that matches the query: those
 /// are Unchecked, tagged and given a Sound Type. Checking it or adding it to a
-/// Crate *takes* only the Cs from C1 to C5 among them, or without any the one
-/// nearest C3; in a Crate view all of them. A Series' row reaches and takes
+/// Crate *takes* a joined Multisample whole, as its stand-in note
+/// ([`LibraryRow::stand_in`]), whichever of its notes match or are named. Of
+/// any other it takes only the Cs from C1 to C5 among them, or without any the
+/// one nearest C3; in a Crate view all of them. A Series' row reaches and takes
 /// every hit that matches the query. A Sample named in `samples` is
 /// always both reached and taken.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -367,6 +370,9 @@ pub struct LibraryRow {
     pub size: u64,
     /// The note name, e.g. "F#6", if the Sample is a note of a Multisample.
     pub note: Option<String>,
+    /// The Sample that is checked and put in Crates in this one's place, if it
+    /// is a note of a joined Multisample: the note nearest C3.
+    pub stand_in: Option<String>,
     /// Set when the row is a collapsed Multisample.
     pub multisample: Option<MultisampleSummary>,
     /// Set when the row is a collapsed Series.
@@ -658,6 +664,7 @@ impl Core {
         self.catalog.replace_samples(samples)?;
         self.catalog.regroup_samples()?;
         self.catalog.replace_auto_tags(samples)?;
+        catalog::settle_joined(&self.catalog.conn)?;
         Ok(ScanSummary {
             samples_found: samples.len(),
             headers_read: finished.scan.headers_read,

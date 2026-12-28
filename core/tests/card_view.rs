@@ -106,6 +106,7 @@ fn recorded(card_path: &str, sample_id: &str, size: u64) -> CardFile {
         state: CardFileState::Present,
         sample_id: Some(sample_id.to_string()),
         origin: Some(sample_id.to_string()),
+        joined: false,
         left_crate: false,
     }
 }
@@ -176,6 +177,7 @@ fn a_file_in_the_managed_folder_that_is_not_recorded_is_flagged_unrecognised() {
         state: CardFileState::Unrecognised,
         sample_id: None,
         origin: None,
+        joined: false,
         left_crate: false,
     };
     assert_eq!(

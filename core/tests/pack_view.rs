@@ -194,12 +194,12 @@ fn unchecking_a_pack_reaches_every_note_and_no_other_pack() {
             .collect(),
         ..RowSelection::default()
     };
-    assert_eq!(core.check_selected(&everything).unwrap(), 16);
+    assert_eq!(core.check_selected(&everything).unwrap(), 10);
 
-    assert_eq!(core.uncheck_matching(&synth).unwrap(), 11);
+    assert_eq!(core.uncheck_matching(&synth).unwrap(), 5);
 
     assert_eq!(core.check_summary().unwrap().count, 5);
-    // The four Samples beside the Multisample, and its one C from C1 to C5.
+    // The four Samples beside the Multisample, and the Multisample as one.
     assert_eq!(core.check_matching(&synth).unwrap(), 5);
 }
 

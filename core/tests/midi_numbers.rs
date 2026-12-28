@@ -4,7 +4,7 @@
 
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, LibraryRow, RowSelection};
+use sample_library_core::{Core, LibraryQuery, LibraryRow, RowSelection, SoundType};
 use support::{scanned, CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
 
@@ -145,16 +145,13 @@ fn repeated_numbers_count_once_towards_a_set() {
 }
 
 #[test]
-fn its_row_plays_the_note_nearest_c3_and_checking_takes_its_cs() {
+fn its_row_plays_the_note_nearest_c3_and_checking_takes_it_whole() {
     let library = LibraryFixture::empty().with_midi_numbered_set();
     let (_data, core) = scanned(&library);
 
     assert_eq!(rows(&core)[0].id, moog(60));
     core.check_selected(&first_row()).unwrap();
-    assert_eq!(
-        core.checked_samples().unwrap(),
-        [36, 48, 60, 72, 84].map(moog)
-    );
+    assert_eq!(core.checked_samples().unwrap(), [moog(60)]);
 }
 
 const M8: &str = "1A2B-3C4D";
@@ -180,6 +177,8 @@ fn uploaded(core: &Core, crate_id: i64) -> Vec<String> {
 fn an_uploaded_note_s_card_name_ends_in_its_note_name() {
     let library = numbered(LibraryFixture::empty(), "Set/Bass-", 24..=84);
     let (_card, _data, core) = scanned_with_card(&library);
+    core.set_sound_type(&first_row(), Some(SoundType::Tom))
+        .unwrap();
     let kit = core.create_crate("Kit").unwrap().id;
     core.add_selected_to_crate(kit, &first_row()).unwrap();
     core.add_to_crate(kit, &[format!("{PACK}/Set/Bass-61.wav")])
@@ -188,20 +187,20 @@ fn an_uploaded_note_s_card_name_ends_in_its_note_name() {
     assert_eq!(
         uploaded(&core, kit),
         [
-            "/LIB/Kit/BASS/Micro Bass C1.wav",
-            "/LIB/Kit/BASS/Micro Bass C2.wav",
-            "/LIB/Kit/BASS/Micro Bass C3.wav",
-            "/LIB/Kit/BASS/Micro Bass C#3.wav",
-            "/LIB/Kit/BASS/Micro Bass C4.wav",
-            "/LIB/Kit/BASS/Micro Bass C5.wav",
+            "/LIB/Kit/TOM/Micro Bass C1.wav",
+            "/LIB/Kit/TOM/Micro Bass C2.wav",
+            "/LIB/Kit/TOM/Micro Bass C3.wav",
+            "/LIB/Kit/TOM/Micro Bass C#3.wav",
+            "/LIB/Kit/TOM/Micro Bass C4.wav",
+            "/LIB/Kit/TOM/Micro Bass C5.wav",
         ]
     );
 }
 
 #[test]
-fn a_series_that_becomes_a_multisample_keeps_its_checks_crates_and_card_names() {
+fn a_series_that_becomes_a_multisample_is_one_in_checks_and_crates_and_keeps_its_files() {
     let mut library = numbered(LibraryFixture::empty(), "Set/Bass-", 50..=60);
-    let (_card, _data, core) = scanned_with_card(&library);
+    let (card, _data, core) = scanned_with_card(&library);
     let kit = core.create_crate("Kit").unwrap().id;
     let bass = |n: u32| format!("{PACK}/Set/Bass-{n}.wav");
     let chosen = [bass(51), bass(60)];
@@ -217,15 +216,15 @@ fn a_series_that_becomes_a_multisample_keeps_its_checks_crates_and_card_names() 
     core.rescan().unwrap();
 
     assert_eq!(core.list_multisamples().unwrap().len(), 1);
-    assert_eq!(core.checked_samples().unwrap(), chosen);
+    assert_eq!(core.checked_samples().unwrap(), [bass(60)]);
     let members = core.crate_samples(kit).unwrap();
     assert_eq!(
         members.into_iter().map(|s| s.id).collect::<Vec<_>>(),
-        chosen
+        [bass(60)]
     );
-    core.add_to_crate(kit, &[bass(72)]).unwrap();
-    let again = core.upload(kit).unwrap();
-    assert_eq!(again.skipped, chosen);
-    assert_eq!(again.added[0].card_path, "/LIB/Kit/BASS/Micro Bass C4.wav");
+    assert_eq!(uploaded(&core, kit), ["/LIB/Kit/BASS/Micro Bass C0-C5.wav"]);
+    for old in old_names {
+        assert!(card.root().join(&old[1..]).exists());
+    }
     drop(library);
 }

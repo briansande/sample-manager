@@ -1,5 +1,5 @@
-//! Which notes of a Multisample its row stands for when it is Checked or added
-//! to a Crate: its Cs from C1 to C5.
+//! Which notes the row of a Multisample that is not joined, here one of toms,
+//! stands for when it is Checked or added to a Crate: its Cs from C1 to C5.
 #![allow(clippy::single_range_in_vec_init)]
 
 mod support;
@@ -21,6 +21,8 @@ fn plucks<'a>(notes: impl IntoIterator<Item = &'a str>) -> (LibraryFixture, Temp
     let core = Core::open(data_dir.path()).unwrap();
     core.set_library_root(library.root()).unwrap();
     core.rescan().unwrap();
+    core.set_sound_type(&pluck_row(), Some(SoundType::Tom))
+        .unwrap();
     (library, data_dir, core)
 }
 

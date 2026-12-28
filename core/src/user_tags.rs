@@ -3,7 +3,7 @@
 //! by Sample identity, beside the Auto Tags; a Rescan regenerates only the
 //! Auto Tags, so nothing automatic ever changes or removes a User Tag.
 
-use crate::checks::CHECKED;
+use crate::catalog::checked_with_notes;
 use crate::{Core, Error, Result, RowSelection};
 use rusqlite::{params, params_from_iter, types::Value, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 pub enum TagTarget {
     /// These Samples, by identity.
     Samples { ids: Vec<String> },
-    /// The checked Samples.
+    /// The checked Samples, with every note of a joined Multisample.
     Checked,
     /// Every Sample with a Version inside this folder, at any depth: a full
     /// path inside the Library Root or a path relative to it.
@@ -152,7 +152,7 @@ impl Core {
     /// if a Sample the Selection names is not in the Catalog.
     fn target_query(&self, target: &TagTarget) -> Result<Option<(String, Vec<Value>)>> {
         match target {
-            TagTarget::Checked => Ok(Some((CHECKED.to_string(), Vec::new()))),
+            TagTarget::Checked => Ok(Some((checked_with_notes(), Vec::new()))),
             TagTarget::Selection { selection } => {
                 self.known_samples(&selection.samples)?;
                 Ok(Some(self.catalog.selected_sample_ids(selection)?))

@@ -4,6 +4,7 @@
 use super::Catalog;
 use crate::auto_tagger::{auto_tag, SoundType};
 use crate::checks::CHECKED_IDS;
+use crate::multisample::{is_joined, MIDDLE_C};
 use crate::scanner::ScannedSample;
 use crate::series::FoundSeries;
 use crate::{
@@ -55,6 +56,22 @@ pub(super) fn create_tables(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS samples_by_pack_group
             ON samples (pack_group, list_key, id);",
     )?;
+    let joined_types: Vec<String> = SoundType::ALL
+        .into_iter()
+        .filter(|t| is_joined(*t))
+        .map(|t| format!("'{}'", t.as_str()))
+        .collect();
+    // Ask it for one Sample at a time, in a subquery: joined to a big query it
+    // would be worked out in full.
+    conn.execute_batch(&format!(
+        "CREATE TEMP VIEW IF NOT EXISTS joined_notes AS
+         SELECT n.sample_id, n.stand_in_id FROM multisample_notes n
+         WHERE COALESCE(
+            (SELECT sound_type FROM sound_type_overrides WHERE sample_id = n.stand_in_id),
+            (SELECT sound_type FROM sound_types WHERE sample_id = n.stand_in_id),
+            'OTHER') IN ({});",
+        joined_types.join(", ")
+    ))?;
     Ok(())
 }
 
@@ -562,10 +579,10 @@ impl Catalog {
         values.push(named_samples(selection));
         let taken = taken_by_rows(&selection.query, &in_rows);
         Ok((
-            format!(
+            as_members(&format!(
                 "SELECT id FROM ({taken})
                  UNION SELECT id FROM samples WHERE id IN (SELECT value FROM json_each(?))"
-            ),
+            )),
             values,
         ))
     }
@@ -660,7 +677,8 @@ impl Catalog {
     fn library_row(&self, id: &str) -> Result<LibraryRow> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT s.id, {SHOWN_NAME}, COALESCE(v.path, s.default_path), s.pack, s.version_count,
-                {SOUND_TYPE}, n.note, {SIZE}
+                {SOUND_TYPE}, n.note, {SIZE},
+                (SELECT stand_in_id FROM joined_notes WHERE sample_id = s.id)
              FROM samples s {CHOSEN_VERSION} {SOUND_TYPES}
              LEFT JOIN multisample_notes n ON n.sample_id = s.id
              WHERE s.id = ?1"
@@ -677,6 +695,7 @@ impl Catalog {
                 tags: Vec::new(),
                 size: r.get(7)?,
                 note: r.get(6)?,
+                stand_in: r.get(8)?,
                 multisample: None,
                 series: None,
             })
@@ -756,6 +775,13 @@ impl Catalog {
     ) -> Result<usize> {
         let (covered, mut values) = self.sound_type_scope(selection)?;
         let tx = self.conn.unchecked_transaction()?;
+        let joined_before: Vec<String> = tx
+            .prepare(&format!(
+                "SELECT DISTINCT s.list_key FROM samples s
+                 WHERE {covered} AND s.id IN (SELECT sample_id FROM joined_notes)"
+            ))?
+            .query_map(params_from_iter(values.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         // Counted first: clearing deletes only the overrides there are, and
         // may change which rows the Selection's own Sound Type filter matches.
         let count: i64 = tx.query_row(
@@ -777,6 +803,9 @@ impl Catalog {
             ),
         };
         tx.execute(&sql, params_from_iter(values.iter()))?;
+        crate::checks::split_joined(&tx, &joined_before)?;
+        crate::crates::split_joined(&tx, &joined_before)?;
+        super::settle_joined(&tx)?;
         tx.commit()?;
         Ok(count as usize)
     }
@@ -937,23 +966,20 @@ struct MatchingHit {
     size: u64,
 }
 
-/// The pitch of C3, which a collapsed Multisample row auditions (or the note
-/// nearest it).
-const MIDDLE_C: i32 = 60;
-
 /// The pitches of C1 to C5.
 const TAKEN_PITCHES: &str = "(36, 48, 60, 72, 84)";
 
 /// A SELECT of the identity of every Sample taken by the rows of a list of
 /// `query` when they are Checked or added to a Crate, where `condition` says
-/// which Samples `s` the rows stand for. Of each Multisample that is its Cs
-/// from C1 to C5, or without any the note nearest C3; in a Crate view it is
-/// every note, as they were chosen already. A Series gives every hit.
+/// which Samples `s` the rows stand for. A joined Multisample gives its
+/// stand-in note, whichever of its notes match. Any other gives its Cs from C1
+/// to C5, or without any the note nearest C3; in a Crate view every note, as
+/// they were chosen already. A Series gives every hit.
 fn taken_by_rows(query: &LibraryQuery, condition: &str) -> String {
     if query.crate_id.is_some() {
-        return format!("SELECT s.id FROM samples s WHERE {condition}");
+        return as_members(&format!("SELECT s.id FROM samples s WHERE {condition}"));
     }
-    format!(
+    as_members(&format!(
         "SELECT id FROM (
             SELECT s.id, n.pitch, ROW_NUMBER() OVER (
                 PARTITION BY s.list_key
@@ -962,6 +988,47 @@ fn taken_by_rows(query: &LibraryQuery, condition: &str) -> String {
             FROM samples s LEFT JOIN multisample_notes n ON n.sample_id = s.id
             WHERE {condition})
          WHERE pitch IS NULL OR place = 1 OR pitch IN {TAKEN_PITCHES}"
+    ))
+}
+
+/// A SELECT of the `id` that each Sample a SELECT of ids gives has among the
+/// Checks and in Crates (see [`Catalog::member_id`]), each once.
+pub(crate) fn as_members(ids: &str) -> String {
+    format!(
+        "SELECT DISTINCT COALESCE(
+            (SELECT stand_in_id FROM joined_notes WHERE sample_id = t.id), t.id) AS id
+         FROM ({ids}) t"
+    )
+}
+
+/// The condition that Sample `s` is one of `members`, a SELECT of ids, or a
+/// note of a joined Multisample that is. It takes the parameters of `members` twice.
+fn is_member_of(members: &str) -> String {
+    format!(
+        "s.id IN ({members} UNION ALL
+            SELECT sample_id FROM joined_notes WHERE stand_in_id IN ({members}))"
+    )
+}
+
+/// A SELECT of the `id` of every Sample checked, with every note of a checked
+/// joined Multisample.
+pub(crate) fn checked_with_notes() -> String {
+    format!(
+        "SELECT s.id FROM samples s WHERE {}",
+        is_member_of(CHECKED_IDS)
+    )
+}
+
+/// A SELECT of the `id` and `multisample_id` of every Sample the Multisamples in
+/// a JSON list of ids, given as its parameter, give when taken one by one.
+pub(crate) fn taken_from_multisamples() -> String {
+    let taken = taken_by_rows(
+        &LibraryQuery::default(),
+        "s.list_key IN (SELECT value FROM json_each(?))",
+    );
+    format!(
+        "SELECT n.sample_id AS id, n.multisample_id
+         FROM ({taken}) t JOIN multisample_notes n ON n.sample_id = t.id"
     )
 }
 
@@ -1025,8 +1092,10 @@ fn filter(query: &LibraryQuery) -> (String, Vec<Value>) {
         values.extend([name.clone(), name]);
     }
     if let Some(crate_id) = query.crate_id {
-        conditions.push("s.id IN (SELECT sample_id FROM crate_samples WHERE crate_id = ?)".into());
-        values.push(Value::Integer(crate_id));
+        conditions.push(is_member_of(
+            "SELECT sample_id FROM crate_samples WHERE crate_id = ?",
+        ));
+        values.extend([Value::Integer(crate_id), Value::Integer(crate_id)]);
     }
     if conditions.is_empty() {
         conditions.push("1".into());

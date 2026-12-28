@@ -138,7 +138,7 @@ impl Core {
                 summary.crates_created.push(name.to_string());
             }
             for id in &ids {
-                if crate::crates::add_crate_sample(&tx, crate_id, id)? {
+                if crate::crates::add_crate_sample(&tx, crate_id, &self.catalog.member_id(id)?)? {
                     summary.crate_samples_added += 1;
                 }
             }

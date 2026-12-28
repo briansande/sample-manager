@@ -2,7 +2,7 @@
 
 mod support;
 
-use sample_library_core::{Core, LocalTime, SoundType, UploadSummary};
+use sample_library_core::{Core, LocalTime, RowSelection, SoundType, UploadSummary};
 use std::cell::Cell;
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -650,7 +650,8 @@ fn a_backup_keeps_a_renamed_crates_folder() {
     assert_eq!(s.listed_folder("Techno Kit"), None);
 }
 
-/// The names of the note Samples of a Multisample, Uploaded in one Crate.
+/// The names of the note Samples of a Multisample that is not joined, being of
+/// toms, Uploaded in one Crate.
 fn note_names(folder: &str, names: &[&str]) -> Vec<String> {
     let library = names.iter().fold(LibraryFixture::empty(), |lib, name| {
         lib.wav(&format!("{folder}/{name}.wav"), WavFormat::MONO_16)
@@ -658,6 +659,11 @@ fn note_names(folder: &str, names: &[&str]) -> Vec<String> {
     let s = setup(library);
     let id = |name: &&str| format!("{folder}/{name}.wav");
     let samples: Vec<String> = names.iter().map(id).collect();
+    let notes = RowSelection {
+        samples: samples.clone(),
+        ..RowSelection::default()
+    };
+    s.core.set_sound_type(&notes, Some(SoundType::Tom)).unwrap();
     let kit = s.crate_of("Kit", &[]);
     s.core.add_to_crate(kit, &samples).unwrap();
     let summary = s.core.upload(kit).unwrap();

@@ -49,6 +49,7 @@ fn added(sample_id: &str, card_path: &str) -> UploadedFile {
     UploadedFile {
         sample_id: sample_id.to_string(),
         card_path: card_path.to_string(),
+        joined: false,
     }
 }
 

@@ -11,7 +11,7 @@ Your sample folders are only ever read. The app never moves, renames or deletes 
 - **One row per sound.** A Rescan walks your Library Root and lists every Sample once, even when a Pack ships it twice (say a 24-bit Pack and its "- 16bit" sibling). Those copies become **Versions** of one Sample. The best one is used unless you pick another.
 - **Audition fast.** Click a row to play it and see its waveform. Up/Down move through the list and play as you go, and Space replays or stops. Recently played audio is cached locally, so a slow network drive stays quick.
 - **Sound Types and Tags.** Each Sample gets a Sound Type (KICK, SNARE, HAT, PAD, LOOP…) and Auto Tags worked out from its path. You add your own User Tags, one at a time or in bulk. Search, filter by Sound Type, Pack or any combination of Tags, and click the Name, Pack or Size header to sort.
-- **Multisamples.** Sets of the same sound at successive pitches, named by note or by MIDI number, collapse into one row that expands to its notes (Right/Left arrows). Checking the row, or dragging it onto a Crate, takes only its Cs from C1 to C5: five files instead of up to 128. Any other note can be added on its own from the expanded row.
+- **Multisamples.** Sets of the same sound at successive pitches, named by note or by MIDI number, collapse into one row that expands to its notes (Right/Left arrows). Checking the row, or dragging it onto a Crate, takes the whole sound as one item, which goes to the Card as one file holding every note from C0 to C5. On the M8, load it in a Sampler and set SLICE to FILE: each key then plays its own recording. Multisamples of drums, percussion and loops are not joined: they give their Cs from C1 to C5 as separate files, and any other note can be added on its own from the expanded row.
 - **Series.** Numbered hits of a drum sound, such as `BD A 808 Decay A 01` to `06`, collapse into one row too. Checking the row, dragging it onto a Crate, tagging it or changing its Sound Type takes every hit in it that matches the search and filters.
 - **Packs at a glance.** The Pack view shows every Pack as a card. **Add to Crate…** puts a whole Pack into a new or existing Crate, leaving out any Sound Types you don't want. You can also Check a whole Pack with one click, or double-click to open it. Each card also says how much of the Pack is on the Card.
 - **Crates.** Gather Samples into named sets, such as "Techno Kit", to upload together. Drag a Sample or a whole Selection onto a Crate to add it.
@@ -50,7 +50,7 @@ Remove from here is the only way the app takes anything off the Card. It asks fi
 | --- | --- |
 | Up / Down | Move through the list and play |
 | Space | Replay or stop |
-| C | Check or Uncheck the playing row (for a Multisample's row, its Cs from C1 to C5; for a Series' row, its hits) |
+| C | Check or Uncheck the playing row (for a Multisample's row, the whole sound, or its Cs from C1 to C5 if it is of drums, percussion or loops; for a Series' row, its hits) |
 | Right / Left | Expand or collapse a Multisample or Series, or the focused Crate folder in the Card view (Tab reaches it; Enter works too) |
 | Shift+Up / Shift+Down | Extend the highlight |
 | Enter | Open the highlighted Pack (in the Pack view) |

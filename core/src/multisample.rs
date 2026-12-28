@@ -11,6 +11,7 @@
 //! (`SFM-MicroMoog1-60`).
 
 use crate::series::{split_number, FoundSeries};
+use crate::SoundType;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
 
@@ -22,6 +23,19 @@ const MIN_NOTES: usize = 3;
 const MIDI_NOTES: RangeInclusive<i64> = 12..=127;
 const MIN_MIDI_NOTES: usize = 20;
 
+/// The pitch of C3, which a Multisample's row plays (or the note nearest it).
+pub(crate) const MIDDLE_C: i32 = 60;
+
+/// Whether a Multisample of this Sound Type goes to the Card as one joined
+/// file. Drums, percussion and loops are played one Sample at a time.
+pub(crate) fn is_joined(sound_type: SoundType) -> bool {
+    use SoundType::*;
+    !matches!(
+        sound_type,
+        Kick | Snare | Clap | Hat | Cymbal | Tom | Perc | Loop
+    )
+}
+
 /// A Multisample found among the Catalog's Samples.
 pub struct FoundMultisample {
     /// The folder of its notes plus its name, `/`-separated. One named by MIDI
@@ -30,6 +44,17 @@ pub struct FoundMultisample {
     pub name: String,
     /// Its notes, in pitch order.
     pub notes: Vec<FoundNote>,
+}
+
+impl FoundMultisample {
+    /// The note that stands for a joined Multisample in Crates, Checks and the
+    /// Record file: the one nearest C3, the lower on a tie.
+    pub fn stand_in(&self) -> &FoundNote {
+        self.notes
+            .iter()
+            .min_by_key(|n| ((n.pitch - MIDDLE_C).abs(), n.pitch))
+            .expect("a Multisample has notes")
+    }
 }
 
 pub struct FoundNote {

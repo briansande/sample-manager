@@ -72,6 +72,57 @@ pub fn read_peaks(path: &Path, points: usize) -> std::io::Result<Vec<Peak>> {
     Ok(peaks)
 }
 
+/// A WAV's whole audio.
+pub(crate) struct Sound {
+    pub sample_rate: u32,
+    channels: u16,
+    /// Interleaved by channel, from -1.0 to 1.0.
+    pub samples: Vec<f32>,
+}
+
+impl Sound {
+    /// With one channel copied to every new one, or those beyond `channels` dropped.
+    pub fn with_channels(self, channels: u16) -> Sound {
+        if self.channels == channels {
+            return self;
+        }
+        let own = self.channels as usize;
+        let samples = self
+            .samples
+            .chunks_exact(own)
+            .flat_map(|frame| (0..channels as usize).map(move |c| frame[c.min(own - 1)]))
+            .collect();
+        Sound {
+            channels,
+            samples,
+            ..self
+        }
+    }
+}
+
+/// The audio of the WAV at `path`, or `None` if its header or sample encoding
+/// can't be read.
+pub(crate) fn read_sound(path: &Path) -> std::io::Result<Option<Sound>> {
+    let mut file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let Some(audio) = locate_audio(&mut BufReader::new(&file), file_len) else {
+        return Ok(None);
+    };
+    let Some(decode) = decoder(&audio.format) else {
+        return Ok(None);
+    };
+    let format = audio.format;
+    let mut bytes = vec![0u8; (audio.frames * u64::from(format.block_align)) as usize];
+    file.seek(SeekFrom::Start(audio.data_start))?;
+    file.read_exact(&mut bytes)?;
+    let bytes_per_sample = (format.block_align / format.channels) as usize;
+    Ok(Some(Sound {
+        sample_rate: format.sample_rate,
+        channels: format.channels,
+        samples: bytes.chunks_exact(bytes_per_sample).map(decode).collect(),
+    }))
+}
+
 const FORMAT_PCM: u16 = 1;
 const FORMAT_FLOAT: u16 = 3;
 const FORMAT_EXTENSIBLE: u16 = 0xFFFE;

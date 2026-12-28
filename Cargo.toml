@@ -1,3 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["core", "src-tauri"]
+
+# The app is used as a dev build, and joining a Multisample is heavy arithmetic.
+[profile.dev.package.sample_library_core]
+opt-level = 2

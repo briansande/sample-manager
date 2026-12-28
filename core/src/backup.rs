@@ -6,7 +6,7 @@ use crate::card_namer::crate_folder_name;
 use crate::card_record::card_key;
 use crate::catalog::{
     all_sound_type_overrides, all_user_tags, replace_sound_type_overrides, replace_user_tags,
-    Catalog, ChosenSettings,
+    settle_joined, Catalog, ChosenSettings,
 };
 use crate::checks::{all_checks, replace_checks};
 use crate::crates::{all_crates, crate_name, replace_crates, CrateContents};
@@ -523,6 +523,7 @@ impl Core {
         replace_checks(&tx, checks)?;
         Catalog::replace_chosen_versions(&tx, chosen_versions)?;
         replace_sound_type_overrides(&tx, sound_types)?;
+        settle_joined(&tx)?;
         tx.commit()?;
         Ok(())
     }

@@ -3,8 +3,9 @@
 mod library_query;
 
 pub(crate) use library_query::{
-    all_sound_type_overrides, all_user_tags, matching_sample_ids, replace_sound_type_overrides,
-    replace_user_tags, taken_from_pack, taken_matching_sample_ids, USER_TAG_AND_OVERRIDE_IDS,
+    all_sound_type_overrides, all_user_tags, as_members, checked_with_notes, matching_sample_ids,
+    replace_sound_type_overrides, replace_user_tags, taken_from_multisamples, taken_from_pack,
+    taken_matching_sample_ids, USER_TAG_AND_OVERRIDE_IDS,
 };
 
 use crate::scanner::{KnownHeader, RankFacts, ScannedSample, DEFAULT_SKIP_LIST};
@@ -112,6 +113,28 @@ fn upgrade_samples_table(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Drop the notes of a Catalog made before Multisamples had a stand-in note;
+/// returns whether it did, so that they are grouped anew without a Rescan.
+fn drop_notes_without_stand_in(conn: &Connection) -> rusqlite::Result<bool> {
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('multisample_notes')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let outdated = !columns.is_empty() && !columns.iter().any(|c| c == "stand_in_id");
+    if outdated {
+        conn.execute_batch("DROP TABLE multisample_notes;")?;
+    }
+    Ok(outdated)
+}
+
+/// Make every joined Multisample with a note among the Checks or in a Crate one
+/// member there, its stand-in note. Needed after anything that changes which
+/// Multisamples are joined, or that brings in members from outside.
+pub(crate) fn settle_joined(conn: &Connection) -> rusqlite::Result<()> {
+    crate::checks::settle_joined(conn)?;
+    crate::crates::settle_joined(conn)
+}
+
 fn fill_folder_bpms(conn: &Connection) -> rusqlite::Result<()> {
     let mut update = conn.prepare("UPDATE samples SET folder_bpm = ?2 WHERE id = ?1")?;
     let samples = conn
@@ -193,6 +216,7 @@ impl Catalog {
         upgrade_samples_table(&conn)?;
         crate::checks::create_tables(&conn)?;
         crate::crates::create_tables(&conn)?;
+        let ungrouped = drop_notes_without_stand_in(&conn)?;
         conn.execute_batch(
             "-- Multisample grouping: rebuilt from the samples table after every scan.
             CREATE TABLE IF NOT EXISTS multisample_notes (
@@ -200,17 +224,27 @@ impl Catalog {
                 multisample_id   TEXT NOT NULL,
                 multisample_name TEXT NOT NULL,
                 note             TEXT NOT NULL,
-                pitch            INTEGER NOT NULL
+                pitch            INTEGER NOT NULL,
+                -- The note that stands for the whole Multisample where it is
+                -- joined (see joined_notes).
+                stand_in_id      TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS multisample_notes_by_multisample
-                ON multisample_notes (multisample_id, pitch);",
+                ON multisample_notes (multisample_id, pitch);
+            CREATE INDEX IF NOT EXISTS multisample_notes_by_stand_in
+                ON multisample_notes (stand_in_id);",
         )?;
         library_query::create_tables(&conn)?;
         crate::import::migrate_imported_tags(&conn)?;
-        Ok(Catalog {
+        let catalog = Catalog {
             conn,
             ordering: RefCell::new(None),
-        })
+        };
+        if ungrouped {
+            catalog.regroup_samples()?;
+            settle_joined(&catalog.conn)?;
+        }
+        Ok(catalog)
     }
 
     /// Replace every Sample with the result of a full scan.
@@ -324,6 +358,37 @@ impl Catalog {
             .prepare_cached("SELECT note FROM multisample_notes WHERE sample_id = ?1")?
             .query_row([id], |r| r.get(0))
             .optional()?)
+    }
+
+    /// The id a Sample has among the Checks and in Crates: for a note of a
+    /// joined Multisample its stand-in note's, else its own.
+    pub fn member_id(&self, id: &str) -> Result<String> {
+        Ok(self.stand_in(id)?.unwrap_or_else(|| id.to_string()))
+    }
+
+    /// The stand-in note of the joined Multisample a Sample is a note of, if any.
+    pub fn stand_in(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT stand_in_id FROM joined_notes WHERE sample_id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The pitch and Chosen Version's path and size of every note of the joined
+    /// Multisample `stand_in` stands for, lowest first.
+    pub fn joined_versions(&self, stand_in: &str) -> Result<Vec<(i32, String, u64)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.pitch, COALESCE(v.path, s.default_path), COALESCE(v.file_size, s.default_size)
+             FROM multisample_notes n JOIN samples s ON s.id = n.sample_id
+             LEFT JOIN chosen_versions c ON c.sample_id = s.id
+             LEFT JOIN versions v ON v.path = c.path AND v.sample_id = s.id
+             WHERE n.stand_in_id = ?1 ORDER BY n.pitch, s.id",
+        )?;
+        let notes = stmt
+            .query_map([stand_in], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(notes)
     }
 
     /// A Sample's Versions, best first.
@@ -626,12 +691,20 @@ impl Catalog {
         {
             let mut insert = tx.prepare(
                 "INSERT INTO multisample_notes
-                    (sample_id, multisample_id, multisample_name, note, pitch)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                    (sample_id, multisample_id, multisample_name, note, pitch, stand_in_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for m in &multisamples {
+                let stand_in = &m.stand_in().sample_id;
                 for n in &m.notes {
-                    insert.execute(params![n.sample_id, m.id, m.name, n.note, n.pitch])?;
+                    insert.execute(params![
+                        n.sample_id,
+                        m.id,
+                        m.name,
+                        n.note,
+                        n.pitch,
+                        stand_in
+                    ])?;
                 }
             }
         }

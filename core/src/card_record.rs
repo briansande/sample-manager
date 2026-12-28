@@ -12,7 +12,8 @@
 //! `card_path` is from the Card root, starting with the folder of the Crate it
 //! was Uploaded in; a Sample has one entry for each Crate folder that holds it;
 //! `version_path` is the Library-relative path of the Version copied;
-//! `uploaded_at` is in seconds since 1970 (UTC).
+//! `uploaded_at` is in seconds since 1970 (UTC). The file of a joined
+//! Multisample has `"joined": true` and names its stand-in note.
 //!
 //! Writing the whole list after each file would make a big Upload slower and
 //! slower, so a running Upload ([`RecordWriter`]) appends one line per file to
@@ -74,6 +75,10 @@ pub(crate) struct RecordedFile {
     pub size: u64,
     /// When it was Uploaded, in seconds since 1970 (UTC).
     pub uploaded_at: u64,
+    /// Whether it holds the whole Multisample `sample_id` is the stand-in note
+    /// of, not that note alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
 }
 
 impl CardRecord {
@@ -158,19 +163,20 @@ impl CardRecord {
         self.write(card_root)
     }
 
-    /// Each file recorded in a Crate's folder, by the identity of the Sample it holds.
-    pub fn in_crate_folder(&self, folder: &str) -> HashMap<&str, &RecordedFile> {
+    /// Each file recorded in a Crate's folder, by the identity of the Sample it
+    /// holds and whether it is a joined Multisample's.
+    pub fn in_crate_folder(&self, folder: &str) -> HashMap<(&str, bool), &RecordedFile> {
         let inside = card_key(&format!("/{MANAGED_FOLDER}/{folder}/"));
         self.files
             .iter()
             .filter(|f| card_key(&f.card_path).starts_with(&inside))
-            .map(|f| (f.sample_id.as_str(), f))
+            .map(|f| ((f.sample_id.as_str(), f.joined), f))
             .collect()
     }
 }
 
 /// Puts an Upload's files on the Card, each recorded before it appears in its
-/// Crate's folder: [`RecordWriter::copy`] some, then [`RecordWriter::put_in_place`].
+/// Crate's folder: [`RecordWriter::write`] some, then [`RecordWriter::put_in_place`].
 pub(crate) struct RecordWriter {
     card_root: PathBuf,
     additions: File,
@@ -195,17 +201,21 @@ impl RecordWriter {
         })
     }
 
-    /// Copy `source` byte-for-byte onto the Card, to become the new file
+    /// Write onto the Card, with `fill`, what becomes the new file
     /// `file.card_path` once [put in place](RecordWriter::put_in_place).
-    pub fn copy(&mut self, source: &Path, mut file: RecordedFile) -> Result<()> {
+    pub fn write(
+        &mut self,
+        mut file: RecordedFile,
+        fill: impl FnOnce(&mut BufWriter<&File>) -> std::io::Result<()>,
+    ) -> Result<()> {
         if on_card(&self.card_root, &file.card_path).exists() {
             return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
         }
-        let mut from = File::open(source)?;
         let to = File::create(self.copying(self.copied.len()))?;
         let mut writer = BufWriter::with_capacity(COPY_BYTES, &to);
-        file.size = std::io::copy(&mut from, &mut writer)?;
+        fill(&mut writer)?;
         writer.flush()?;
+        file.size = to.metadata()?.len();
         to.sync_all()?;
         self.copied.push(file);
         Ok(())

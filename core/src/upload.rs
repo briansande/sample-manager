@@ -14,9 +14,12 @@ use crate::card_record::{
 };
 use crate::card_view::managed_files;
 use crate::crates::{fix_folders, folders_in_use, name_and_folder, release_new_folders};
+use crate::joined::{self, Note};
 use crate::{Core, CrateSample, Error, Result, SoundType};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 /// How many files are copied before they are recorded and put in their folders
@@ -111,8 +114,11 @@ pub struct PlannedFile {
     pub version_path: String,
     /// Where it goes, from the Card root, e.g. `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
     pub card_path: String,
-    /// File size in bytes.
+    /// File size in bytes; about that for a joined Multisample.
     pub size: u64,
+    /// Whether it is a whole Multisample joined into one file, `sample_id` being
+    /// its stand-in note.
+    pub joined: bool,
 }
 
 /// How far an Upload has got, reported after each file.
@@ -150,6 +156,8 @@ pub struct UploadedFile {
     pub sample_id: String,
     /// From the Card root, e.g. `/LIB/Techno Kit/KICK/808 Kick 01.wav`.
     pub card_path: String,
+    /// Whether it is a joined Multisample, which the M8 must slice.
+    pub joined: bool,
 }
 
 /// A Sample an Upload could not put on the Card.
@@ -170,9 +178,26 @@ pub struct FailedUpload {
 pub struct UploadJob {
     plan: UploadPlan,
     card_root: PathBuf,
-    /// The full path on the PC of each planned file's Version, in plan order.
-    sources: Vec<PathBuf>,
+    /// What each planned file is made from, in plan order.
+    sources: Vec<Source>,
     batch: usize,
+}
+
+/// What a file on the Card is made from, by full paths on the PC.
+enum Source {
+    /// Copied byte-for-byte.
+    Version(PathBuf),
+    /// Joined from the notes of a Multisample.
+    Notes(Vec<Note<PathBuf>>),
+}
+
+impl Source {
+    fn write(&self, to: &mut BufWriter<&File>) -> std::io::Result<()> {
+        match self {
+            Source::Version(path) => std::io::copy(&mut File::open(path)?, to).map(|_| ()),
+            Source::Notes(notes) => joined::write(notes, to),
+        }
+    }
 }
 
 /// An Upload that has stopped copying, for [`Core::finish_upload`].
@@ -191,7 +216,7 @@ struct Planning {
     record: CardRecord,
     names: CardNames,
     folders: Vec<String>,
-    sources: Vec<PathBuf>,
+    sources: Vec<Source>,
 }
 
 impl Core {
@@ -351,7 +376,8 @@ impl Core {
                 not_in_library.push(id);
                 continue;
             };
-            let recorded = recorded.get(id.as_str());
+            let joined = self.catalog.stand_in(&id)?.is_some();
+            let recorded = recorded.get(&(id.as_str(), joined));
             let in_folder =
                 recorded.is_some_and(|f| planning.on_disk.contains_key(&card_key(&f.card_path)));
             if in_folder {
@@ -366,6 +392,7 @@ impl Core {
                     let note = self.catalog.note_name(&id)?;
                     let (name, folder_bpm) = self.catalog.original_name(&id)?;
                     let ending = match (&note, sound_type) {
+                        (Some(note), _) if joined => Ending::Joined(note),
                         (Some(note), _) => Ending::Note(note),
                         (None, SoundType::Loop) => Ending::Bpm {
                             in_folder: folder_bpm.as_deref(),
@@ -376,9 +403,16 @@ impl Core {
                     names.claim(&folder, sound_type, &row.pack, &name, ending)
                 }
             };
-            planning.sources.push(self.original_path(&row.path)?);
+            let (source, size) = if joined {
+                self.joined_source(&id)?
+            } else {
+                let path = self.original_path(&row.path)?;
+                (Source::Version(path), self.catalog.version_size(&row.path)?)
+            };
+            planning.sources.push(source);
             files.push(PlannedFile {
-                size: self.catalog.version_size(&row.path)?,
+                size,
+                joined,
                 sample_id: id,
                 version_path: row.path,
                 card_path,
@@ -397,6 +431,19 @@ impl Core {
         }
         Ok(plan)
     }
+
+    /// What the joined file of the Multisample `stand_in` stands for is made
+    /// from, and about how large it will be.
+    fn joined_source(&self, stand_in: &str) -> Result<(Source, u64)> {
+        let mut sizes = Vec::new();
+        let mut notes = Vec::new();
+        for (pitch, path, size) in self.catalog.joined_versions(stand_in)? {
+            sizes.push(Note { pitch, audio: size });
+            let audio = self.original_path(&path)?;
+            notes.push(Note { pitch, audio });
+        }
+        Ok((Source::Notes(notes), joined::estimated_size(&sizes)))
+    }
 }
 
 impl UploadJob {
@@ -411,7 +458,7 @@ impl UploadJob {
         self
     }
 
-    /// Copy each planned file byte-for-byte, recording it on the Card as it
+    /// Copy each planned file byte-for-byte, or join a Multisample's, recording it on the Card as it
     /// goes, and reporting progress after each. A file that cannot be copied is
     /// reported as failed and the rest carry on. An existing file is never
     /// overwritten.
@@ -504,6 +551,7 @@ impl UploadJob {
                 sample_id: file.sample_id.clone(),
                 version_path: file.version_path,
                 size,
+                joined: file.joined,
                 uploaded_at: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs()),
@@ -512,11 +560,12 @@ impl UploadJob {
                 Some(((_, next, _), _)) => next.clone(),
                 None => crate_name.clone(),
             };
-            match writer.copy(source, recorded) {
+            match writer.write(recorded, |to| source.write(to)) {
                 Ok(()) => {
                     let uploaded = UploadedFile {
                         sample_id: file.sample_id,
                         card_path: file.card_path,
+                        joined: file.joined,
                     };
                     waiting.push((crate_id, crate_name, uploaded));
                 }
@@ -526,7 +575,8 @@ impl UploadJob {
                     reason: e.to_string(),
                 }),
             }
-            if writer.waiting() >= self.batch || files.peek().is_none() {
+            // A joined file is large: too much to copy again after a crash.
+            if file.joined || writer.waiting() >= self.batch || files.peek().is_none() {
                 put_in_place(&mut writer, &mut waiting, &mut summary);
             }
             done.files_done += 1;

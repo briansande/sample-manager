@@ -95,9 +95,13 @@ pub struct CardFile {
     pub state: CardFileState,
     /// The identity of the Sample it holds; `None` if unrecognised.
     pub sample_id: Option<String>,
+    /// Whether it holds a joined Multisample, `sample_id` being its stand-in note.
+    pub joined: bool,
     /// Library-relative path of the Version that was copied; `None` if unrecognised.
     pub origin: Option<String>,
-    /// Whether its Sample was taken out of the Crate whose folder it is in. A
+    /// Whether its Sample was taken out of the Crate whose folder it is in, or
+    /// is there now as a joined Multisample where this is one note, or the
+    /// other way round. A
     /// Sample the last Rescan did not find is still in its Crate.
     pub left_crate: bool,
 }
@@ -142,6 +146,7 @@ impl Core {
                         None => CardFileState::Missing,
                     },
                     sample_id: Some(file.sample_id.clone()),
+                    joined: file.joined,
                     origin: Some(file.version_path.clone()),
                     left_crate: false,
                 }
@@ -153,6 +158,7 @@ impl Core {
             size,
             state: CardFileState::Unrecognised,
             sample_id: None,
+            joined: false,
             origin: None,
             left_crate: false,
         }));
@@ -189,13 +195,20 @@ impl Core {
                 .into_iter()
                 .collect();
             for file in folder.folders.iter_mut().flat_map(|f| &mut f.files) {
-                file.left_crate = file
-                    .sample_id
-                    .as_ref()
-                    .is_some_and(|id| !members.contains(id));
+                file.left_crate = match &file.sample_id {
+                    Some(id) => !members.contains(id) || !self.is_as_uploaded(id, file.joined)?,
+                    None => false,
+                };
             }
         }
         Ok(())
+    }
+
+    /// Whether a file Uploaded for a Sample, `joined` or not, is still what an
+    /// Upload would put there. A Sample not in the Library can't be told.
+    fn is_as_uploaded(&self, id: &str, joined: bool) -> Result<bool> {
+        let joined_now = self.catalog.stand_in(id)?.is_some();
+        Ok(joined == joined_now || (joined && self.catalog.sample(id)?.is_none()))
     }
 
     /// How many Samples of each Pack-group are on the Card now, by
@@ -214,7 +227,7 @@ impl Core {
         };
         let on_disk = managed_files(&card.root)?;
         let record = CardRecord::read(&card.root)?;
-        Ok(present_samples(&record.files, &on_disk))
+        self.present_samples(&record.files, &on_disk)
     }
 
     /// [`Core::samples_on_card`], but only what a Crate's own folder holds, for
@@ -227,7 +240,26 @@ impl Core {
         let on_disk = managed_files(&card.root)?;
         let record = CardRecord::read(&card.root)?;
         let in_folder = record.in_crate_folder(&folder);
-        Ok(present_samples(in_folder.into_values(), &on_disk))
+        self.present_samples(in_folder.into_values(), &on_disk)
+    }
+
+    /// Identities of the Samples whose recorded file is on the Card and still
+    /// what an Upload would put there, in order, each once.
+    fn present_samples<'a>(
+        &self,
+        recorded: impl IntoIterator<Item = &'a RecordedFile>,
+        on_disk: &HashMap<String, (String, u64)>,
+    ) -> Result<Vec<String>> {
+        let _reads = self.catalog.conn.unchecked_transaction()?;
+        let mut present: BTreeSet<&str> = BTreeSet::new();
+        for file in recorded {
+            if on_disk.contains_key(&card_key(&file.card_path))
+                && self.is_as_uploaded(&file.sample_id, file.joined)?
+            {
+                present.insert(&file.sample_id);
+            }
+        }
+        Ok(present.into_iter().map(str::to_string).collect())
     }
 
     /// The file to play to audition a file of the Managed Folder, straight
@@ -277,20 +309,6 @@ impl Core {
         }
         record.forget(&gone, &card.root)
     }
-}
-
-/// Identities of the Samples whose recorded file is on the Card, in order,
-/// each once.
-fn present_samples<'a>(
-    recorded: impl IntoIterator<Item = &'a RecordedFile>,
-    on_disk: &HashMap<String, (String, u64)>,
-) -> Vec<String> {
-    let present: BTreeSet<&str> = recorded
-        .into_iter()
-        .filter(|f| on_disk.contains_key(&card_key(&f.card_path)))
-        .map(|f| f.sample_id.as_str())
-        .collect();
-    present.into_iter().map(str::to_string).collect()
 }
 
 /// Every file in the Managed Folder but the app's own, by the [`card_key`] of

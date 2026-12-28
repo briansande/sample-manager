@@ -35,7 +35,7 @@ A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" 
 _Avoid_: Pack family, product
 
 **Pack view**:
-Every Pack-group in the Library as a card, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes only the C1 to C5 notes of each Multisample (see Multisample) but every hit of each Series, and neither uses nor changes the Checks.
+Every Pack-group in the Library as a card, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes each Joined Multisample whole, only the C1 to C5 notes of any other Multisample (see Multisample) but every hit of each Series, and neither uses nor changes the Checks.
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
 
 **Sound Type**:
@@ -63,8 +63,16 @@ The Version of a Sample that is previewed and Uploaded: the best one (highest bi
 _Avoid_: Default version, active version, selected version
 
 **Multisample**:
-A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. Its notes are named in their file names by note name (`Pluck C3`) or by MIDI note number (`SFM-MicroMoog1-60`), and are shown with their note names either way. A numbered set is taken for a Multisample only when its numbers are 12 to 127, at least 20 different ones, and nothing else in its folder is numbered like a Series; in doubt it is a Series. The row stands for every note that matches the search and filters when it is tagged, Unchecked or given a Sound Type, but Checking it or adding it to a Crate takes only the Cs from C1 to C5 among them, or if there are none the one note closest to C3 (named as the Packs do: C-2 is MIDI note 0, C3 is 60). In a Crate view it takes all the notes that Crate holds, as they were already chosen. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
+A group of Samples that are the same sound recorded at successive pitches, shown as one row that expands to its individual notes. Its notes are named in their file names by note name (`Pluck C3`) or by MIDI note number (`SFM-MicroMoog1-60`), and are shown with their note names either way. A numbered set is taken for a Multisample only when its numbers are 12 to 127, at least 20 different ones, and nothing else in its folder is numbered like a Series; in doubt it is a Series. The row stands for every note that matches the search and filters when it is tagged, Unchecked or given a Sound Type, but Checking it or adding it to a Crate takes a Joined Multisample whole; of any other it takes only the Cs from C1 to C5 among them, or if there are none the one note closest to C3 (named as the Packs do: C-2 is MIDI note 0, C3 is 60). In a Crate view it takes all the notes that Crate holds, as they were already chosen. Its notes share one Sound Type choice: changing it on any of them changes them all, shown or not.
 _Avoid_: Instrument, sample set, chromatic set
+
+**Joined Multisample**:
+A Multisample of any Sound Type but the drums (KICK, SNARE, CLAP, HAT, CYMBAL, TOM), PERC and LOOP. It is one item among the Checks and in a Crate, whichever of its notes was picked, and one file on the Card: every note from C0 to C5 one after another at full length, each starting at a marker, for the M8 to slice with SLICE set to FILE. A note it lacks is repitched from the nearest it has. Upload builds the file; the Library holds none. Its single notes can be played and tagged but never go in a Crate or on the Card. A Sound Type choice that makes a Multisample joined, or no longer so, changes what the Checks and Crates hold to match (ADR 0003).
+_Avoid_: Sample chain, sliced sample, instrument
+
+**Stand-in note**:
+The note of a Joined Multisample nearest C3, the lower on a tie, whose Sample identity stands for the whole in the Checks, in Crates and in the Record file.
+_Avoid_: Root note, representative
 
 **Series**:
 Three or more Samples in the same folder whose names are the same apart from a number at the end (e.g. `BD A 808 Decay A 01` to `06`), shown as one row that expands to its hits in number order. Names that are only a number are not grouped. The numbers are not pitches (a set numbered by MIDI note is a Multisample), and the hits may be quite different sounds, so the row stands for every hit that matches the search and filters (in a Crate view, those that Crate holds), whatever is done with it: Checking, Unchecking, adding to a Crate, tagging or changing the Sound Type. Clicking it plays the lowest-numbered of them. A hit changed by itself changes alone. A note of a Multisample is never in a Series.
@@ -87,11 +95,11 @@ A named, user-curated set of Samples chosen to take onto the M8 together (e.g. "
 _Avoid_: Playlist, kit, collection, folder
 
 **Check**:
-To mark a Sample in the Library as one to add to a Crate. Checking a Multisample's row, a whole Pack or every shown row takes only the C1 to C5 notes of each Multisample (see Multisample) but every matching hit of each Series, and its box shows as checked once all it takes are; Unchecking reaches every note or hit. A single note, whatever its pitch, or a single hit can be Checked on its own. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
+To mark a Sample in the Library as one to add to a Crate. Checking a Multisample's row, a whole Pack or every shown row takes each Joined Multisample whole, only the C1 to C5 notes of any other Multisample (see Multisample) but every matching hit of each Series, and its box shows as checked once all it takes are; Unchecking reaches every note or hit. A single hit, or a single note of a Multisample that is not joined, can be Checked on its own; Checking one of a Joined Multisample Checks it whole. Checks stay until the user clears them, across restarts and Rescans. Checking is not selecting: a plain click on a row plays it, and a Selection leaves the checks alone.
 _Avoid_: Tick, mark, select
 
 **Selection**:
-Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for all its shown notes when Unchecking, tagging or changing the Sound Type, and for its C1 to C5 notes when Checking or dragging (all of them in a Crate view). A Series' row stands for all its shown hits, whatever is done. A note or hit highlighted by itself is always taken.
+Rows of the list highlighted together (Shift-click, Ctrl-click, Shift+Up/Down, or Ctrl+A for every shown row) to Check, Uncheck, add or remove User Tags at once with the right-click menu, to change their Sound Type in the detail panel, or to add them to a Crate by dragging them onto it. Building one never plays anything, and stops whatever is playing. It is temporary: never saved, and cleared by a plain click, Escape or any change to the list. A Multisample's row in it stands for all its shown notes when Unchecking, tagging or changing the Sound Type, and when Checking or dragging for the whole of a Joined Multisample or the C1 to C5 notes of any other (all of them in a Crate view). A Series' row stands for all its shown hits, whatever is done. A note or hit highlighted by itself is always taken.
 _Avoid_: Highlight, multi-select, and "selection" for checked Samples
 
 **Import file**:
@@ -125,7 +133,7 @@ The single folder on the Card that the app owns: `/LIB`, with one folder per Upl
 _Avoid_: Sync folder, output folder
 
 **Card name**:
-The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Multisample's note always ends in its note (e.g. `SH5 Fisherman C3`), and a loop's in its BPM, if its name or folder says one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. A name ending in a BPM leaves out "loop", and when cut keeps the loop's own number (`STO_Loops_A_07_G#` → `ModularC STO A07 120`). Decided once for each Crate's folder, at Upload.
+The short file name a Sample gets on the Card: its Pack prefix, then its own name, within about 24 characters. A Joined Multisample ends in the notes it holds (`SH5 Fisherman C0-C5`), any other Multisample's note in its note (e.g. `808 Tom C3`), and a loop's in its BPM, if its name or folder says one (e.g. `LinL HH Stop 105`), before any number that avoids a clash. A name ending in a BPM leaves out "loop", and when cut keeps the loop's own number (`STO_Loops_A_07_G#` → `ModularC STO A07 120`). Decided once for each Crate's folder, at Upload.
 _Avoid_: Short name, M8 name
 
 **Pack prefix**:
@@ -137,7 +145,7 @@ The app's list, kept inside the Managed Folder, of every file an Upload put ther
 _Avoid_: Manifest, index, sync state
 
 **Upload**:
-Copying a Crate's Samples into that Crate's folder in the Managed Folder. A Sample already in that folder is skipped, wherever else on the Card it is. Only Crates can be Uploaded: one, or all of them at once, each into its own folder. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
+Copying a Crate's Samples into that Crate's folder in the Managed Folder, building the file of each Joined Multisample as it goes. A Sample already in that folder is skipped, wherever else on the Card it is. Only Crates can be Uploaded: one, or all of them at once, each into its own folder. Upload only ever adds. It can be cancelled between files: what was copied stays, and Uploading again copies the rest.
 _Avoid_: Sync, send, push, export
 
 **Remove**:
@@ -145,7 +153,7 @@ Erasing files from the Managed Folder, done explicitly from the Card view: Sampl
 _Avoid_: Delete, unsync
 
 **Card view**:
-What is actually on the Card, read fresh each time: one row for each Crate's folder in the Managed Folder, named with its Crate where the two names differ, with its number of files, their size on the Card, and how many are Missing, Unrecognised or no longer in the Crate. An expanded row lists its Sound Type folders and in them the files, each with its Library origin. Below the rows is everything outside `/LIB`, shown read-only. A Sample in two Crates' folders is listed in both, and each file is Removed by itself. A file whose Sample was taken out of the Crate is labelled "No longer in this Crate" but stays until it is Removed; a Sample the last Rescan did not find is still in its Crate. A folder no Crate has any more is still shown, as no Crate's even if a new Crate has the old one's name, until an Upload of that Crate carries on in it.
+What is actually on the Card, read fresh each time: one row for each Crate's folder in the Managed Folder, named with its Crate where the two names differ, with its number of files, their size on the Card, and how many are Missing, Unrecognised or no longer in the Crate. An expanded row lists its Sound Type folders and in them the files, each with its Library origin. Below the rows is everything outside `/LIB`, shown read-only. A Sample in two Crates' folders is listed in both, and each file is Removed by itself. A file whose Sample was taken out of the Crate, or is there now as a Joined Multisample where the file is a single note (or the other way round), is labelled "No longer in this Crate" but stays until it is Removed; a Sample the last Rescan did not find is still in its Crate. A folder no Crate has any more is still shown, as no Crate's even if a new Crate has the old one's name, until an Upload of that Crate carries on in it.
 _Avoid_: Card browser, device view
 
 **Missing**:

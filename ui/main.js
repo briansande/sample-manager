@@ -395,7 +395,7 @@ function rowElement(v, pos, row) {
       badge.textContent = `${row.version_count} Versions`;
       name.append(badge);
     }
-    name.append(...onCardMarker([row.id]));
+    name.append(...onCardMarker(takenBy(row)));
     tr.append(checkCell(pos, row), name);
   }
   const soundType = document.createElement("td");
@@ -1496,7 +1496,7 @@ let checked = new Set();
 
 /** The Samples a row takes when Checked. */
 function takenBy(row) {
-  return groupOf(row)?.taken ?? [row.id];
+  return groupOf(row)?.taken ?? [row.stand_in ?? row.id];
 }
 
 /** The marker of a row that takes the Samples `ids`, as a list: empty if none of them is on the Card. */
@@ -1621,7 +1621,7 @@ async function rowMenuSubject(pos, row) {
     return onSelection(plural(await invoke("count_selected", { selection: picked }), "selected Sample"), picked);
   }
   const group = groupOf(row);
-  if (!group && checked.has(row.id)) {
+  if (!group && takenBy(row).every((id) => checked.has(id))) {
     return { title: plural(checked.size, "checked Sample"), target: { kind: "checked" } };
   }
   const title = group ? `${group.name}, ${countMembers(group)}` : row.name;
@@ -2567,7 +2567,9 @@ function describeUpload(summary) {
   const failures = summary.failed.slice(0, FAILURES_SHOWN).map((f) => `“${f.crate_name}”, ${f.sample_id}: ${f.reason}.`);
   const more = summary.failed.length - failures.length;
   if (more > 0) failures.push(`and ${more.toLocaleString()} more.`);
-  return [`Upload ${summary.cancelled ? "cancelled" : "done"}: ${parts}.`, ...failures].join(" ");
+  const joined = summary.added.filter((f) => f.joined).length;
+  const reminder = joined > 0 ? [`On the M8, set SLICE to FILE for ${joined === 1 ? "the Multisample" : `the ${joined.toLocaleString()} Multisamples`} added (names ending in C0-C5).`] : [];
+  return [`Upload ${summary.cancelled ? "cancelled" : "done"}: ${parts}.`, ...reminder, ...failures].join(" ");
 }
 
 function setUploading(on) {

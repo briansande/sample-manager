@@ -180,7 +180,7 @@ fn a_multisample_and_a_series_of_the_same_name_are_two_rows() {
         (multisample.name.as_str(), multisample.note_count),
         ("Pluck", 3)
     );
-    assert_eq!(multisample.taken, kick_ids(&["Pluck C2", "Pluck C3"]));
+    assert_eq!(multisample.taken, kick_ids(&["Pluck C3"]));
     let hits = page.rows.iter().find_map(|r| r.series.as_ref()).unwrap();
     assert_eq!((hits.name.as_str(), hits.hit_count), ("Pluck", 3));
 }

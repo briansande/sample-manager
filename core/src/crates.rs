@@ -4,7 +4,7 @@
 //! user removes it. The folder an Upload gives a Crate on the Card is kept here too.
 //! Crates never touch the Library or the Card.
 
-use crate::catalog::taken_from_pack;
+use crate::catalog::{taken_from_multisamples, taken_from_pack};
 use crate::{Core, Error, Result, RowSelection, SampleRow, SoundType};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,8 @@ pub struct Crate {
     /// Its folder on the Card, whatever the Crate is called now; `None` before
     /// its first Upload.
     pub folder: Option<String>,
-    /// How many Samples the Crate holds, including any missing from the Library.
+    /// How many Samples the Crate holds, including any missing from the
+    /// Library. A joined Multisample counts as one.
     pub sample_count: usize,
 }
 
@@ -126,6 +127,56 @@ pub(crate) fn release_new_folders(conn: &Connection, crates: &HashSet<i64>) -> R
     }
     tx.execute("DELETE FROM new_folders", [])?;
     tx.commit()?;
+    Ok(())
+}
+
+/// See [`crate::catalog::settle_joined`].
+pub(crate) fn settle_joined(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id)
+         SELECT m.crate_id, j.stand_in_id
+         FROM crate_samples m CROSS JOIN joined_notes j ON j.sample_id = m.sample_id;
+         DELETE FROM crate_samples WHERE sample_id IN (
+            SELECT sample_id FROM joined_notes WHERE sample_id <> stand_in_id);",
+    )
+}
+
+/// In every Crate, replace the stand-in note of each of these Multisamples, by
+/// id, that is no longer joined with the notes adding it takes now.
+pub(crate) fn split_joined(conn: &Connection, multisamples: &[String]) -> rusqlite::Result<()> {
+    let ids = serde_json::to_string(multisamples).expect("strings serialise");
+    let taken = taken_from_multisamples();
+    let stood_in: Vec<(i64, String, String)> = conn
+        .prepare(
+            "SELECT m.crate_id, m.sample_id, n.multisample_id
+             FROM crate_samples m JOIN multisample_notes n ON n.sample_id = m.sample_id
+             WHERE n.multisample_id IN (SELECT value FROM json_each(?1))
+                AND n.sample_id NOT IN (SELECT sample_id FROM joined_notes)",
+        )?
+        .query_map([&ids], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if stood_in.is_empty() {
+        return Ok(());
+    }
+    let mut taken_by_multisample: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stmt = conn.prepare(&taken)?;
+    let mut rows = stmt.query([&ids])?;
+    while let Some(r) = rows.next()? {
+        let notes = taken_by_multisample.entry(r.get(1)?).or_default();
+        notes.push(r.get(0)?);
+    }
+    for (crate_id, stand_in, multisample) in &stood_in {
+        conn.execute(
+            "DELETE FROM crate_samples WHERE crate_id = ?1 AND sample_id = ?2",
+            params![crate_id, stand_in],
+        )?;
+        for note in taken_by_multisample.get(multisample).into_iter().flatten() {
+            conn.execute(
+                "INSERT OR IGNORE INTO crate_samples (crate_id, sample_id) VALUES (?1, ?2)",
+                params![crate_id, note],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -285,7 +336,7 @@ impl Core {
             if self.catalog.sample(sample_id)?.is_none() {
                 return Err(Error::UnknownSample(sample_id.clone()));
             }
-            add_crate_sample(&tx, id, sample_id)?;
+            add_crate_sample(&tx, id, &self.catalog.member_id(sample_id)?)?;
         }
         tx.commit()?;
         Ok(())
@@ -395,7 +446,7 @@ impl Core {
         for sample_id in sample_ids {
             tx.execute(
                 "DELETE FROM crate_samples WHERE crate_id = ?1 AND sample_id = ?2",
-                params![id, sample_id],
+                params![id, self.catalog.member_id(sample_id)?],
             )?;
         }
         tx.commit()?;

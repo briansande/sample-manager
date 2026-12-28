@@ -54,16 +54,13 @@ fn members(core: &Core, crate_id: i64) -> Vec<String> {
 }
 
 #[test]
-fn a_new_crate_holds_each_sample_of_the_pack_group_once_and_only_the_cs_of_a_multisample() {
+fn a_new_crate_holds_each_sample_of_the_pack_group_once_and_a_multisample_as_one() {
     let (_data, core) = scanned(&library());
 
     let created = core.create_crate_from_pack(" Drums ", DRUMS, &[]).unwrap();
 
-    assert_eq!((created.name.as_str(), created.sample_count), ("Drums", 6));
-    assert_eq!(
-        members(&core, created.id),
-        [HAT, KICK, SNARE, &pluck("C1"), &pluck("C3"), &pluck("C5")]
-    );
+    assert_eq!((created.name.as_str(), created.sample_count), ("Drums", 4));
+    assert_eq!(members(&core, created.id), [HAT, KICK, SNARE, &pluck("C3")]);
     assert_eq!(core.list_crates().unwrap(), [created]);
 }
 
@@ -94,7 +91,7 @@ fn the_pack_s_sound_types_are_counted_as_they_would_be_added() {
             (SoundType::Kick, 1, 0),
             (SoundType::Snare, 1, 0),
             (SoundType::Hat, 1, 0),
-            (SoundType::Synth, 3, 0),
+            (SoundType::Synth, 1, 0),
         ]
     );
     assert_eq!(
@@ -103,7 +100,7 @@ fn the_pack_s_sound_types_are_counted_as_they_would_be_added() {
             (SoundType::Kick, 1, 1),
             (SoundType::Snare, 1, 0),
             (SoundType::Hat, 1, 0),
-            (SoundType::Synth, 3, 1),
+            (SoundType::Synth, 1, 1),
         ]
     );
 }
@@ -137,22 +134,11 @@ fn an_existing_crate_keeps_what_it_holds_and_gets_the_rest() {
     assert_eq!(
         addition,
         CrateAddition {
-            added: 4,
-            already_in: 1
+            added: 1,
+            already_in: 2
         }
     );
-    assert_eq!(
-        members(&core, kit),
-        [
-            KICK,
-            SNARE,
-            &pluck("C1"),
-            &pluck("C3"),
-            &pluck("C5"),
-            &pluck("D2"),
-            other
-        ]
-    );
+    assert_eq!(members(&core, kit), [KICK, SNARE, &pluck("C3"), other]);
 }
 
 #[test]

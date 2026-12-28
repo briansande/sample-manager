@@ -129,7 +129,7 @@ fn checking_a_selection_checks_every_sample_it_takes() {
 
     let newly = core.check_selected(&all_but_bell()).unwrap();
 
-    let taken = vec![path("Arp.wav"), path("Pluck C2.wav"), path("Zap.wav")];
+    let taken = vec![path("Arp.wav"), path("Pluck D3.wav"), path("Zap.wav")];
     assert_eq!(newly, 3);
     assert_eq!(core.checked_samples().unwrap(), taken);
 }

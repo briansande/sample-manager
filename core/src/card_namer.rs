@@ -5,6 +5,7 @@
 
 use crate::bpm;
 use crate::card_record::card_key;
+use crate::joined;
 use crate::multisample;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -63,6 +64,8 @@ fn is_reserved(name: &str) -> bool {
 pub(crate) enum Ending<'a> {
     /// A note of a Multisample: its note name.
     Note(&'a str),
+    /// A joined Multisample, named after this note of it: the range it holds.
+    Joined(&'a str),
     /// A LOOP: the BPM in its name, else the one only its folder says, if any.
     Bpm { in_folder: Option<&'a str> },
     /// Any other Sample: nothing its name does not.
@@ -94,6 +97,10 @@ impl FolderNames {
             Ending::Note(note) => (
                 multisample::base_name(sample_name, note).to_string(),
                 Some(note.to_string()),
+            ),
+            Ending::Joined(note) => (
+                multisample::base_name(sample_name, note).to_string(),
+                Some(joined::RANGE_NAME.to_string()),
             ),
             Ending::Bpm { in_folder } => match bpm::in_name(sample_name) {
                 Some(named) => (named.rest, Some(named.bpm)),
