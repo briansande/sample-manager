@@ -207,39 +207,85 @@ fn a_synthesizers_name_makes_a_synth_only_when_nothing_else_matches() {
 }
 
 #[test]
+fn a_packs_name_decides_the_sound_type_of_its_invented_names() {
+    use SoundType::*;
+    expect_sound_types(&[
+        (
+            "V/Synare From Mars/WAV/UFO Babies/UFO Babies Synare Dry 01.wav",
+            Fx,
+        ),
+        ("V/Synare From Mars/WAV/Toms/Tom Synare 01.wav", Tom),
+        ("V/Found Sounds From Mars/WAV/Wood/WoodClick-Clean.wav", Fx),
+        ("V/Wendel From Mars/WAV/20. Xplo/Xplo Wendel 01.wav", Perc),
+        (
+            "V/Dr Sample From Mars/WAV/05. Guitar/Muted Strat Dr Sample 01 G1.wav",
+            Synth,
+        ),
+        (
+            "V/Trumpet Fragments From Mars/WAV/Breezy Trumpet F2.wav",
+            Synth,
+        ),
+    ]);
+}
+
+#[test]
+fn a_multisample_in_a_noise_pack_is_still_a_synth() {
+    use SoundType::*;
+    expect_sound_types(&[
+        ("V/Synare From Mars/WAV/Zorp/Zorp C3.wav", Synth),
+        ("V/Synare From Mars/WAV/Zorp/Zorp D3.wav", Synth),
+        ("V/Synare From Mars/WAV/Zorp/Zorp E3.wav", Synth),
+    ]);
+}
+
+#[test]
+fn vague_words_count_only_when_nothing_else_matches() {
+    use SoundType::*;
+    expect_sound_types(&[
+        ("V/P/WAV/Kits/Perky/Tabla MPC3000 02.wav", Perc),
+        ("V/P/WAV/Kits/OG Kit/SS Lindrum Orig 11.wav", Perc),
+        ("V/P/WAV/Kits/Tite Kit/MA Jupiter Crunch Hi 03.wav", Perc),
+        ("V/P/WAV/Demo/005_JD-800_SYNTHBASS.wav", Bass),
+        ("V/P/WAV/Demo/008_MDK_HATOPEN10TRIM.wav", Hat),
+        ("V/P/WAV/Snares/Roll 01.wav", Snare),
+        ("V/P/WAV/Kits/Cave/Woop MPC2000.wav", Other),
+    ]);
+}
+
+#[test]
 fn an_unmatched_note_of_a_multisample_is_a_synth() {
     let library = LibraryFixture::empty()
         .wav(
-            "V/SH5/WAV/Resonant Flute/88ResonantFlute_SH5_E5.wav",
+            "V/P/WAV/Resonant Flute/88ResonantFlute_SH5_E5.wav",
             WavFormat::MONO_16,
         )
         .wav(
-            "V/SH5/WAV/Resonant Flute/89ResonantFlute_SH5_F5.wav",
+            "V/P/WAV/Resonant Flute/89ResonantFlute_SH5_F5.wav",
             WavFormat::MONO_16,
         )
         .wav(
-            "V/SH5/WAV/Resonant Flute/90ResonantFlute_SH5_F#5.wav",
+            "V/P/WAV/Resonant Flute/90ResonantFlute_SH5_F#5.wav",
             WavFormat::MONO_16,
         )
         .wav(
-            "V/SH5/WAV/Resonant Flute/Resonant Flute Demo.wav",
+            "V/P/WAV/Resonant Flute/Resonant Flute Demo.wav",
             WavFormat::MONO_16,
         );
     let (_data, core) = scanned(&library);
 
     let tagging = |file: &str| {
-        let id = format!("V/SH5/WAV/Resonant Flute/{file}");
+        let id = format!("V/P/WAV/Resonant Flute/{file}");
         let detail = core.get_sample_detail(&id).unwrap();
         let tags: Vec<String> = detail.tags.into_iter().map(|t| t.name).collect();
         (detail.sound_type, tags)
     };
-    let synth = (SoundType::Synth, vec!["SH5".into(), "synth".into()]);
+    let synth = (SoundType::Synth, vec!["P".into(), "synth".into()]);
     assert_eq!(tagging("88ResonantFlute_SH5_E5.wav"), synth);
     assert_eq!(tagging("89ResonantFlute_SH5_F5.wav"), synth);
     assert_eq!(tagging("90ResonantFlute_SH5_F#5.wav"), synth);
     assert_eq!(
         tagging("Resonant Flute Demo.wav"),
-        (SoundType::Other, vec!["SH5".into()])
+        (SoundType::Other, vec!["P".into()])
     );
 }
 

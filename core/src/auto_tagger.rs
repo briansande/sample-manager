@@ -324,18 +324,109 @@ const HIT_RULES: &[Rule] = &[Rule {
     keywords: &["drum", "drums", "bell", "bells"],
 }];
 
-/// Tried on the Pack's own name when nothing inside it matches: Packs recorded
-/// from one synthesizer, whose patches have invented names.
-const PACK_RULE: Rule = Rule {
-    sound_type: SoundType::Synth,
-    keywords: &[
-        "minimoog",
-        "oberheim matrix",
-        "roland alpha juno",
-        "roland jv",
-        "yamaha pss",
-    ],
-};
+/// Tried on the Pack's own name when nothing inside it matches: Packs whose
+/// Samples have invented names. On a Multisample's note only the SYNTH rule is
+/// tried, as a pitched set is an instrument to play whatever its Pack.
+const PACK_RULES: &[Rule] = &[
+    Rule {
+        sound_type: SoundType::Synth,
+        keywords: &[
+            "minimoog",
+            "oberheim matrix",
+            "roland alpha juno",
+            "roland jv",
+            "yamaha pss",
+            "modular creations",
+            "dr sample",
+            "mirage",
+            "tape fragments",
+            "trumpet fragments",
+            "sh 5",
+            "sys 100 m",
+        ],
+    },
+    Rule {
+        sound_type: SoundType::Perc,
+        keywords: &["wendel", "modular drums"],
+    },
+    Rule {
+        sound_type: SoundType::Fx,
+        keywords: &["synare", "found sounds", "databenders"],
+    },
+];
+
+/// Tried last, and not on a Multisample's note: words too vague, or names too
+/// particular to one Pack, to outrank anything else in the path. Many are hits
+/// copied into a kit folder, which take the type of the originals.
+const VAGUE_RULES: &[Rule] = &[
+    Rule {
+        sound_type: SoundType::Clap,
+        keywords: &["clapnormal"],
+    },
+    Rule {
+        sound_type: SoundType::Hat,
+        keywords: &["hatopen"],
+    },
+    Rule {
+        sound_type: SoundType::Cymbal,
+        keywords: &["crashtwo"],
+    },
+    Rule {
+        sound_type: SoundType::Bass,
+        keywords: &["synthbass"],
+    },
+    Rule {
+        sound_type: SoundType::Loop,
+        keywords: &["loopoz"],
+    },
+    Rule {
+        sound_type: SoundType::Synth,
+        keywords: &[
+            "synht",
+            "saw",
+            "jd 800",
+            "blip perkons",
+            "stun perkons",
+            "click lxr",
+        ],
+    },
+    Rule {
+        sound_type: SoundType::Fx,
+        keywords: &[
+            "scratch", "rev mo", "rev 2 mo", "rev b", "chrev", "buzzer", "rise", "growl",
+            "blaster", "stun gun", "dripper",
+        ],
+    },
+    Rule {
+        sound_type: SoundType::Perc,
+        keywords: &[
+            "tabla",
+            "udu",
+            "brush",
+            "roll",
+            "whistle",
+            "ss lindrum",
+            "ma jupiter",
+            "wendel",
+            "tone",
+            "splat",
+            "wub",
+            "crunch",
+            "smash",
+            "blip",
+            "clack",
+            "click",
+            "cup verb",
+            "knock",
+            "muffed",
+            "punch",
+            "scatter",
+            "slap",
+            "springy",
+            "thump",
+        ],
+    },
+];
 
 /// The Auto Tags and Sound Type of the Sample with identity `id` (its
 /// Pack-group path plus its relative path in the Pack, `/`-separated) in the
@@ -347,8 +438,14 @@ pub fn auto_tag(id: &str, pack: &str, is_multisample_note: bool) -> AutoTagging 
     } else {
         SoundType::Other
     };
-    let sound_type = matched_sound_type(in_pack_parts(id, pack), is_multisample_note)
-        .or_else(|| matches(&PACK_RULE, &words(pack)).then_some(PACK_RULE.sound_type))
+    let parts: Vec<Vec<String>> = in_pack_parts(id, pack).into_iter().map(words).collect();
+    let sound_type = matched_sound_type(&parts, is_multisample_note)
+        .or_else(|| pack_sound_type(pack, is_multisample_note))
+        .or_else(|| {
+            (!is_multisample_note)
+                .then(|| nearest_match(VAGUE_RULES, &parts))
+                .flatten()
+        })
         .unwrap_or(fallback);
     let mut tags = Vec::new();
     if !pack.is_empty() {
@@ -377,23 +474,33 @@ fn in_pack_parts<'a>(id: &'a str, pack: &str) -> Vec<&'a str> {
     inside
 }
 
-fn matched_sound_type(parts: Vec<&str>, is_multisample_note: bool) -> Option<SoundType> {
-    let words: Vec<Vec<String>> = parts.iter().map(|p| words(p)).collect();
-    let all_words: Vec<&Vec<String>> = words.iter().collect();
+fn matched_sound_type(parts: &[Vec<String>], is_multisample_note: bool) -> Option<SoundType> {
     for rule in WHOLE_PATH_RULES {
-        if all_words.iter().any(|w| matches(rule, w)) {
+        if parts.iter().any(|part| matches(rule, part)) {
             return Some(rule.sound_type);
         }
     }
     let hit_rules = if is_multisample_note { &[] } else { HIT_RULES };
     [RULES, LAST_RULES, hit_rules]
         .into_iter()
-        .find_map(|rules| {
-            words
-                .iter()
-                .find_map(|part| rules.iter().find(|rule| matches(rule, part)))
-                .map(|rule| rule.sound_type)
-        })
+        .find_map(|rules| nearest_match(rules, parts))
+}
+
+fn pack_sound_type(pack: &str, is_multisample_note: bool) -> Option<SoundType> {
+    let pack = words(pack);
+    PACK_RULES
+        .iter()
+        .filter(|rule| !is_multisample_note || rule.sound_type == SoundType::Synth)
+        .find(|rule| matches(rule, &pack))
+        .map(|rule| rule.sound_type)
+}
+
+/// The type of the first rule to match the nearest part that any rule matches.
+fn nearest_match(rules: &[Rule], parts: &[Vec<String>]) -> Option<SoundType> {
+    parts
+        .iter()
+        .find_map(|part| rules.iter().find(|rule| matches(rule, part)))
+        .map(|rule| rule.sound_type)
 }
 
 fn matches(rule: &Rule, words: &[String]) -> bool {
