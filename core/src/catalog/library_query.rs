@@ -846,6 +846,7 @@ impl Catalog {
     /// Every Pack-group with Samples, by name (any case), then path.
     pub fn pack_groups(&self) -> Result<Vec<PackGroup>> {
         let partly_checked = self.partly_checked_pack_groups()?;
+        let mut sound_types = self.sound_types_by_pack_group()?;
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.pack_group, s.pack, COUNT(*), COUNT(DISTINCT s.list_key),
                 COUNT(k.sample_id)
@@ -860,6 +861,7 @@ impl Catalog {
                 let checked_count = r.get(4)?;
                 Ok(PackGroup {
                     fully_checked: checked_count > 0 && !partly_checked.contains(&path),
+                    sound_types: sound_types.remove(&path).unwrap_or_default(),
                     path,
                     name: r.get(1)?,
                     shared_name_folder: None,
@@ -881,6 +883,29 @@ impl Catalog {
             pack.shared_name_folder = Some(folder.to_string());
         }
         Ok(packs)
+    }
+
+    fn sound_types_by_pack_group(&self) -> Result<HashMap<String, Vec<(SoundType, usize)>>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT s.pack_group, {SOUND_TYPE} AS type,
+                COUNT(DISTINCT CASE WHEN n.sample_id IS NULL THEN s.id ELSE s.list_key END) AS n
+             FROM samples s {SOUND_TYPES}
+             LEFT JOIN multisample_notes n ON n.sample_id = s.id
+             WHERE s.pack_group <> ''
+             GROUP BY s.pack_group, type
+             ORDER BY n DESC, type"
+        ))?;
+        let mut rows = stmt.query([])?;
+        let mut by_pack: HashMap<String, Vec<(SoundType, usize)>> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            let sound_type = SoundType::from_name(&name).unwrap_or(SoundType::Other);
+            by_pack
+                .entry(row.get(0)?)
+                .or_default()
+                .push((sound_type, row.get(2)?));
+        }
+        Ok(by_pack)
     }
 
     pub fn has_pack_group(&self, path: &str) -> Result<bool> {

@@ -1,6 +1,6 @@
 mod support;
 
-use sample_library_core::{Core, LibraryQuery, PackGroup, RowSelection, TagTarget};
+use sample_library_core::{Core, LibraryQuery, PackGroup, RowSelection, SoundType, TagTarget};
 use std::collections::HashMap;
 use support::{CardFixture, FakeDrives, LibraryFixture, WavFormat, GB};
 use tempfile::TempDir;
@@ -268,4 +268,68 @@ fn each_pack_counts_its_samples_on_the_card() {
 
     drives.unmount("M8");
     assert_eq!(core.packs_on_card().unwrap(), HashMap::new());
+}
+
+#[test]
+fn a_pack_says_what_sounds_it_holds_counting_a_multisample_once() {
+    let library = LibraryFixture::typical()
+        .with_multisample_sets()
+        .wav(
+            "Legowelt/Wizardry/BASEDRUMS/Basedrum 001.wav",
+            WavFormat::MONO_16,
+        )
+        .wav(
+            "Legowelt/Wizardry/BASEDRUMS/Basedrum 002.wav",
+            WavFormat::MONO_16,
+        )
+        .wav("Legowelt/Wizardry/FXLaser.wav", WavFormat::MONO_16);
+    let (_data, core) = scanned(&library);
+    let pack = |name: &str| {
+        let packs = core.pack_groups().unwrap();
+        packs.into_iter().find(|p| p.name == name).unwrap()
+    };
+
+    assert_eq!(
+        pack("Wizardry").sound_types,
+        vec![(SoundType::Kick, 2), (SoundType::Fx, 1)]
+    );
+    // Eleven Samples, seven of them the notes of one Multisample.
+    let synth: usize = pack("Synth From Mars")
+        .sound_types
+        .iter()
+        .map(|t| t.1)
+        .sum();
+    assert_eq!(synth, 5);
+}
+
+#[test]
+fn bells_are_percussion_unless_they_are_the_notes_of_a_multisample() {
+    let mut library = LibraryFixture::typical()
+        .wav("Vendor/Hits/Bell Air 01.wav", WavFormat::MONO_16)
+        .wav("Vendor/Juno/106 SYnth Basic.wav", WavFormat::MONO_16)
+        .wav(
+            "Vendor/Oberheim Matrix 1000/Egelsynth.wav",
+            WavFormat::MONO_16,
+        );
+    for note in ["C2", "E2", "G2", "C3", "E3", "G3", "C4"] {
+        library = library.wav(
+            &format!("Vendor/Keys/Tubular Bells/TBells {note}.wav"),
+            WavFormat::MONO_16,
+        );
+    }
+    let (_data, core) = scanned(&library);
+    let packs = core.pack_groups().unwrap();
+    let types = |name: &str| {
+        packs
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap()
+            .sound_types
+            .clone()
+    };
+
+    assert_eq!(types("Hits"), vec![(SoundType::Perc, 1)]);
+    assert_eq!(types("Keys"), vec![(SoundType::Synth, 1)]);
+    assert_eq!(types("Juno"), vec![(SoundType::Synth, 1)]);
+    assert_eq!(types("Oberheim Matrix 1000"), vec![(SoundType::Synth, 1)]);
 }

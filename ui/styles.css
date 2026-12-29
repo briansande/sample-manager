@@ -485,6 +485,7 @@ main > .checks, main > .bulk-tag, main > .crate-view, main > .empty { position: 
 .pack-card.selected { background: var(--selected-bg); border-color: var(--accent); }
 .pack-card h3 { margin: 0; font-size: var(--font-size-heading); overflow-wrap: anywhere; }
 .pack-card .folder { margin-top: var(--space-1); overflow-wrap: anywhere; }
+.pack-card .kinds { margin: var(--space-1) 0; color: var(--accent); }
 .pack-card .foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-2); }
 .pack-card .counts { color: var(--text-muted); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 .pack-card .on-card { color: var(--accent-soft-text); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }

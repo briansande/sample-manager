@@ -2197,6 +2197,7 @@ function describeAddition({ added, already_in: already }, name) {
 const showPacksBtn = document.getElementById("show-packs");
 const packViewEl = document.getElementById("pack-view");
 const packCardsEl = document.getElementById("pack-cards");
+const packKindEl = document.getElementById("pack-kind-filter");
 const noPacksEl = document.getElementById("no-packs");
 const openedPackEl = document.getElementById("opened-pack");
 const NO_FILTERS = { search: "", tags: [], pack: null, sound_type: null };
@@ -2208,6 +2209,7 @@ let highlightedPack = null; // by path
 let packsOnCard = {}; // how many Samples of each Pack-group, by path
 // Kept while a Pack is open, so going back finds the cards as they were.
 let packSearch = "";
+let packKind = "";
 let packScroll = 0;
 // The Library's filters while the cards or an opened Pack are shown, else null.
 let savedLibraryFilters = null;
@@ -2231,6 +2233,7 @@ async function showPacks(returningTo) {
   const found = await invoke("pack_groups");
   if (packView) {
     packGroups = found;
+    showPackKinds();
     drawPacks();
   }
   await refreshCrates();
@@ -2266,9 +2269,53 @@ function leavePacks() {
   savedLibraryFilters = null;
 }
 
+// Kinds of Pack, each with the Sound Types that make a Pack one.
+const PACK_KINDS = {
+  Drums: ["KICK", "SNARE", "CLAP", "HAT", "CYMBAL", "TOM", "PERC"],
+  Synths: ["BASS", "SYNTH", "PAD", "KEYS"],
+  Loops: ["LOOP"],
+  FX: ["FX"],
+  Vocals: ["VOX"],
+  Other: ["OTHER"],
+};
+const PACK_KIND_SHARE = 0.25;
+
+/** The kinds making up at least a quarter of a Pack, largest first. */
+function packKinds(pack) {
+  const total = pack.sound_types.reduce((sum, [, n]) => sum + n, 0);
+  return Object.entries(PACK_KINDS)
+    .map(([kind, types]) => [kind, pack.sound_types.reduce((sum, [t, n]) => sum + (types.includes(t) ? n : 0), 0)])
+    .filter(([, n]) => n >= total * PACK_KIND_SHARE)
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind]) => kind);
+}
+
+function packMix(pack, most = Infinity) {
+  const total = pack.sound_types.reduce((sum, [, n]) => sum + n, 0);
+  return pack.sound_types
+    .slice(0, most)
+    .map(([type, n]) => `${type} ${n * 100 < total ? "<1" : Math.round((n / total) * 100)}%`)
+    .join(" · ");
+}
+
 function shownPacks() {
   const words = packSearch.toLowerCase().split(/\s+/);
-  return packGroups.filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
+  return packGroups.filter(
+    (p) => words.every((w) => p.path.toLowerCase().includes(w)) && (packKind === "" || packKinds(p).includes(packKind)),
+  );
+}
+
+function showPackKinds() {
+  const present = new Set(packGroups.flatMap(packKinds));
+  if (packGroups.length > 0 && !present.has(packKind)) packKind = "";
+  const kinds = Object.keys(PACK_KINDS).filter((kind) => present.has(kind));
+  packKindEl.replaceChildren(new Option("All kinds", ""), ...kinds.map((kind) => new Option(kind)));
+  packKindEl.value = packKind;
+}
+
+/** Who made a Pack: the Library Root's folder it is in, or "". */
+function packMaker(pack) {
+  return pack.path.includes("/") ? pack.path.split("/")[0] : "";
 }
 
 /** What tells a Pack from another of the same name, or "". */
@@ -2282,7 +2329,7 @@ function drawPacks() {
   packCardsEl.replaceChildren(...shown.map(packCard));
   noPacksEl.hidden = shown.length > 0;
   noPacksEl.textContent =
-    packGroups.length > 0 ? "No Packs match the search." : "No Packs yet. Choose a Library Root, then press Rescan.";
+    packGroups.length > 0 ? "No Packs match." : "No Packs yet. Choose a Library Root, then press Rescan.";
   countEl.textContent = plural(shown.length, "Pack");
 }
 
@@ -2296,7 +2343,14 @@ function packCard(pack) {
   name.textContent = pack.name;
   const folder = document.createElement("span");
   folder.className = "folder hint";
-  folder.textContent = packFolder(pack);
+  folder.textContent = packFolder(pack) || packMaker(pack);
+  const kinds = document.createElement("div");
+  kinds.className = "kinds";
+  kinds.textContent = packKinds(pack).join(" + ") || "Mixed";
+  const mix = document.createElement("div");
+  mix.className = "counts";
+  mix.textContent = packMix(pack, 3);
+  mix.title = packMix(pack);
   const onCardEl = document.createElement("span");
   onCardEl.className = "on-card";
   showPackOnCard(onCardEl, pack);
@@ -2315,7 +2369,7 @@ function packCard(pack) {
   addBtn.textContent = "Add to Crate…";
   addBtn.addEventListener("click", () => showPackToCrate(pack));
   foot.append(addBtn, box);
-  li.append(name, folder, counts, onCardEl, foot);
+  li.append(name, folder, kinds, mix, counts, onCardEl, foot);
   return li;
 }
 
@@ -2372,6 +2426,12 @@ function highlightPack(event) {
   for (const el of packCardsEl.children) el.classList.toggle("selected", el === card);
 }
 
+packKindEl.addEventListener("change", () => {
+  packKind = packKindEl.value;
+  packKindEl.blur();
+  drawPacks();
+  scroller.scrollTop = 0;
+});
 packCardsEl.addEventListener("click", highlightPack);
 packCardsEl.addEventListener("focusin", highlightPack);
 packCardsEl.addEventListener("dblclick", (event) => {
@@ -2747,7 +2807,8 @@ function setView(view) {
   openedPackEl.hidden = openedPack == null;
   packEl.hidden = packView || openedPack != null;
   for (const el of [soundTypeEl, tagInputEl, document.getElementById("tag-filters")]) el.hidden = packView;
-  searchEl.placeholder = packView ? "Search Packs by name" : "Search name and path";
+  packKindEl.hidden = !packView;
+  searchEl.placeholder = packView ? "Search Packs by name and maker" : "Search name and path";
   searchEl.setAttribute("aria-label", searchEl.placeholder);
 }
 

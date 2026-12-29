@@ -437,6 +437,9 @@ pub struct PackGroup {
     pub checked_count: usize,
     /// Whether every Sample that Checking the whole Pack-group takes is checked.
     pub fully_checked: bool,
+    /// How many sounds of each Sound Type it has, most first. A Multisample
+    /// counts once, so its many notes don't drown out the rest.
+    pub sound_types: Vec<(SoundType, usize)>,
 }
 
 /// The choices offered by the Library view's filters.

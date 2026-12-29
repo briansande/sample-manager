@@ -114,7 +114,19 @@ const WHOLE_PATH_RULES: &[Rule] = &[Rule {
 const RULES: &[Rule] = &[
     Rule {
         sound_type: SoundType::Kick,
-        keywords: &["bass drum", "bassdrum", "kick", "kicks", "bd", "kik", "kck"],
+        keywords: &[
+            "bass drum",
+            "bassdrum",
+            "bassdrums",
+            "base drum",
+            "basedrum",
+            "basedrums",
+            "kick",
+            "kicks",
+            "bd",
+            "kik",
+            "kck",
+        ],
     },
     Rule {
         sound_type: SoundType::Snare,
@@ -139,6 +151,8 @@ const RULES: &[Rule] = &[
             "hats",
             "hihat",
             "hihats",
+            "openhat",
+            "closedhat",
             "hh",
             "ch",
             "oh",
@@ -225,6 +239,7 @@ const RULES: &[Rule] = &[
         keywords: &[
             "pad",
             "pads",
+            "chordpad",
             "string",
             "strings",
             "drone",
@@ -273,6 +288,7 @@ const RULES: &[Rule] = &[
             "leads",
             "arp",
             "arps",
+            "arpeggio",
             "pluck",
             "plucks",
             "stab",
@@ -301,6 +317,26 @@ const LAST_RULES: &[Rule] = &[Rule {
     keywords: &["micro moog", "omni"],
 }];
 
+/// Tried after [`LAST_RULES`], but not on a Multisample's note: bells or steel
+/// drums recorded at every pitch are an instrument to play.
+const HIT_RULES: &[Rule] = &[Rule {
+    sound_type: SoundType::Perc,
+    keywords: &["drum", "drums", "bell", "bells"],
+}];
+
+/// Tried on the Pack's own name when nothing inside it matches: Packs recorded
+/// from one synthesizer, whose patches have invented names.
+const PACK_RULE: Rule = Rule {
+    sound_type: SoundType::Synth,
+    keywords: &[
+        "minimoog",
+        "oberheim matrix",
+        "roland alpha juno",
+        "roland jv",
+        "yamaha pss",
+    ],
+};
+
 /// The Auto Tags and Sound Type of the Sample with identity `id` (its
 /// Pack-group path plus its relative path in the Pack, `/`-separated) in the
 /// Pack named `pack` (empty if it is in none). A Multisample's note that no rule
@@ -311,7 +347,9 @@ pub fn auto_tag(id: &str, pack: &str, is_multisample_note: bool) -> AutoTagging 
     } else {
         SoundType::Other
     };
-    let sound_type = matched_sound_type(in_pack_parts(id, pack)).unwrap_or(fallback);
+    let sound_type = matched_sound_type(in_pack_parts(id, pack), is_multisample_note)
+        .or_else(|| matches(&PACK_RULE, &words(pack)).then_some(PACK_RULE.sound_type))
+        .unwrap_or(fallback);
     let mut tags = Vec::new();
     if !pack.is_empty() {
         tags.push(pack.to_string());
@@ -339,7 +377,7 @@ fn in_pack_parts<'a>(id: &'a str, pack: &str) -> Vec<&'a str> {
     inside
 }
 
-fn matched_sound_type(parts: Vec<&str>) -> Option<SoundType> {
+fn matched_sound_type(parts: Vec<&str>, is_multisample_note: bool) -> Option<SoundType> {
     let words: Vec<Vec<String>> = parts.iter().map(|p| words(p)).collect();
     let all_words: Vec<&Vec<String>> = words.iter().collect();
     for rule in WHOLE_PATH_RULES {
@@ -347,12 +385,15 @@ fn matched_sound_type(parts: Vec<&str>) -> Option<SoundType> {
             return Some(rule.sound_type);
         }
     }
-    [RULES, LAST_RULES].into_iter().find_map(|rules| {
-        words
-            .iter()
-            .find_map(|part| rules.iter().find(|rule| matches(rule, part)))
-            .map(|rule| rule.sound_type)
-    })
+    let hit_rules = if is_multisample_note { &[] } else { HIT_RULES };
+    [RULES, LAST_RULES, hit_rules]
+        .into_iter()
+        .find_map(|rules| {
+            words
+                .iter()
+                .find_map(|part| rules.iter().find(|rule| matches(rule, part)))
+                .map(|rule| rule.sound_type)
+        })
 }
 
 fn matches(rule: &Rule, words: &[String]) -> bool {
@@ -366,27 +407,33 @@ fn matches(rule: &Rule, words: &[String]) -> bool {
 
 /// The lower-case words of a file or folder name. Words break at anything
 /// that isn't a letter or digit, between letters and digits ("BD01"), and
-/// where a lower-case letter meets an upper-case one ("HiHat"), so keywords
-/// match whole words only: "bd" never matches inside "abdomen".
+/// where a lower-case letter meets an upper-case one ("HiHat") two or more
+/// capitals run into a capitalised word ("FXLaser"), so keywords match whole words only: "bd" never matches inside "abdomen".
 fn words(name: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut prev: Option<char> = None;
-    for c in name.chars() {
+    let mut capitals = 0;
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
         if !c.is_alphanumeric() {
             flush(&mut word, &mut words);
             prev = None;
+            capitals = 0;
             continue;
         }
         if let Some(p) = prev {
-            let boundary =
-                (p.is_alphabetic() != c.is_alphabetic()) || (p.is_lowercase() && c.is_uppercase());
+            let starts_word = c.is_uppercase() && chars.peek().is_some_and(|n| n.is_lowercase());
+            let boundary = (p.is_alphabetic() != c.is_alphabetic())
+                || (p.is_lowercase() && c.is_uppercase())
+                || (capitals >= 2 && starts_word);
             if boundary {
                 flush(&mut word, &mut words);
             }
         }
         word.extend(c.to_lowercase());
         prev = Some(c);
+        capitals = if c.is_uppercase() { capitals + 1 } else { 0 };
     }
     flush(&mut word, &mut words);
     words

@@ -35,8 +35,12 @@ A Pack together with its format-suffix siblings (e.g. "Essential WAV From Mars" 
 _Avoid_: Pack family, product
 
 **Pack view**:
-Every Pack-group in the Library as a card, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes each Joined Multisample whole, only the C1 to C5 notes of any other Multisample (see Multisample) but every hit of each Series, and neither uses nor changes the Checks.
+Every Pack-group in the Library as a card showing its maker (its vendor folder), its kinds and its commonest Sound Types, to Check whole, add whole to a new or existing Crate, or open. An opened Pack is the Library list narrowed to that Pack-group, and can be added whole too, whatever its search and filters show. Adding a whole Pack can leave out Sound Types, takes each Joined Multisample whole, only the C1 to C5 notes of any other Multisample (see Multisample) but every hit of each Series, and neither uses nor changes the Checks.
 _Avoid_: Pack browser, Pack grid, and "Card view" (that is the M8's)
+
+**Pack kind**:
+What a Pack-group mostly holds: Drums, Synths, Loops, FX, Vocals or Other, worked out from its Samples' Sound Types with each Multisample counted once. Each kind making up at least a quarter of it is shown, so a Pack can have several; with none it is Mixed.
+_Avoid_: Genre, category, style
 
 **Sound Type**:
 The one kind of sound a Sample is, from a fixed list: KICK, SNARE, CLAP, HAT, CYMBAL, TOM, PERC, BASS, SYNTH, PAD, KEYS, LOOP, FX, VOX, OTHER. It decides which subfolder of a Crate's folder the Sample lands in on the Card.
